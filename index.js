@@ -1461,7 +1461,7 @@ const COMANDOS_VALIDOS = (() => {
   return setCmd
 })()
 
-const MAX_SUBBOTS = 20
+const MAX_SUBBOTS = 50
 const CARPETA_SUBBOTS = "subbots"
 let sockPrincipal = null
 const PEDIGO_CODIGO = new Map() // num -> { vence, token, codigo } (pairing unico: un codigo por ventana)
