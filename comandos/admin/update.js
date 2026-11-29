@@ -1,4 +1,10 @@
 import { panel, obtenerMetaGrupo, getGroupSettings, getUserEconomy, getUserProfile, getUserGacha, getWarns, addXP, formatCoins, getRarityColor, reaccionar, startTyping, stopTyping, sleep, tempFile, removeFile, searchHistory, ttSearchCooldown, gachaCharacters, config, downloadMediaMessage, getContentType, fs, path, pino, axios, crypto, enviarPortada, decorarPortada, fmtDuracion, fmtVisitas, isNsfwText, normalizeText, menuCategorias, contarUsuariosBot, formatearUptime, fechaHoraArgentina, imageToSticker, videoToSticker, stickerToImage, primerFrameVideo, loadSharp, loadFfmpeg, stickerListo, spackPorNombre, SPACK_PENDIENTES, mandarPackReal, sendAlbumVideos, enviarMenuVisual, elegirSimbolos, estilizarLetra, jidCore, jidVariantSet, jidANumero, numeroLimpioSub, pinSearchCooldown, iniciarSubBot, detenerSubBot, SUBBOTS, PEDIGO_CODIGO, PREFIJOS_BASE } from "../../lib/legacy-bridge.js"
+import { numerosOwner } from "../../lib/db.js"
+import { exec } from "node:child_process"
+import { promisify } from "node:util"
+import { fileURLToPath } from "node:url"
+
+const execAsync = promisify(exec)
 
 export default {
   command: ["update","pull","git"],
@@ -6,7 +12,7 @@ export default {
   group: false,
   admin: false,
   botAdmin: false,
-  owner: false,
+  owner: true,
   description: "Migrado de index-legacy.js (update, pull, git)",
   async execute(sock, m, args, ctx) {
     const msg = m.mensaje || { key: m.key, message: {} }
@@ -20,7 +26,7 @@ export default {
     const reply = (texto, extra) => m.reply(texto, extra)
     const replyWithMention = (texto, menciones) => m.replyMencion(texto, menciones)
     const text = args.join(" ")
-    const command = "update"
+    const command = String(m.texto || "").trim().split(/\s+/)[0].replace(/^[^a-zA-Z0-9]+/, "").toLowerCase() || "update"
     const quoted = m.quoted
     const mentioned = m.mentioned
     const prefix = m.prefix || ctx.prefix
@@ -28,8 +34,8 @@ export default {
     const saveDB = ctx.guardarDB
     const getGroupMeta = (s, j) => obtenerMetaGrupo(s, j || from)
 
-if (!isOwner) {
-  await reply("Solo el dueño puede usar este comando")
+if (!isOwner || !numerosOwner().has(String(senderNumber || "").replace(/\D/g, ""))) {
+  await reply(panel("SOLO EL DUEÑO", "> Este comando es exclusivo del dueño del bot 🔒"))
   return
 }
 if (command === "git" && text.trim().toLowerCase() !== "pull") {
@@ -37,7 +43,7 @@ if (command === "git" && text.trim().toLowerCase() !== "pull") {
   return
 }
 await reply("⏳ Ejecutando git pull...")
-const cwdBot = path.dirname(fileURLToPath(import.meta.url))
+const cwdBot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..")
 try {
   await execAsync("git stash push -q -- database.json || true", { cwd: cwdBot, timeout: 30000 })
   const { stdout, stderr } = await execAsync("git pull", { cwd: cwdBot, timeout: 60000 })
