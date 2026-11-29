@@ -778,6 +778,29 @@ async function enviarPortada(sock, from, msg, meta, tipo) {
   }
 }
 
+// QR dibujado a mano en la terminal: printQRInTerminal esta deprecado y en las
+// versiones nuevas de Baileys ni siquiera se ejecuta (el bot quedaba sin QR)
+let qrPrincipalUltimo = ""
+let qrPrincipalVisto = 0
+async function mostrarQrEnTerminal(qr, etiqueta = "BOT PRINCIPAL") {
+  if (!qr) return
+  const ahora = Date.now()
+  if (qr === qrPrincipalUltimo && ahora - qrPrincipalVisto < 8000) return // mismo QR: no repetir
+  qrPrincipalUltimo = qr
+  qrPrincipalVisto = ahora
+  try {
+    const mod = await import("qrcode")
+    const QRLib = mod.default || mod
+    const dibujo = await QRLib.toString(qr, { type: "terminal", small: true })
+    console.log(`\n===== ESCANEÁ ESTE QR (${etiqueta}) - vence en 60s =====`)
+    console.log(dibujo)
+    console.log(`=========================================================\n`)
+  } catch (e) {
+    console.log("[QR] no se pudo dibujar el QR en consola:", e?.message || e)
+    console.log("[QR] contenido:", qr)
+  }
+}
+
 const MENU_IMAGE = [
   "menu.jpg",
   "menu.png",
@@ -879,22 +902,86 @@ const defaultDB = {
 
 let db = JSON.parse(JSON.stringify(defaultDB))
 
+function normalizarDB(cargada) {
+  // fusion con las claves por defecto: nunca quedan colecciones undefined
+  const base = JSON.parse(JSON.stringify(defaultDB))
+  if (!cargada || typeof cargada !== "object") return base
+  for (const clave of Object.keys(base)) {
+    if (cargada[clave] === undefined || cargada[clave] === null) continue
+    base[clave] = cargada[clave]
+  }
+  for (const clave of Object.keys(cargada)) {
+    if (!(clave in base)) base[clave] = cargada[clave]
+  }
+  return base
+}
+
+// ultimo backup valido de backups/ (por si database.json se corrompe)
+function dbDesdeBackup() {
+  try {
+    if (!fs.existsSync(BACKUP_DIR)) return null
+    const archivos = fs
+      .readdirSync(BACKUP_DIR)
+      .filter((f) => f.startsWith("db-backup-") && f.endsWith(".json"))
+      .sort()
+      .reverse()
+    for (const archivo of archivos) {
+      try {
+        const datos = JSON.parse(fs.readFileSync(path.join(BACKUP_DIR, archivo), "utf-8"))
+        console.log(`[ERZABOT] db recuperada desde el backup ${archivo}`)
+        return datos
+      } catch {
+        // backup roto: probar el anterior
+      }
+    }
+  } catch {}
+  return null
+}
+
 function loadDB() {
   try {
     if (fs.existsSync(config.database)) {
-      db = JSON.parse(fs.readFileSync(config.database, "utf-8"))
-      if (!db.uno) db.uno = {}
+      db = normalizarDB(JSON.parse(fs.readFileSync(config.database, "utf-8")))
     } else {
+      const respaldo = dbDesdeBackup()
+      db = normalizarDB(respaldo)
       saveDB()
     }
   } catch (e) {
     console.error("[ERZABOT] Error cargando la db:", e?.message || e)
-    db = JSON.parse(JSON.stringify(defaultDB))
+    // intento de rescate: copiar el archivo roto y levantar el ultimo backup
+    try {
+      if (fs.existsSync(config.database)) {
+        const roto = `${config.database}.corrupto-${Date.now()}`
+        fs.copyFileSync(config.database, roto)
+        console.error(`[ERZABOT] db corrupta guardada como ${roto}`)
+      }
+    } catch {}
+    db = normalizarDB(dbDesdeBackup())
+    try {
+      saveDB()
+    } catch {}
   }
 }
 
+// Escritura ATOMICA: primero a un temporal y despues rename (evita JSON a medias
+// si el proceso muere a mitad de escritura, cosa que pasa seguido en Termux)
+let guardandoDB = false
 function saveDB() {
-  fs.writeFileSync(config.database, JSON.stringify(db, null, 2))
+  if (guardandoDB) return
+  guardandoDB = true
+  const tmp = `${config.database}.tmp`
+  try {
+    fs.writeFileSync(tmp, JSON.stringify(db, null, 2))
+    fs.renameSync(tmp, config.database)
+  } catch (e) {
+    console.error("[ERZABOT] Error guardando la db:", e?.message || e)
+    try {
+      if (fs.existsSync(tmp)) fs.unlinkSync(tmp)
+    } catch {}
+  } finally {
+    guardandoDB = false
+  }
 }
 
 // BACKUP AUTOMATICO de la db: cada 6 horas guarda una copia en backups/ y conserva las ultimas 5
@@ -923,6 +1010,45 @@ function backupDB(auto = false) {
 setInterval(() => backupDB(true), 6 * 60 * 60 * 1000)
 
 loadDB()
+
+// ---------------- BLINDAJE GLOBAL DEL PROCESO ----------------
+let erroresGlobales = 0
+let ultimoReseteoErrores = Date.now()
+
+function registrarErrorGlobal(tipo, err) {
+  const ahora = Date.now()
+  if (ahora - ultimoReseteoErrores > 60000) {
+    ultimoReseteoErrores = ahora
+    erroresGlobales = 0
+  }
+  erroresGlobales++
+  const detalle = err?.stack || err?.message || String(err)
+  console.error(`[PROCESO] ${tipo}: ${String(detalle).split("\n").slice(0, 4).join(" | ")}`)
+  // red de seguridad: si el error se repite sin control, se guarda la db y se reinicia limpio
+  if (erroresGlobales > 40) {
+    try {
+      saveDB()
+    } catch {}
+    console.error("[PROCESO] demasiados errores seguidos: reinicio controlado")
+    setTimeout(() => process.exit(1), 200)
+  }
+}
+
+process.on("uncaughtException", (err) => registrarErrorGlobal("uncaughtException", err))
+process.on("unhandledRejection", (err) => registrarErrorGlobal("unhandledRejection", err))
+
+function cierreOrdenado(senal) {
+  console.log(`[PROCESO] ${senal} recibido: guardando db y cerrando`)
+  try {
+    saveDB()
+  } catch {}
+  try {
+    sockPrincipal?.end?.(undefined)
+  } catch {}
+  setTimeout(() => process.exit(0), 300)
+}
+process.on("SIGINT", () => cierreOrdenado("SIGINT"))
+process.on("SIGTERM", () => cierreOrdenado("SIGTERM"))
 
 const animeActions = {
   angry: "está enojado con", enojado: "está enojado con", bath: "se está bañando con", bite: "mordió a",
@@ -1005,7 +1131,7 @@ function getUserGacha(userId) {
 
 function getGroupSettings(groupId) {
   if (!db.groups[groupId]) {
-    db.groups[groupId] = { welcome: false, welcomeMsg: "Bienvenido al grupo", goodbye: false, goodbyeMsg: "Adiós", antilink: false, nsfw: false, economy: true, gacha: true, onlyadmin: false, warnLimit: 3, primary: null }
+    db.groups[groupId] = { welcome: false, welcomeMsg: "Bienvenido al grupo", goodbye: false, goodbyeMsg: "Adiós", antilink: false, nsfw: false, economy: true, gacha: true, onlyadmin: false, warnLimit: 3, primary: null, botOff: false, comandosOff: [] }
   }
   return db.groups[groupId]
 }
@@ -1464,6 +1590,8 @@ const COMANDOS_VALIDOS = (() => {
 const MAX_SUBBOTS = 50
 const CARPETA_SUBBOTS = "subbots"
 let sockPrincipal = null
+// Estado de reconexion del bot principal: token del socket vigente + contador de intentos
+const RECONEXION_PRINCIPAL = { token: null, intentos: 0, timer: null }
 const PEDIGO_CODIGO = new Map() // num -> { vence, token, codigo } (pairing unico: un codigo por ventana)
 // Anti-spam: el panel "SUB-BOT CONECTADO" se manda UNA sola vez por vinculo
 // (persistido en db.settings.subbotsAvisados). Si NO, cada reconexion
@@ -1655,6 +1783,7 @@ async function startBot(opts = {}) {
   const numeroSub = opts.numeroSub || null
   const sessionDir = esSub ? path.join(CARPETA_SUBBOTS, numeroSub || "sub") : config.sessionName
   const tokenSub = opts.token || (opts.token = "t" + Date.now() + Math.random().toString(36).slice(2))
+  if (!esSub) RECONEXION_PRINCIPAL.token = tokenSub
   if (esSub && numeroSub && !SUBBOTS.has(numeroSub)) {
     SUBBOTS.set(numeroSub, { numero: numeroSub, token: tokenSub, conectado: false, desde: Date.now(), intentos: 0 })
   }
@@ -1671,7 +1800,6 @@ async function startBot(opts = {}) {
       creds: state.creds,
       keys: makeCacheableSignalKeyStore(state.keys, pino({ level: "silent" }))
     },
-    printQRInTerminal: !esSub,
     logger: pino({ level: "silent" }),
     browser: esSub ? Browsers.ubuntu("Chrome") : ["୲୳ EʀᴢᴀBᴏᴛ-MD/OFC", "Chrome", "1.0.0"]
   })
@@ -1715,6 +1843,9 @@ async function startBot(opts = {}) {
   sock.ev.on("connection.update", async (update) => {
     const { connection, lastDisconnect } = update
 
+    // QR del bot principal (Baileys ya no lo imprime solo)
+    if (!esSub && update.qr) mostrarQrEnTerminal(update.qr, "BOT PRINCIPAL")
+
     // Sub-bot sin sesion registrada: pedir codigo de vinculacion (pairing code, sin QR)
     // Pairing unico: si ya hay un codigo valido en su ventana de 10 min para este socket, NO se pide otro
     if (esSub && numeroSub && !opts.modoQr && !state.creds?.registered && update.qr) {
@@ -1748,6 +1879,37 @@ async function startBot(opts = {}) {
     // Sub-bot modo QR: mandar el QR UNA SOLA VEZ (one-shot), se escanea el que llega y ya
     if (esSub && numeroSub && opts.modoQr && update.qr && (Number(opts.qrMandados) || 0) < 1) {
       opts.qrMandados = (Number(opts.qrMandados) || 0) + 1
+      // el QR vence a los 60s: si nadie lo escanea, se cierra el socket y se
+      // libera la entrada en memoria (antes quedaba vivo hasta reiniciar el server)
+      clearTimeout(opts.qrExpiraTimer)
+      opts.qrExpiraTimer = setTimeout(async () => {
+        try {
+          const actual = SUBBOTS.get(numeroSub)
+          if (!actual || actual.token !== tokenSub) return
+          if (sesionSubRegistrada(sessionDir)) return
+          try {
+            sock.end(undefined)
+          } catch {}
+          SUBBOTS.delete(numeroSub)
+          PEDIGO_CODIGO.delete(numeroSub)
+          const destinoSock = opts.respuestaSock || sockPrincipal || null
+          const destinoJid = opts.respuestaJid || `${numeroSub}@s.whatsapp.net`
+          if (destinoSock?.sendMessage) {
+            destinoSock
+              .sendMessage(destinoJid, {
+                text: panel(
+                  "QR VENCIDO",
+                  `> @${numeroSub} el QR venció a los 60s \u23f3\n> Si querés intentar de nuevo:\n> .qr ${numeroSub}`
+                ),
+                mentions: [`${numeroSub}@s.whatsapp.net`]
+              })
+              .catch(() => {})
+          }
+          console.log(`[SUBBOT] QR vencido para +${numeroSub}: socket cerrado (sin bucle)`)
+        } catch (e) {
+          console.log("[SUBBOT] error cerrando QR vencido:", e?.message || e)
+        }
+      }, 60000)
       ;(async () => {
         try {
           const destinoSock = opts.respuestaSock || sockPrincipal || sock
@@ -1867,15 +2029,46 @@ async function startBot(opts = {}) {
         }, espera)
         return
       }
-      const shouldReconnect = statusCode !== DisconnectReason.loggedOut
-      if (shouldReconnect) {
-        startBot()
+      // ------- BOT PRINCIPAL -------
+      // cierre de un socket viejo (ya hay uno nuevo andando): no reconectar
+      if (RECONEXION_PRINCIPAL.token !== tokenSub) {
+        console.log("[BOT] cierre ignorado de socket principal obsoleto")
+        return
       }
+      if (sockPrincipal === sock) sockPrincipal = null
+      const cerradoPorUsuario =
+        statusCode === DisconnectReason.loggedOut ||
+        statusCode === DisconnectReason.forbidden ||
+        statusCode === 401 ||
+        statusCode === 403
+      if (cerradoPorUsuario) {
+        RECONEXION_PRINCIPAL.intentos = 0
+        RECONEXION_PRINCIPAL.token = null
+        console.log("[BOT] sesion desvinculada (401/403): no se reconecta solo. Arranca de nuevo y escanea el QR")
+        return
+      }
+      RECONEXION_PRINCIPAL.intentos += 1
+      const intentoPrincipal = RECONEXION_PRINCIPAL.intentos
+      // backoff exponencial acotado: 3s, 6s, 12s, 24s, 48s y tope de 60s
+      const esperaPrincipal = Math.min(3000 * Math.pow(2, Math.min(intentoPrincipal - 1, 5)), 60000)
+      console.log(`[BOT] desconectado (status ${statusCode ?? "?"}), reconectando en ${Math.round(esperaPrincipal / 1000)}s (intento ${intentoPrincipal})`)
+      clearTimeout(RECONEXION_PRINCIPAL.timer)
+      RECONEXION_PRINCIPAL.timer = setTimeout(() => {
+        startBot({ reanudar: true }).catch((e) => {
+          console.error("[BOT] fallo la reconexion, reintento en 30s:", e?.message || e)
+          clearTimeout(RECONEXION_PRINCIPAL.timer)
+          RECONEXION_PRINCIPAL.timer = setTimeout(() => {
+            startBot({ reanudar: true }).catch(() => {})
+          }, 30000)
+        })
+      }, esperaPrincipal)
     } else if (connection === "open") {
       if (esSub) {
         const previa = SUBBOTS.get(numeroSub) || {}
         SUBBOTS.set(numeroSub, { ...previa, numero: numeroSub, token: tokenSub, sock, conectado: true, desde: Date.now(), intentos: 0 })
         PEDIGO_CODIGO.delete(numeroSub)
+        clearTimeout(opts.qrExpiraTimer)
+        opts.qrExpiraTimer = null
         console.log(`[SUBBOT] +${numeroSub} conectado como sub-bot ✅`)
         if (!previa.conectado) {
           // anti-spam: el aviso de conexion solo cuando se VINCULA de verdad
@@ -1899,6 +2092,10 @@ async function startBot(opts = {}) {
         }
       } else {
         sockPrincipal = sock
+        RECONEXION_PRINCIPAL.intentos = 0
+        RECONEXION_PRINCIPAL.token = tokenSub
+        clearTimeout(RECONEXION_PRINCIPAL.timer)
+        RECONEXION_PRINCIPAL.timer = null
         console.log("EʀᴢᴀBᴏᴛ-MD/OFC conectado correctamente ⚡")
       }
     }
@@ -2098,6 +2295,142 @@ async function startBot(opts = {}) {
 
     // Modo privado: si esta activo, solo el owner puede usar comandos (los mensajes normales pasan igual)
     if (db.settings?.modoPrivado === true && !isOwner) return
+
+    // PILAR 4: encendido/apagado por grupo, persistido en database.json.
+    // Grupo apagado = silencio absoluto (salvo que un admin lo vuelva a prender).
+    if (isGroup) {
+      const gsBot = getGroupSettings(from)
+      if (gsBot.botOff && !isOwner) {
+        const subBot = String(args[0] || "").toLowerCase()
+        const quierePrender = command === "bot" && ["on", "activar", "encender", "1"].includes(subBot)
+        const puede = quierePrender ? await isAdmin() : false
+        if (!puede) return
+      }
+    }
+
+    // PILAR 4: comandos deshabilitados (global por el owner, o por grupo por un admin).
+    // Deshabilitado = silencio absoluto, sin avisos en el chat.
+    if (command && command !== "bot" && command !== "comando") {
+      const offGlobal = Array.isArray(db.settings?.comandosOff) ? db.settings.comandosOff : []
+      const offGrupo = isGroup && Array.isArray(getGroupSettings(from).comandosOff) ? getGroupSettings(from).comandosOff : []
+      if (offGlobal.includes(command) || offGrupo.includes(command)) return
+    }
+
+    // #comando off <cmd> | #comando on <cmd> | #comando lista
+    if (command === "comando" || command === "cmd") {
+      const accionCmd = String(args[0] || "").toLowerCase()
+      const objetivoCmd = String(args[1] || "").toLowerCase().replace(/^[#$%/&.!?;]+/, "").trim()
+      const listaGlobal = Array.isArray(db.settings?.comandosOff) ? db.settings.comandosOff : []
+      const listaGrupo = isGroup && Array.isArray(getGroupSettings(from).comandosOff) ? getGroupSettings(from).comandosOff : []
+      if (accionCmd === "lista" || accionCmd === "listar") {
+        await reply(
+          panel(
+            "COMANDOS DESACTIVADOS",
+            `> Globales: ${listaGlobal.length ? listaGlobal.join(", ") : "ninguno"}
+> En este grupo: ${listaGrupo.length ? listaGrupo.join(", ") : "ninguno"}`
+          )
+        )
+        return
+      }
+      if (!["off", "on", "desactivar", "activar"].includes(accionCmd)) {
+        await reply(
+          panel(
+            "COMANDOS",
+            `> ${prefixUsado}comando off <comando> ▸ desactivarlo
+> ${prefixUsado}comando on <comando> ▸ volver a activarlo
+> ${prefixUsado}comando lista ▸ ver los desactivados
+
+> El owner desactiva en todos los grupos; un admin solo en el suyo.`
+          )
+        )
+        return
+      }
+      if (!objetivoCmd) {
+        await reply(panel("FALTA EL COMANDO", `> Decime cuál, por ejemplo:
+> ${prefixUsado}comando off sticker`))
+        return
+      }
+      if (!COMANDOS_VALIDOS.has(objetivoCmd)) {
+        await reply(panel("NO EXISTE", `> El comando "${objetivoCmd}" no existe en este bot`))
+        return
+      }
+      if (!(await isAdmin())) {
+        await reply(panel("SOLO ADMINS", "> Necesitás ser admin para cambiar los comandos 🔐"))
+        return
+      }
+      const apagar = accionCmd === "off" || accionCmd === "desactivar"
+      if (isOwner) {
+        if (!Array.isArray(db.settings.comandosOff)) db.settings.comandosOff = []
+        const setOff = new Set(db.settings.comandosOff)
+        if (apagar) setOff.add(objetivoCmd)
+        else setOff.delete(objetivoCmd)
+        db.settings.comandosOff = [...setOff]
+        saveDB()
+        await reply(
+          panel(
+            apagar ? "COMANDO DESACTIVADO" : "COMANDO ACTIVADO",
+            `> ${prefixUsado}${objetivoCmd} ${apagar ? "queda desactivado en TODOS los grupos" : "vuelve a funcionar en todos los grupos"}`
+          )
+        )
+        return
+      }
+      if (!isGroup) {
+        await reply(panel("SOLO EN GRUPOS", "> Un admin solo puede cambiar comandos dentro de su grupo 🚫"))
+        return
+      }
+      const gsCmd = getGroupSettings(from)
+      if (!Array.isArray(gsCmd.comandosOff)) gsCmd.comandosOff = []
+      const setGrupo = new Set(gsCmd.comandosOff)
+      if (apagar) setGrupo.add(objetivoCmd)
+      else setGrupo.delete(objetivoCmd)
+      gsCmd.comandosOff = [...setGrupo]
+      saveDB()
+      await reply(
+        panel(
+          apagar ? "COMANDO DESACTIVADO" : "COMANDO ACTIVADO",
+          `> ${prefixUsado}${objetivoCmd} ${apagar ? "queda desactivado en ESTE grupo" : "vuelve a funcionar en ESTE grupo"}`
+        )
+      )
+      return
+    }
+
+    // #bot on | #bot off | #bot estado  (solo admins)
+    if (command === "bot") {
+      if (!isGroup) {
+        await reply(panel("SOLO EN GRUPOS", "> Este comando funciona únicamente dentro de un grupo \ud83d\udeab"))
+        return
+      }
+      if (!(await isAdmin())) {
+        await reply(panel("SOLO ADMINS", "> Necesitás ser admin del grupo para prender o apagar el bot \ud83d\udd10"))
+        return
+      }
+      const gsBotCmd = getGroupSettings(from)
+      const subBotCmd = String(args[0] || "").toLowerCase()
+      if (["on", "activar", "encender", "1"].includes(subBotCmd)) {
+        gsBotCmd.botOff = false
+        saveDB()
+        await reply(panel("BOT ACTIVADO", "> ✅ El bot vuelve a responder en este grupo"))
+        return
+      }
+      if (["off", "desactivar", "apagar", "0"].includes(subBotCmd)) {
+        gsBotCmd.botOff = true
+        saveDB()
+        await reply(
+          panel(
+            "BOT APAGADO",
+            `> \ud83d\udd07 El bot queda en silencio en este grupo\n> Para prenderlo: ${prefixUsado}bot on`
+          )
+        )
+        return
+      }
+      await reply(
+        panel(
+          "ENCENDIDO / APAGADO",
+          `> ${prefixUsado}bot on  ▸ activar el bot en este grupo\n> ${prefixUsado}bot off ▸ apagar el bot en este grupo\n> ${prefixUsado}bot estado ▸ ver el estado\n\n> Estado actual: ${gsBotCmd.botOff ? "APAGADO \ud83d\udd07" : "ENCENDIDO \u2705"}`
+        )
+      )
+      return
+    }
 
     try {
       if (command === "trade" && args[0] === "accept") {
@@ -3604,11 +3937,11 @@ case "video":
               reaccionar(sock, from, msg, ["✅"]).catch(() => {})
               break
             }
-            const fbRes = await axios.get(text, { headers: { "User-Agent": "Mozilla/5.0" } })
+            const fbRes = await axios.get(text, { headers: { "User-Agent": "Mozilla/5.0" }, timeout: 20000 })
             const videoMatch = fbRes.data.match(/"video":{"url":"([^"]+)"/) || fbRes.data.match(/"video_url":"([^"]+)"/)
             if (videoMatch) {
               const cleanUrl = videoMatch[1].replace(/\\u0026/g, "&").replace(/\u0026/g, "&")
-              const fbVideo = await axios.get(cleanUrl, { responseType: "arraybuffer" })
+              const fbVideo = await axios.get(cleanUrl, { responseType: "arraybuffer", timeout: 60000 })
               // solo mandar si de verdad es video: si mandamos HTML/una pagina de
               // login, WhatsApp responde "something is wrong with the video file"
               const buf = Buffer.from(fbVideo.data)
@@ -3997,10 +4330,10 @@ case "video":
           }
           try {
             await reply("Descargando de MediaFire...")
-            const mfRes = await axios.get(text, { headers: { "User-Agent": "Mozilla/5.0" } })
+            const mfRes = await axios.get(text, { headers: { "User-Agent": "Mozilla/5.0" }, timeout: 20000 })
             const dlMatch = mfRes.data.match(/href="(https:\/\/download[^"]+)"/)
             if (dlMatch) {
-              const mfFile = await axios.get(dlMatch[1], { responseType: "arraybuffer" })
+              const mfFile = await axios.get(dlMatch[1], { responseType: "arraybuffer", timeout: 60000 })
               await sock.sendMessage(from, { document: Buffer.from(mfFile.data), mimetype: "application/octet-stream", fileName: "archivo_mediafire" }, { quoted: msg })
             } else {
               await reply("No se pudo descargar el archivo de MediaFire")
@@ -4656,7 +4989,7 @@ case "video":
           let picTarget = mentioned.length > 0 ? mentioned[0] : sender
           try {
             const picUrl = await sock.profilePictureUrl(picTarget, "image")
-            const picBuffer = await axios.get(picUrl, { responseType: "arraybuffer" })
+            const picBuffer = await axios.get(picUrl, { responseType: "arraybuffer", timeout: 30000 })
             await sock.sendMessage(from, { image: Buffer.from(picBuffer.data) }, { quoted: msg })
           } catch (e) {
             await reply("No se pudo obtener la foto de perfil")
@@ -5301,16 +5634,31 @@ case "video":
     }
   })
 
+  // Antilink: manejador aparte, con su propio dedupe para no borrar/expulsar dos veces
+  const VISTOS_ANTILINK = new Map()
   sock.ev.on("messages.upsert", async (event) => {
     if (event?.type !== "notify") return
     const { messages } = event
-    const msg = messages[0]
-    if (!msg || !msg.message) return
-    if (msg.key.fromMe) return
+    const crudo = messages?.[0]
+    if (!crudo || !crudo.message) return
+    if (crudo.key?.fromMe) return
+    const idAntilink = String(crudo.key?.id || "")
+    if (!idAntilink) return
+    const ahoraAntilink = Date.now()
+    if (VISTOS_ANTILINK.has(idAntilink)) return
+    if (VISTOS_ANTILINK.size > 5000) {
+      for (const [claveVista, cuandoVista] of VISTOS_ANTILINK) {
+        if (ahoraAntilink - cuandoVista > 120000) VISTOS_ANTILINK.delete(claveVista)
+      }
+      if (VISTOS_ANTILINK.size > 5000) VISTOS_ANTILINK.clear()
+    }
+    VISTOS_ANTILINK.set(idAntilink, ahoraAntilink)
+    const msg = { ...crudo, message: unwrapMessageContent(crudo.message) }
     const from = msg.key.remoteJid
     if (!from || !from.endsWith("@g.us")) return
 
     const settings = getGroupSettings(from)
+    if (settings.botOff) return
     if (!settings.antilink) return
 
     const body = msg.message.conversation || msg.message.extendedTextMessage?.text || ""
@@ -5340,5 +5688,8 @@ case "video":
   })
 }
 
-startBot()
+startBot({ reanudar: true }).catch((e) => {
+  console.error("[BOT] fallo el arranque inicial:", e?.message || e)
+  setTimeout(() => startBot({ reanudar: true }).catch(() => {}), 5000)
+})
 autoarranqueSubs()
