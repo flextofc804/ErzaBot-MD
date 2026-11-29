@@ -437,10 +437,6 @@ async function instagramFromPage(url) {
     }
     if (images.length === 1) return { type: "image", urls: images }
 
-    // Ultimo recurso: og:image (suele venir recortado cuadrado).
-    const ogImage = html.match(/property="og:image" content="([^"]+)"/)
-    if (ogImage) return { type: "image", urls: [decodeEscaped(ogImage[1])] }
-
     const displaySources = deepCollect(
       extractJsonAfter(html, "xdt_api__v1__media__shortcode__connection") || {},
       (node) => typeof node?.video_versions?.[0]?.url === "string" || typeof node?.image_versions2?.candidates?.[0]?.url === "string"
@@ -456,6 +452,40 @@ async function instagramFromPage(url) {
         .map(decodeEscaped)
       if (legacyImages.length > 0) return { type: "image", urls: [...new Set(legacyImages)].slice(0, 10) }
     }
+
+    // Ultimo recurso: og:image (viene recortado cuadrado; se marca para que
+    // instagramDownload intente antes otras fuentes con la foto original).
+    const ogImage = html.match(/property="og:image" content="([^"]+)"/)
+    if (ogImage) return { type: "image", urls: [decodeEscaped(ogImage[1])], cropped: true }
+  } catch (e) {}
+  return null
+}
+
+// r.jina.ai renderiza la publicacion y su markdown incluye la URL original
+// de la foto (stp=dst-jpg_e35). Sirve cuando Instagram devuelve solo el
+// og:image recortado a esta IP.
+async function instagramFromJina(url) {
+  try {
+    const page = await request(`https://r.jina.ai/${url}`, {
+      headers: { "User-Agent": DESKTOP_UA, Accept: "text/plain" },
+      timeout: 45000
+    })
+    if (page.status !== 200) return null
+    const text = page.body.toString("utf8")
+
+    const video = text.match(/https:\/\/[^\s)"']+\.mp4[^\s)"']*/)
+    if (video) return { type: "video", url: decodeEscaped(video[0]) }
+
+    const urls = [...text.matchAll(/https:\/\/[^\s)"']+cdninstagram\.com\/[^\s)"']+/g)]
+      .map((m) => decodeEscaped(m[0].replace(/&amp;/g, "&")))
+      .filter((u) => /\.(jpg|jpeg|webp)(\?|$)/i.test(u))
+      // Descarta avatares y miniaturas (s150x150, s640x336, p240x240...).
+      .filter((u) => !/stp=[^&]*_[sp]\d+x\d+/.test(u))
+    const unique = [...new Set(urls)].slice(0, 10)
+    if (unique.length > 1) {
+      return { type: "album", items: unique.map((imageUrl) => ({ video: false, url: imageUrl })) }
+    }
+    if (unique.length === 1) return { type: "image", urls: unique }
   } catch (e) {}
   return null
 }
@@ -470,12 +500,18 @@ export async function instagramDownload(url) {
   const shortcode = instagramShortcode(target)
   if (!shortcode) throw new Error("no pude leer el código del post")
 
-  // La pagina con user-agent de la app entrega la foto ORIGINAL tal como se
-  // publico (candidates[0]); GraphQL/embed devuelven recortes cuadrados.
-  const found =
-    (await instagramFromPage(target)) ||
-    (await instagramFromGraphql(shortcode)) ||
-    (await instagramFromEmbed(shortcode))
+  // 1) La pagina con user-agent de la app entrega la foto ORIGINAL tal como
+  //    se publico (candidates[0]).
+  // 2) Si solo vino el og:image recortado, se prueba r.jina.ai, que tambien
+  //    devuelve la original.
+  // 3) GraphQL/embed quedan como ultimo recurso (suelen recortar a cuadrado).
+  let found = await instagramFromPage(target)
+  if (!found || found.cropped) {
+    found = (await instagramFromJina(target)) || found
+  }
+  if (!found || found.cropped) {
+    found = (await instagramFromGraphql(shortcode)) || (await instagramFromEmbed(shortcode)) || found
+  }
   if (!found) throw new Error("no se encontró media (el post puede ser privado)")
 
   const headers = {
