@@ -12,6 +12,10 @@ const DESKTOP_UA =
   "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
 const MOBILE_UA =
   "Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36"
+// Instagram sirve la pagina completa (con image_versions2) solo a su app;
+// con user-agent de escritorio devuelve el muro de login y una foto recortada.
+const INSTAGRAM_APP_UA =
+  "Mozilla/5.0 (iPhone; CPU iPhone OS 17_4 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148 Instagram 322.0.0.22.105"
 
 function log(tag, message) {
   console.log(`[${tag}] ${message}`)
@@ -227,7 +231,20 @@ function decodeEscaped(value) {
   return String(value || "")
     .replace(/\\u002F/gi, "/")
     .replace(/\\u0026/gi, "&")
+    .replace(/\\u0025/gi, "%")
     .replace(/\\\//g, "/")
+}
+
+function instagramOriginalImages(html) {
+  const urls = []
+  const blocks = html.matchAll(/"image_versions2":\{"candidates":\[(.*?)\]\}/gs)
+  for (const block of blocks) {
+    // candidates[0] es la foto original sin recorte; los siguientes son
+    // miniaturas cuadradas (s640x640, s828x828, etc.).
+    const first = /"url":"([^"]+)"/.exec(block[1])
+    if (first) urls.push(decodeEscaped(first[1]))
+  }
+  return [...new Set(urls.filter((u) => /^https?:\/\//.test(u)))]
 }
 
 export async function tiktokDownload(url) {
@@ -394,10 +411,11 @@ async function instagramFromGraphql(shortcode) {
 
 async function instagramFromPage(url) {
   const headers = {
-    "User-Agent": DESKTOP_UA,
+    "User-Agent": INSTAGRAM_APP_UA,
     "Accept-Language": "es-ES,es;q=0.9,en;q=0.8",
     Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
     "X-IG-App-ID": "936619743392459",
+    "X-IG-WWW-Claim": "0",
     Referer: "https://www.instagram.com/"
   }
   try {
@@ -405,9 +423,21 @@ async function instagramFromPage(url) {
     if (page.status !== 200) return null
     const html = page.body.toString("utf8")
 
+    // Video: la pagina expone video_versions (varias calidades) y og:video.
+    const videoBlock = /"video_versions":\[(.*?)\]/s.exec(html)
+    const videoUrl = videoBlock && /"url":"([^"]+)"/.exec(videoBlock[1])
+    if (videoUrl) return { type: "video", url: decodeEscaped(videoUrl[1]) }
     const ogVideo = html.match(/property="og:video" content="([^"]+)"/) || html.match(/"video_url":"([^"]+)"/)
     if (ogVideo) return { type: "video", url: decodeEscaped(ogVideo[1]) }
 
+    // Fotos: candidates[0] de cada image_versions2, en el orden publicado.
+    const images = instagramOriginalImages(html).slice(0, 10)
+    if (images.length > 1) {
+      return { type: "album", items: images.map((imageUrl) => ({ video: false, url: imageUrl })) }
+    }
+    if (images.length === 1) return { type: "image", urls: images }
+
+    // Ultimo recurso: og:image (suele venir recortado cuadrado).
     const ogImage = html.match(/property="og:image" content="([^"]+)"/)
     if (ogImage) return { type: "image", urls: [decodeEscaped(ogImage[1])] }
 
@@ -420,11 +450,11 @@ async function instagramFromPage(url) {
       if (withVideo) {
         return { type: "video", url: decodeEscaped(withVideo.video_versions[0].url) }
       }
-      const images = displaySources
+      const legacyImages = displaySources
         .map((node) => node.image_versions2?.candidates?.[0]?.url)
         .filter(Boolean)
         .map(decodeEscaped)
-      if (images.length > 0) return { type: "image", urls: [...new Set(images)].slice(0, 10) }
+      if (legacyImages.length > 0) return { type: "image", urls: [...new Set(legacyImages)].slice(0, 10) }
     }
   } catch (e) {}
   return null
@@ -440,10 +470,12 @@ export async function instagramDownload(url) {
   const shortcode = instagramShortcode(target)
   if (!shortcode) throw new Error("no pude leer el código del post")
 
+  // La pagina con user-agent de la app entrega la foto ORIGINAL tal como se
+  // publico (candidates[0]); GraphQL/embed devuelven recortes cuadrados.
   const found =
+    (await instagramFromPage(target)) ||
     (await instagramFromGraphql(shortcode)) ||
-    (await instagramFromEmbed(shortcode)) ||
-    (await instagramFromPage(target))
+    (await instagramFromEmbed(shortcode))
   if (!found) throw new Error("no se encontró media (el post puede ser privado)")
 
   const headers = {

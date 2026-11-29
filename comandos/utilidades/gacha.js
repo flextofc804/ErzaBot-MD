@@ -32,18 +32,19 @@ if (!isGroup) {
   await reply("Este comando solo funciona en grupos")
   return
 }
-if (!(await isAdmin())) { await reply("Solo admins pueden usar este comando"); return }
+if (!isOwner && !(await isAdmin())) { await reply("Solo admins pueden usar este comando"); return }
 const gachaSettings2 = getGroupSettings(from)
+const estado = gachaSettings2.gacha !== false ? "activado" : "desactivado"
 if (args[0] === "on") {
   gachaSettings2.gacha = true
   saveDB()
-  await reply("Gacha activado")
+  await reply("✅ Gacha activado en este grupo")
 } else if (args[0] === "off") {
   gachaSettings2.gacha = false
   saveDB()
-  await reply("Gacha desactivado")
+  await reply("🚫 Gacha desactivado en este grupo")
 } else {
-  await reply("Uso: #gacha on/off")
+  await reply(`Uso: #gacha on/off\nEstado actual: ${estado}`)
 }
   }
 }
