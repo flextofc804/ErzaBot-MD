@@ -16,3 +16,11 @@ plugins/secreto/erzabot-owners.json
 
 # backups automaticos de la db (generados en el host)
 backups/
+
+# CREDENCIALES: nunca subir sesiones de WhatsApp ni claves de API
+subbots/
+sessions/
+zeta-core.txt
+database.json.tmp
+database.json.corrupto-*
+tmp_*
