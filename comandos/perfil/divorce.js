@@ -1,0 +1,44 @@
+import { panel, obtenerMetaGrupo, getGroupSettings, getUserEconomy, getUserProfile, getUserGacha, getWarns, addXP, formatCoins, getRarityColor, reaccionar, startTyping, stopTyping, sleep, tempFile, removeFile, searchHistory, ttSearchCooldown, gachaCharacters, config, downloadMediaMessage, getContentType, fs, path, pino, axios, crypto, enviarPortada, decorarPortada, fmtDuracion, fmtVisitas, isNsfwText, normalizeText, menuCategorias, contarUsuariosBot, formatearUptime, fechaHoraArgentina } from "../../lib/legacy-bridge.js"
+
+export default {
+  command: ["divorce"],
+  category: "perfil",
+  group: false,
+  admin: false,
+  botAdmin: false,
+  owner: false,
+  description: "Migrado de index-legacy.js (divorce)",
+  async execute(sock, m, args, ctx) {
+    const msg = m.mensaje || { key: m.key, message: {} }
+    const from = m.chat
+    const sender = m.sender
+    const senderNumber = m.senderNumber
+    const isGroup = m.isGroup
+    const isOwner = m.esOwner
+    const isAdmin = async () => m.esAdmin
+    const isBotAdmin = async () => m.botEsAdmin
+    const reply = (texto, extra) => m.reply(texto, extra)
+    const replyWithMention = (texto, menciones) => m.replyMencion(texto, menciones)
+    const text = args.join(" ")
+    const command = "divorce"
+    const quoted = m.quoted
+    const mentioned = m.mentioned
+    const prefix = m.prefix || ctx.prefix
+    const db = ctx.db
+    const saveDB = ctx.guardarDB
+    const getGroupMeta = (s, j) => obtenerMetaGrupo(s, j || from)
+
+const divorceUser = getUserProfile(sender)
+if (!divorceUser.married) {
+  await reply("No estás casado")
+  return
+}
+const exPartner = divorceUser.married
+const exProfile = getUserProfile(exPartner)
+divorceUser.married = null
+if (exProfile) exProfile.married = null
+divorceUser.marryHistory.push({ partner: exPartner, action: "divorce", date: Date.now() })
+saveDB()
+await reply(`Te divorciaste de @${exPartner.split("@")[0]}`)
+  }
+}

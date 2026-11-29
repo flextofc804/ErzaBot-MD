@@ -1,0 +1,33 @@
+import { panel, obtenerMetaGrupo, getGroupSettings, getUserEconomy, getUserProfile, getUserGacha, getWarns, addXP, formatCoins, getRarityColor, reaccionar, startTyping, stopTyping, sleep, tempFile, removeFile, searchHistory, ttSearchCooldown, gachaCharacters, config, downloadMediaMessage, getContentType, fs, path, pino, axios, crypto, enviarPortada, decorarPortada, fmtDuracion, fmtVisitas, isNsfwText, normalizeText, menuCategorias, contarUsuariosBot, formatearUptime, fechaHoraArgentina } from "../../lib/legacy-bridge.js"
+
+export default {
+  command: ["gachainfo","ginfo","infogacha"],
+  category: "gacha",
+  group: false,
+  admin: false,
+  botAdmin: false,
+  owner: false,
+  description: "Migrado de index-legacy.js (gachainfo, ginfo, infogacha)",
+  async execute(sock, m, args, ctx) {
+    const msg = m.mensaje || { key: m.key, message: {} }
+    const from = m.chat
+    const sender = m.sender
+    const senderNumber = m.senderNumber
+    const isGroup = m.isGroup
+    const isOwner = m.esOwner
+    const isAdmin = async () => m.esAdmin
+    const isBotAdmin = async () => m.botEsAdmin
+    const reply = (texto, extra) => m.reply(texto, extra)
+    const replyWithMention = (texto, menciones) => m.replyMencion(texto, menciones)
+    const text = args.join(" ")
+    const command = "gachainfo"
+    const quoted = m.quoted
+    const mentioned = m.mentioned
+    const prefix = m.prefix || ctx.prefix
+    const db = ctx.db
+    const saveDB = ctx.guardarDB
+    const getGroupMeta = (s, j) => obtenerMetaGrupo(s, j || from)
+
+await reply(`${panel(`INFO GACHA`, `> Roll cada hora\n> Rarezas: SSR (5%), SR (20%), R (75%)\n> Reclama con #claim\n> Compra en #haremshop\n> Vende con #sell\n> Intercambia con #trade`)}`)
+  }
+}

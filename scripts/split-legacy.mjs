@@ -270,7 +270,7 @@ for (const bloque of bloques) {
   agregar("isGroup", "m.isGroup")
   agregar("isOwner", "m.esOwner")
   agregar("isAdmin", "async () => m.esAdmin")
-  agregar("isBotAdmin", async () => m.botEsAdmin)
+  agregar("isBotAdmin", "async () => m.botEsAdmin")
   agregar("reply", "(texto, extra) => m.reply(texto, extra)")
   agregar("replyWithMention", "(texto, menciones) => m.replyMencion(texto, menciones)")
   agregar("text", 'args.join(" ")')

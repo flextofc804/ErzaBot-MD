@@ -1,0 +1,46 @@
+import { panel, obtenerMetaGrupo, getGroupSettings, getUserEconomy, getUserProfile, getUserGacha, getWarns, addXP, formatCoins, getRarityColor, reaccionar, startTyping, stopTyping, sleep, tempFile, removeFile, searchHistory, ttSearchCooldown, gachaCharacters, config, downloadMediaMessage, getContentType, fs, path, pino, axios, crypto, enviarPortada, decorarPortada, fmtDuracion, fmtVisitas, isNsfwText, normalizeText, menuCategorias, contarUsuariosBot, formatearUptime, fechaHoraArgentina } from "../../lib/legacy-bridge.js"
+
+export default {
+  command: ["withdraw","with","retirar"],
+  category: "economia",
+  group: false,
+  admin: false,
+  botAdmin: false,
+  owner: false,
+  description: "Migrado de index-legacy.js (withdraw, with, retirar)",
+  async execute(sock, m, args, ctx) {
+    const msg = m.mensaje || { key: m.key, message: {} }
+    const from = m.chat
+    const sender = m.sender
+    const senderNumber = m.senderNumber
+    const isGroup = m.isGroup
+    const isOwner = m.esOwner
+    const isAdmin = async () => m.esAdmin
+    const isBotAdmin = async () => m.botEsAdmin
+    const reply = (texto, extra) => m.reply(texto, extra)
+    const replyWithMention = (texto, menciones) => m.replyMencion(texto, menciones)
+    const text = args.join(" ")
+    const command = "withdraw"
+    const quoted = m.quoted
+    const mentioned = m.mentioned
+    const prefix = m.prefix || ctx.prefix
+    const db = ctx.db
+    const saveDB = ctx.guardarDB
+    const getGroupMeta = (s, j) => obtenerMetaGrupo(s, j || from)
+
+const withUser = getUserEconomy(sender)
+const withAmount = args[0] === "all" ? withUser.bank : parseInt(args[0])
+if (isNaN(withAmount) || withAmount < 1) {
+  await reply("Uso: #withdraw <cantidad|all>")
+  return
+}
+if (withUser.bank < withAmount) {
+  await reply("No tienes suficientes coins en el banco")
+  return
+}
+withUser.bank -= withAmount
+withUser.coins += withAmount
+saveDB()
+await reply(`${panel(`RETIRO`, `> Retiraste: ${formatCoins(withAmount)} coins\n> Cartera: ${formatCoins(withUser.coins)} coins\n> Banco: ${formatCoins(withUser.bank)} coins`)}`)
+  }
+}
