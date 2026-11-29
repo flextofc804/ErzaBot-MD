@@ -1,0 +1,59 @@
+name: Migrar comandos del legado
+
+on:
+  push:
+    paths:
+      - "scripts/split-legacy.mjs"
+      - "lib/legacy-bridge.js"
+      - "index-legacy.js"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  migrar:
+    if: "!contains(github.event.head_commit.message, '[skip ci]')"
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          ref: ${{ github.ref_name }}
+
+      - name: Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Recuperar el monolito desde main
+        run: git show origin/main:index.js > index-legacy.js
+
+      - name: Separar comandos
+        run: node scripts/split-legacy.mjs
+
+      - name: Verificar sintaxis
+        run: |
+          fallos=0
+          for f in $(find comandos -name '*.js'); do
+            if ! node --check "$f" >/dev/null 2>&1; then
+              echo "FALLA $f"
+              fallos=$((fallos+1))
+            fi
+          done
+          echo "archivos con error: $fallos"
+          test "$fallos" -eq 0
+
+      - name: Commit y push
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          rm -f index-legacy.js
+          git add comandos
+          if git diff --cached --quiet; then
+            echo "sin cambios para commitear"
+            exit 0
+          fi
+          git commit -m "chore(comandos): generar archivos desde index-legacy.js [skip ci]"
+          git push
