@@ -15,6 +15,7 @@ import { envolverEnvioCanal } from "./lib/canal.js"
 import { cargarComandos, procesarMensaje, comandosDisponibles } from "./lib/handler.js"
 import subbots from "./lib/subbotManager.js"
 import { logArranque, logEvento, logError, logSistema } from "./lib/logger.js"
+import { registrarEventosGrupo } from "./lib/eventos-grupo.js"
 
 const RAIZ = path.dirname(fileURLToPath(import.meta.url))
 const CARPETA_COMANDOS = path.join(RAIZ, "comandos")
@@ -87,6 +88,7 @@ async function iniciarPrincipal() {
   })
 
   sockPrincipal = sock
+  registrarEventosGrupo(sock, "BOT PRINCIPAL")
   subbots.registrarSockAvisos(sock)
   envolverEnvioCanal(sock, {
     alEnviar: (respuesta) => {

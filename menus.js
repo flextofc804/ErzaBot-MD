@@ -1,8 +1,13 @@
 import "./log-limpio.js"
 
-const menuOrder = ["economia", "stickers", "gacha", "descargas", "perfil", "subbots", "utilidades", "admin", "reacciones", "uno", "anime"]
+const menuOrder = ["owner", "economia", "stickers", "gacha", "descargas", "perfil", "subbots", "utilidades", "admin", "reacciones", "uno", "anime"]
 
 const menuAliases = {
+  owner: "owner",
+  dueno: "owner",
+  "dueño": "owner",
+  propietario: "owner",
+  propietarios: "owner",
   economia: "economia",
   economy: "economia",
   eco: "economia",
@@ -33,6 +38,65 @@ const menuAliases = {
 }
 
 const menuCategories = {
+  owner: {
+    emoji: "👑",
+    title: "OWNER",
+    sections: [
+      {
+        title: "⚙️ SISTEMA",
+        items: [
+          { cmd: "update", desc: "actualizar el bot con git pull" },
+          { cmd: "reload", desc: "recargar la base de datos" },
+          { cmd: "backup", desc: "crear un backup de la db" },
+          { cmd: "modo", desc: "privado o público" },
+          { cmd: "setprefix", desc: "cambiar el prefijo" }
+        ]
+      },
+      {
+        title: "👤 IDENTIDAD DEL BOT",
+        items: [
+          { cmd: "setname", desc: "nombre del bot" },
+          { cmd: "setpfp", desc: "foto de perfil del bot" },
+          { cmd: "setstatus", desc: "estado del bot" },
+          { cmd: "setusername", desc: "usuario del bot" },
+          { cmd: "setbanner", desc: "banner del menú" },
+          { cmd: "setbotowner", desc: "dueño del bot" },
+          { cmd: "setbotcurrency", desc: "moneda del bot" }
+        ]
+      },
+      {
+        title: "🖼️ MENÚ",
+        items: [
+          { cmd: "setmenu", desc: "imagen propia del menú (foto o URL)" },
+          { cmd: "setmenu off", desc: "volver a la imagen por defecto" }
+        ]
+      },
+      {
+        title: "🎴 GACHA",
+        items: [
+          { cmd: "givechar", desc: "dar un personaje" },
+          { cmd: "giveallharem", desc: "dar el harem completo" },
+          { cmd: "deletewaifu", desc: "borrar un personaje" },
+          { cmd: "setclaimmsg", desc: "mensaje de reclamo" },
+          { cmd: "delclaimmsg", desc: "borrar mensaje de reclamo" }
+        ]
+      },
+      {
+        title: "📥 SESIÓN Y SUB-BOTS",
+        items: [
+          { cmd: "logout", desc: "cerrar la sesión del bot" },
+          { cmd: "join", desc: "unir el bot a un grupo" },
+          { cmd: "delbot", desc: "borrar la sesión de un sub-bot" }
+        ]
+      },
+      {
+        title: "🛠️ DIAGNÓSTICO",
+        items: [
+          { cmd: "ytdebug", desc: "diagnóstico de YouTube" }
+        ]
+      }
+    ]
+  },
   economia: {
     emoji: "💰",
     title: "ECONOMÍA",
@@ -147,16 +211,6 @@ const menuCategories = {
           { cmd: "waifusboard", desc: "ranking de harenes" },
           { cmd: "favoritetop", desc: "top de favoritos" }
         ]
-      },
-      {
-        title: "👑 SOLO OWNER",
-        items: [
-          { cmd: "givechar", desc: "dar un personaje" },
-          { cmd: "giveallharem", desc: "dar el harem completo" },
-          { cmd: "deletewaifu", desc: "borrar un personaje" },
-          { cmd: "setclaimmsg", desc: "mensaje de reclamo" },
-          { cmd: "delclaimmsg", desc: "borrar mensaje de reclamo" }
-        ]
       }
     ]
   },
@@ -255,29 +309,8 @@ const menuCategories = {
       {
         title: "🚪 GRUPOS",
         items: [
-          { cmd: "join", desc: "unirse a un grupo" },
           { cmd: "leave", desc: "salir del grupo" },
           { cmd: "autojoin", desc: "auto unirse" }
-        ]
-      },
-      {
-        title: "⚙️ AJUSTES DEL BOT",
-        items: [
-          { cmd: "reload", desc: "recargar la base de datos" },
-          { cmd: "setname", desc: "nombre del bot" },
-          { cmd: "setpfp", desc: "foto de perfil" },
-          { cmd: "setstatus", desc: "estado del bot" },
-          { cmd: "setusername", desc: "usuario del bot" },
-          { cmd: "setbanner", desc: "banner del menú" },
-          { cmd: "setmenu", desc: "imagen del menú de este bot" },
-          { cmd: "setbotcurrency", desc: "moneda del bot" },
-          { cmd: "setbotowner", desc: "dueño del bot" }
-        ]
-      },
-      {
-        title: "🔐 SESIÓN",
-        items: [
-          { cmd: "logout", desc: "cerrar sesión" }
         ]
       }
     ]
@@ -307,8 +340,7 @@ const menuCategories = {
         title: "📮 OTROS",
         items: [
           { cmd: "setlang", desc: "cambiar idioma" },
-          { cmd: "suggest", desc: "mandar una sugerencia" },
-          { cmd: "testwelcome", desc: "probar la bienvenida" }
+          { cmd: "suggest", desc: "mandar una sugerencia" }
         ]
       }
     ]
@@ -347,7 +379,8 @@ const menuCategories = {
       {
         title: "👋 BIENVENIDAS",
         items: [
-          { cmd: "welcome", desc: "activar bienvenida" },
+          { cmd: "welcome", desc: "activar y enviar bienvenida + menú" },
+          { cmd: "welcome off", desc: "desactivar la bienvenida" },
           { cmd: "goodbye", desc: "activar despedida" },
           { cmd: "setwelcome", desc: "mensaje de bienvenida" },
           { cmd: "setgoodbye", desc: "mensaje de despedida" },
