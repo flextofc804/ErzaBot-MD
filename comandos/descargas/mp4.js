@@ -4,7 +4,6 @@ import { panel } from "../../lib/handler.js"
 import { enviarPortada, captionFicha, removeFile } from "../../lib/legacy-bridge.js"
 
 const LIMITE_VIDEO = 50 * 1024 * 1024
-const LEYENDA_VIDEO = "⋆ ୲୳ ⋆ EʀᴢᴀBᴏᴛ-MD/OFC ⋆ ୲୳ ⋆\n✧ ᴠɪᴅᴇᴏ ✧"
 
 function explicarError(mensaje) {
   const texto = String(mensaje || "")
@@ -57,23 +56,28 @@ export default {
         duracion: meta?.duracion || 0,
         miniatura: meta?.miniatura || ""
       }
-      const ficha = captionFicha(datos, "video") || LEYENDA_VIDEO
+      // La ficha (canal, titulo, link, likes, visitas, duracion) va SOLO en la portada.
+      const ficha = captionFicha(datos, "video")
+      let portadaEnviada = null
       if (datos.videoId || datos.miniatura) {
         try {
-          await enviarPortada(sock, m.chat, m.mensaje, datos, "video", ficha)
+          portadaEnviada = await enviarPortada(sock, m.chat, m.mensaje, datos, "video", ficha)
         } catch {}
       }
 
       const tamano = fs.statSync(resultado.file).size
       const extension = String(path.extname(resultado.file) || ".mp4")
+
+      // Si no se pudo mandar la portada, la info se manda como texto y el video va sin caption.
+      if (!portadaEnviada && ficha) await m.reply(ficha)
+
       const enviarComoDocumento = () =>
         sock.sendMessage(
           m.chat,
           {
             document: { url: resultado.file },
             mimetype: "video/mp4",
-            fileName: `erzabot_video${extension}`,
-            caption: ficha
+            fileName: `erzabot_video${extension}`
           },
           { quoted: m.mensaje || undefined }
         )
@@ -86,8 +90,7 @@ export default {
             m.chat,
             {
               video: { url: resultado.file },
-              mimetype: resultado.mimeType || "video/mp4",
-              caption: ficha
+              mimetype: resultado.mimeType || "video/mp4"
             },
             { quoted: m.mensaje || undefined }
           )

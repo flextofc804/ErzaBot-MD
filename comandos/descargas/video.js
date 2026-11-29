@@ -2,7 +2,6 @@ import { panel } from "../../lib/handler.js"
 import { enviarPortada, captionFicha, searchHistory } from "../../lib/legacy-bridge.js"
 
 const LIMITE_VIDEO = 50 * 1024 * 1024
-const LEYENDA_VIDEO = "⋆ ୲୳ ⋆ EʀᴢᴀBᴏᴛ-MD/OFC ⋆ ୲୳ ⋆\n✧ ᴠɪᴅᴇᴏ ✧"
 
 function explicarError(mensaje) {
   const texto = String(mensaje || "")
@@ -49,14 +48,21 @@ export default {
         await m.reply(panel("SIN RESULTADOS", "> No encontré ese video, probá con otro nombre"))
         return
       }
-      if (meta.videoId) await enviarPortada(sock, m.chat, m.mensaje, meta, "video", captionFicha(meta, "video"))
+      // La ficha (canal, titulo, link, likes, visitas, duracion) va SOLO en la portada.
+      const ficha = captionFicha(meta, "video")
+      let portadaEnviada = null
+      if (meta.videoId || meta.miniatura) {
+        portadaEnviada = await enviarPortada(sock, m.chat, m.mensaje, meta, "video", ficha)
+      }
 
-      const ficha = captionFicha(meta, "video") || LEYENDA_VIDEO
       const video = await zetaCorePlayDl(meta, "video")
       if (!video || !video.length) {
         await m.reply(panel("ERROR", "> La descarga vino vacía, probá de nuevo"))
         return
       }
+
+      // Si no se pudo mandar la portada, la info se manda como texto y el video va sin caption.
+      if (!portadaEnviada && ficha) await m.reply(ficha)
 
       const enviarComoDocumento = () =>
         sock.sendMessage(
@@ -64,8 +70,7 @@ export default {
           {
             document: video,
             mimetype: "video/mp4",
-            fileName: "erzabot_video.mp4",
-            caption: ficha
+            fileName: "erzabot_video.mp4"
           },
           { quoted: m.mensaje || undefined }
         )
@@ -76,7 +81,7 @@ export default {
         try {
           await sock.sendMessage(
             m.chat,
-            { video, mimetype: "video/mp4", caption: ficha },
+            { video, mimetype: "video/mp4" },
             { quoted: m.mensaje || undefined }
           )
         } catch {
