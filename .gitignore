@@ -18,9 +18,9 @@ plugins/secreto/erzabot-owners.json
 backups/
 
 # CREDENCIALES: nunca subir sesiones de WhatsApp ni claves de API
-subbots/
-sessions/
-zeta-core.txt
-database.json.tmp
-database.json.corrupto-*
-tmp_*
+/subbots/
+/sessions/
+/zeta-core.txt
+/database.json.tmp
+/database.json.corrupto-*
+/tmp_*
