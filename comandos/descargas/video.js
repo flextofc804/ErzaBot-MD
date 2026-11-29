@@ -1,7 +1,8 @@
 import { panel } from "../../lib/handler.js"
-import { enviarPortada, searchHistory } from "../../lib/legacy-bridge.js"
+import { enviarPortada, captionFicha, searchHistory } from "../../lib/legacy-bridge.js"
 
 const LIMITE_VIDEO = 50 * 1024 * 1024
+const LEYENDA_VIDEO = "⋆ ୲୳ ⋆ EʀᴢᴀBᴏᴛ-MD/OFC ⋆ ୲୳ ⋆\n✧ ᴠɪᴅᴇᴏ ✧"
 
 function explicarError(mensaje) {
   const texto = String(mensaje || "")
@@ -48,8 +49,9 @@ export default {
         await m.reply(panel("SIN RESULTADOS", "> No encontré ese video, probá con otro nombre"))
         return
       }
-      if (meta.videoId) await enviarPortada(sock, m.chat, m.mensaje, meta, "video")
+      if (meta.videoId) await enviarPortada(sock, m.chat, m.mensaje, meta, "video", captionFicha(meta, "video"))
 
+      const ficha = captionFicha(meta, "video") || LEYENDA_VIDEO
       const video = await zetaCorePlayDl(meta, "video")
       if (!video || !video.length) {
         await m.reply(panel("ERROR", "> La descarga vino vacía, probá de nuevo"))
@@ -63,7 +65,7 @@ export default {
             document: video,
             mimetype: "video/mp4",
             fileName: "erzabot_video.mp4",
-            caption: "୲୳ EʀᴢᴀBᴏᴛ-MD/OFC - Video pesado enviado como documento"
+            caption: ficha
           },
           { quoted: m.mensaje || undefined }
         )
@@ -74,7 +76,7 @@ export default {
         try {
           await sock.sendMessage(
             m.chat,
-            { video, mimetype: "video/mp4", caption: "୲୳ EʀᴢᴀBᴏᴛ-MD/OFC - Video" },
+            { video, mimetype: "video/mp4", caption: ficha },
             { quoted: m.mensaje || undefined }
           )
         } catch {
