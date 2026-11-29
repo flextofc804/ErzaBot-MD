@@ -1,4 +1,5 @@
 import { panel, obtenerMetaGrupo, getGroupSettings, getUserEconomy, getUserProfile, getUserGacha, getWarns, addXP, formatCoins, getRarityColor, reaccionar, startTyping, stopTyping, sleep, tempFile, removeFile, searchHistory, ttSearchCooldown, gachaCharacters, config, downloadMediaMessage, getContentType, fs, path, pino, axios, crypto, enviarPortada, decorarPortada, fmtDuracion, fmtVisitas, isNsfwText, normalizeText, menuCategorias, contarUsuariosBot, formatearUptime, fechaHoraArgentina, imageToSticker, videoToSticker, stickerToImage, primerFrameVideo, loadSharp, loadFfmpeg, stickerListo, spackPorNombre, SPACK_PENDIENTES, mandarPackReal, sendAlbumVideos, enviarMenuVisual, elegirSimbolos, estilizarLetra, jidCore, jidVariantSet, jidANumero, numeroLimpioSub, pinSearchCooldown, iniciarSubBot, detenerSubBot, SUBBOTS, PEDIGO_CODIGO, PREFIJOS_BASE } from "../../lib/legacy-bridge.js"
+import { enviarBienvenida } from "../../lib/bienvenida.js"
 
 export default {
   command: ["testwelcome","testgoodbye"],
@@ -7,7 +8,7 @@ export default {
   admin: false,
   botAdmin: false,
   owner: false,
-  description: "Migrado de index-legacy.js (testwelcome, testgoodbye)",
+  description: "Probar la bienvenida con foto y menú",
   async execute(sock, m, args, ctx) {
     const msg = m.mensaje || { key: m.key, message: {} }
     const from = m.chat
@@ -33,6 +34,8 @@ if (!isGroup) {
   return
 }
 const testSettings = getGroupSettings(from)
-await reply(testSettings.welcomeMsg)
+let testMeta = null
+try { testMeta = await sock.groupMetadata(from) } catch {}
+await enviarBienvenida(sock, from, sender, { ...testSettings, meta: testMeta })
   }
 }

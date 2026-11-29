@@ -19,7 +19,7 @@ function borrarArchivo(valor) {
 
 export default {
   command: ["setmenu", "setmenufoto", "menufoto"],
-  category: "admin",
+  category: "owner",
   group: false,
   admin: false,
   botAdmin: false,
