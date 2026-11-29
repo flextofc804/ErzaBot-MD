@@ -1,10 +1,42 @@
 import fs from "fs"
 import { panel } from "../../lib/handler.js"
+import { captionFicha } from "../../lib/legacy-bridge.js"
 
 const LIMITE_VIDEO = 50 * 1024 * 1024
+const LEYENDA_TIKTOK = "⋆ ୲୳ ⋆ EʀᴢᴀBᴏᴛ-MD/OFC ⋆ ୲୳ ⋆\n✧ ᴛɪᴋᴛᴏᴋ ✧"
 
 function esEnlaceTiktok(texto) {
   return /(tiktok\.com|vm\.tiktok\.com|vt\.tiktok\.com)/i.test(String(texto || ""))
+}
+
+// Datos del video (creador, titulo, likes, visitas y duracion) para la ficha.
+// Si el proveedor no responde, se sigue con la descarga y la leyenda normal.
+async function metaTiktok(enlace) {
+  try {
+    const { default: axios } = await import("axios")
+    const respuesta = await axios.get("https://www.tikwm.com/api/", {
+      params: { url: enlace, hd: 1 },
+      timeout: 15000,
+      headers: {
+        "user-agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36",
+        accept: "application/json"
+      }
+    })
+    const datos = respuesta?.data?.data
+    if (!datos || typeof datos !== "object") return null
+    const autor = datos.author || {}
+    const creador = autor.unique_id ? `@${String(autor.unique_id).replace(/^@/, "")}` : String(autor.nickname || "")
+    return {
+      creador,
+      titulo: String(datos.title || "").trim(),
+      likes: Number(datos.digg_count) || 0,
+      visitas: Number(datos.play_count) || 0,
+      duracion: Number(datos.duration) || 0,
+      link: String(datos.url || enlace)
+    }
+  } catch {
+    return null
+  }
 }
 
 export default {
@@ -33,6 +65,9 @@ export default {
     try {
       await m.reply(panel("DESCARGANDO", "> ⏳ Bajando el contenido de TikTok..."))
 
+      const meta = await metaTiktok(enlace)
+      const ficha = (meta && captionFicha(meta, "tiktok")) || LEYENDA_TIKTOK
+
       const { zetaCoreTiktok, customApiInfo, customApiDownloadUrl } = await import("../../youtube.js")
       let archivo = null
 
@@ -60,14 +95,14 @@ export default {
               document: { url: archivo },
               mimetype: "video/mp4",
               fileName: "erzabot_tiktok.mp4",
-              caption: "TikTok · video pesado enviado como documento"
+              caption: ficha
             },
             { quoted: m.mensaje || undefined }
           )
         } else {
           await sock.sendMessage(
             m.chat,
-            { video: fs.readFileSync(archivo), mimetype: "video/mp4", caption: "⋆ ୲୳ ⋆ TikTok ⋆ ୲୳ ⋆" },
+            { video: fs.readFileSync(archivo), mimetype: "video/mp4", caption: ficha },
             { quoted: m.mensaje || undefined }
           )
         }
@@ -81,9 +116,11 @@ export default {
       if (resultado.type === "video") {
         archivosTemporales.push(resultado.file)
         const tamano = fs.statSync(resultado.file).size
-        const leyenda = resultado.caption
-          ? `⋆ ୲୳ ⋆ TikTok ⋆ ୲୳ ⋆\n${String(resultado.caption).slice(0, 120)}`
-          : "⋆ ୲୳ ⋆ TikTok ⋆ ୲୳ ⋆"
+        const leyenda = meta
+          ? ficha
+          : resultado.caption
+            ? `⋆ ୲୳ ⋆ TikTok ⋆ ୲୳ ⋆\n${String(resultado.caption).slice(0, 120)}`
+            : LEYENDA_TIKTOK
         if (tamano > LIMITE_VIDEO) {
           await sock.sendMessage(
             m.chat,

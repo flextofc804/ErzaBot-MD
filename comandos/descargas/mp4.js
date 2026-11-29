@@ -1,9 +1,10 @@
 import fs from "fs"
 import path from "path"
 import { panel } from "../../lib/handler.js"
-import { enviarPortada, removeFile } from "../../lib/legacy-bridge.js"
+import { enviarPortada, captionFicha, removeFile } from "../../lib/legacy-bridge.js"
 
 const LIMITE_VIDEO = 50 * 1024 * 1024
+const LEYENDA_VIDEO = "⋆ ୲୳ ⋆ EʀᴢᴀBᴏᴛ-MD/OFC ⋆ ୲୳ ⋆\n✧ ᴠɪᴅᴇᴏ ✧"
 
 function explicarError(mensaje) {
   const texto = String(mensaje || "")
@@ -40,15 +41,26 @@ export default {
     try {
       const { descargarYtCobalt } = await import("../../yt-cobalt.js")
       const resultado = await descargarYtCobalt("video", consulta, `zenith_mp4_${Date.now()}`)
-      if (resultado?.videoId) {
+
+      let meta = null
+      try {
+        const { zetaCorePlayMeta } = await import("../../youtube.js")
+        meta = await zetaCorePlayMeta(consulta, "video")
+      } catch {}
+      const datos = {
+        videoId: resultado?.videoId || meta?.videoId || "",
+        titulo: meta?.titulo || resultado?.title || "",
+        canal: meta?.canal || "",
+        link: meta?.link || "",
+        likes: meta?.likes || 0,
+        visitas: meta?.visitas || 0,
+        duracion: meta?.duracion || 0,
+        miniatura: meta?.miniatura || ""
+      }
+      const ficha = captionFicha(datos, "video") || LEYENDA_VIDEO
+      if (datos.videoId || datos.miniatura) {
         try {
-          await enviarPortada(
-            sock,
-            m.chat,
-            m.mensaje,
-            { videoId: resultado.videoId, titulo: resultado.title, canal: "", visitas: null, duracion: 0, miniatura: "" },
-            "video"
-          )
+          await enviarPortada(sock, m.chat, m.mensaje, datos, "video", ficha)
         } catch {}
       }
 
@@ -61,7 +73,7 @@ export default {
             document: { url: resultado.file },
             mimetype: "video/mp4",
             fileName: `erzabot_video${extension}`,
-            caption: "୲୳ EʀᴢᴀBᴏᴛ-MD/OFC - Video pesado enviado como documento"
+            caption: ficha
           },
           { quoted: m.mensaje || undefined }
         )
@@ -75,7 +87,7 @@ export default {
             {
               video: { url: resultado.file },
               mimetype: resultado.mimeType || "video/mp4",
-              caption: "୲୳ EʀᴢᴀBᴏᴛ-MD/OFC - Video"
+              caption: ficha
             },
             { quoted: m.mensaje || undefined }
           )
