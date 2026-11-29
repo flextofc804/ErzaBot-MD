@@ -1737,6 +1737,41 @@ function numeroDe(v) {
   return Number.isFinite(n) && n > 0 ? n : null
 }
 
+// Datos publicos del video (titulo, canal, visitas, likes y duracion) sacados de
+// la propia pagina de YouTube: la API de descargas no siempre los manda y la
+// ficha de #play2 se quedaba sin esos campos.
+async function metaVistaYoutube(videoId) {
+  if (!videoId) return null
+  const urls = [
+    `https://www.youtube.com/watch?v=${videoId}&hl=es&gl=ES&bpctr=9999999999`,
+    `https://m.youtube.com/watch?v=${videoId}&hl=es&gl=ES`
+  ]
+  for (const url of urls) {
+    try {
+      const respuesta = await request(url, { headers: browserHeaders() })
+      if (respuesta.status !== 200) continue
+      const player = extractJsonAfter(respuesta.body, "ytInitialPlayerResponse")
+      const detalles = player?.videoDetails || {}
+      const cuerpo = respuesta.body
+      const likes =
+        numeroDe(cuerpo.match(/like this video along with ([\d.,]+) other/i)?.[1]) ??
+        numeroDe(cuerpo.match(/junto con ([\d.,]+) personas/i)?.[1]) ??
+        numeroDe(cuerpo.match(/"likeCount":"?(\d+)"?/)?.[1]) ??
+        numeroDe(detalles.likeCount)
+      const datos = {
+        titulo: String(detalles.title || "").trim(),
+        canal: String(detalles.author || "").trim(),
+        visitas: numeroDe(detalles.viewCount),
+        likes,
+        duracion: Number(detalles.lengthSeconds) || 0,
+        miniatura: detalles.thumbnail?.thumbnails?.slice(-1)?.[0]?.url || ""
+      }
+      if (datos.titulo || datos.canal || datos.visitas || datos.likes || datos.duracion) return datos
+    } catch (e) {}
+  }
+  return null
+}
+
 export async function zetaCorePlayMeta(query, kind) {
   const texto = String(query || "").trim()
   const params = new URLSearchParams(/^https?:\/\//i.test(texto) ? { url: texto } : { query: texto })
@@ -1744,7 +1779,7 @@ export async function zetaCorePlayMeta(query, kind) {
   const data = await zetaCoreJsonReintentado(kind === "audio" ? "/ytmp3" : "/ytmp4", params)
   if (data?.aviso) log(`ZETA-CORE aviso: ${String(data.aviso).slice(0, 120)}`)
   const videoId = extractVideoId(String(data?.videoId || "")) || extractVideoId(String(data?.link || "")) || extractVideoId(texto) || null
-  return {
+  const meta = {
     videoId,
     titulo: data?.titulo || data?.title || "",
     canal: data?.canal || data?.autor || data?.channel || "",
@@ -1756,6 +1791,20 @@ export async function zetaCorePlayMeta(query, kind) {
     descargaDirecta: String(data?.descarga_directa || "").trim(),
     consulta: texto
   }
+  if (meta.videoId && (!meta.canal || !meta.visitas || !meta.likes || !meta.duracion)) {
+    try {
+      const extra = await metaVistaYoutube(meta.videoId)
+      if (extra) {
+        meta.titulo = meta.titulo || extra.titulo
+        meta.canal = meta.canal || extra.canal
+        meta.visitas = meta.visitas || extra.visitas
+        meta.likes = meta.likes || extra.likes
+        meta.duracion = meta.duracion || extra.duracion
+        meta.miniatura = meta.miniatura || extra.miniatura
+      }
+    } catch (e) {}
+  }
+  return meta
 }
 
 function zetaCoreDlClaves() {
