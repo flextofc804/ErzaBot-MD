@@ -1,4 +1,3 @@
-import sharp from "sharp"
 
 const TRANSFORMACIONES = {
   "Naruto Uzumaki": { epico: "Modo Sabio", superEpico: "Modo Chakra de Kurama", legendario: "Modo Kurama completo, aura gigante de chakra", mitico: "Modo Sabio de los Seis Caminos, orbes de verdad flotando", divino: "Modo Sabio de los Seis Caminos con alas de chakra y halo de luz", final: "Modo Baryon, cuerpo incandescente, corona de chakra y trono del Hokage" },
@@ -89,6 +88,12 @@ export function transformacionDe(nombre, tier, poder = "su poder") {
 }
 
 export async function imagenTransformada(buffer, tier) {
+  let sharp = null
+  try {
+    sharp = (await import("sharp")).default
+  } catch {
+    return null
+  }
   const W = 512
   const H = 512
   const base = sharp(buffer, { failOn: "none" }).resize(W, H, { fit: "cover" })
