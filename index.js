@@ -10,8 +10,8 @@ import fs from "fs"
 import path from "path"
 import { fileURLToPath } from "url"
 import QRCode from "qrcode"
-import { OWNER_NUMERO, CANAL_JID, CANAL_NOMBRE } from "./config.js"
 import { obtenerDB, guardarDB } from "./lib/db.js"
+import { envolverEnvioCanal } from "./lib/canal.js"
 import { cargarComandos, procesarMensaje, comandosDisponibles } from "./lib/handler.js"
 import subbots from "./lib/subbotManager.js"
 import { logArranque, logEvento, logError, logSistema } from "./lib/logger.js"
@@ -52,43 +52,6 @@ async function mostrarQrEnTerminal(qr) {
   }
 }
 
-function envolverEnvio(sock) {
-  const enviarOriginal = sock.sendMessage.bind(sock)
-  sock.sendMessage = async (jid, contenido, extra) => {
-    let payload = contenido
-    if (
-      CANAL_JID &&
-      payload &&
-      typeof payload === "object" &&
-      !payload.react &&
-      !payload.delete &&
-      !payload.edit &&
-      !payload.sticker &&
-      (payload.text || payload.image || payload.video || payload.audio || payload.document)
-    ) {
-      payload = {
-        ...payload,
-        contextInfo: {
-          ...(payload.contextInfo || {}),
-          isForwarded: true,
-          forwardingScore: 999,
-          forwardedNewsletterMessageInfo: {
-            newsletterJid: CANAL_JID,
-            newsletterName: CANAL_NOMBRE || "Canal Oficial",
-            serverMessageId: 100
-          }
-        }
-      }
-    }
-    const respuesta = await enviarOriginal(jid, payload, extra)
-    if (respuesta?.key?.id) {
-      idsPropios.add(String(respuesta.key.id))
-      if (idsPropios.size > 5000) idsPropios.clear()
-    }
-    return respuesta
-  }
-}
-
 function programarReconexion(motivo) {
   if (apagando) return
   const indice = Math.min(intentosReconexion, BACKOFF.length - 1)
@@ -125,7 +88,14 @@ async function iniciarPrincipal() {
 
   sockPrincipal = sock
   subbots.registrarSockAvisos(sock)
-  envolverEnvio(sock)
+  envolverEnvioCanal(sock, {
+    alEnviar: (respuesta) => {
+      if (respuesta?.key?.id) {
+        idsPropios.add(String(respuesta.key.id))
+        if (idsPropios.size > 5000) idsPropios.clear()
+      }
+    }
+  })
 
   sock.ev.on("creds.update", saveCreds)
 

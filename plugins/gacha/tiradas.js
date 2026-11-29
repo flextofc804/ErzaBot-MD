@@ -3,6 +3,7 @@ import path from "path"
 import { fileURLToPath } from "url"
 import { personajesGacha } from "./personajes.js"
 import { imagenTransformada, transformacionDe } from "./transformaciones.js"
+import { ajustesGrupo, guardarDB } from "../../lib/db.js"
 
 const ARCHIVO = path.join(path.dirname(fileURLToPath(import.meta.url)), "tiradas.json")
 
@@ -132,6 +133,31 @@ export default {
   comandos: ["gacha"],
   ayuda: ".gacha — tira un personaje con el sistema de 17 rarezas",
   ejecutar: async (ctx) => {
+    const args = Array.isArray(ctx.args) ? ctx.args : []
+    const sub = String(args[0] || "").toLowerCase()
+    const ajustes = ctx.isGroup ? ajustesGrupo(ctx.from) : null
+
+    // .gacha on/off: lo maneja un admin del grupo (o el dueño del bot).
+    if (sub === "on" || sub === "off") {
+      if (!ctx.isGroup) {
+        await ctx.reply("Este comando solo funciona en grupos")
+        return
+      }
+      if (!ctx.isOwner && !ctx.isAdmin) {
+        await ctx.reply("Solo admins pueden usar este comando")
+        return
+      }
+      ajustes.gacha = sub === "on"
+      guardarDB()
+      await ctx.reply(sub === "on" ? "✅ Gacha activado en este grupo" : "🚫 Gacha desactivado en este grupo")
+      return
+    }
+
+    if (ajustes && ajustes.gacha === false && !ctx.isOwner) {
+      await ctx.reply("El gacha está desactivado en este grupo. Un admin puede activarlo con .gacha on")
+      return
+    }
+
     const r = tirar(ctx.sender || ctx.senderNumber || "anon")
     const caption =
       `🎲 Tirada #${r.tirada}\n` +
