@@ -1,4 +1,5 @@
 import { panel } from "../../lib/handler.js"
+import { enviarPortada, captionFicha } from "../../lib/legacy-bridge.js"
 
 const LIMITE_MEDIA = 20 * 1024 * 1024
 
@@ -42,8 +43,13 @@ export default {
         return
       }
 
-      const titulo = meta.title ? `> 🎵 ${String(meta.title).slice(0, 120)}\n` : ""
-      await m.reply(panel("DESCARGANDO AUDIO", `${titulo}> ⏳ Bajando el archivo, esperá unos segundos...`))
+      // La portada lleva la ficha completa del video; después va solo el audio.
+      const ficha = captionFicha(meta, "audio")
+      let portadaEnviada = null
+      if (meta.videoId || meta.miniatura) {
+        portadaEnviada = await enviarPortada(sock, m.chat, m.mensaje, meta, "audio", ficha)
+      }
+      if (!portadaEnviada && ficha) await m.reply(ficha)
 
       const audio = await zetaCorePlayDl(meta, "audio")
       if (!audio || !audio.length) {
