@@ -269,6 +269,7 @@ const menuCategories = {
           { cmd: "setstatus", desc: "estado del bot" },
           { cmd: "setusername", desc: "usuario del bot" },
           { cmd: "setbanner", desc: "banner del menú" },
+          { cmd: "setmenu", desc: "imagen del menú de este bot" },
           { cmd: "setbotcurrency", desc: "moneda del bot" },
           { cmd: "setbotowner", desc: "dueño del bot" }
         ]
