@@ -10,16 +10,13 @@ function mensajeConCodigo(numero, codigo) {
     "> 🔗 Sub-bot: +" + numero,
     "> ⏳ El código vence en 10 minutos",
     "",
-    "> 📋 TU CÓDIGO DE 8 DÍGITOS:",
-    "> *" + codigo + "*",
-    "",
     "> 📲 Cómo vincularlo paso a paso:",
     "> 1. Abrí WhatsApp en el teléfono del sub-bot",
     "> 2. Tocá los tres puntos (⋮) o Configuración ⚙️",
     "> 3. Entrá en Dispositivos vinculados",
     "> 4. Tocá Vincular un dispositivo",
     "> 5. Tocá Vincular con el número de teléfono",
-    "> 6. Escribí el código de 8 dígitos de arriba",
+    "> 6. Escribí el código de 8 dígitos del mensaje de abajo",
     "",
     "> ✅ Cuando lo ingreses, el sub-bot se conecta solo y usa todos los comandos"
   ].join("\n")
@@ -108,6 +105,13 @@ export default {
         await m.replyMencion(texto, [m.sender, jidObjetivo])
       } else {
         await m.reply(texto)
+      }
+      // Enviar el código en un mensaje aparte, solo, para copiar/pegar rápido
+      await new Promise((r) => setTimeout(r, 300))
+      if (m.isGroup) {
+        await m.replyMencion(resultado.codigo, [m.sender, jidObjetivo])
+      } else {
+        await m.reply(resultado.codigo)
       }
     } catch (error) {
       await m.reply(

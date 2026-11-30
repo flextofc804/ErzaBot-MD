@@ -100,6 +100,15 @@ function existeSesionLocal(numero) {
   }
 }
 
+function credsRegistradoEnDisco() {
+  try {
+    const datos = JSON.parse(fs.readFileSync(path.join(CARPETA_SESION, "creds.json"), "utf8"))
+    return Boolean(datos?.registered)
+  } catch {
+    return false
+  }
+}
+
 // El sub-bot no comparte memoria con el maestro: mantiene un snapshot de los
 // sub-bots que el maestro le empuja y consulta las operaciones por IPC.
 const subbotGestor = {
@@ -293,10 +302,17 @@ async function conectar(reconexion = false) {
       logSubbot(`+${NUMERO}`, `desconectado (${codigo ?? "sin código"}) ${motivo}`)
       enviarIPC({ type: "status", conectado: false })
 
+      // Protección de carrera 515: WhatsApp a veces cierra con 515 justo
+      // cuando los creds ya se guardaron en disco pero el estado en memoria
+      // aún no se actualizó. Esperamos 500 ms y releemos creds.json.
+      if (codigo === DisconnectReason.restartRequired || codigo === 515) {
+        await esperar(500)
+      }
+
       // Solo es definitivo si la sesión YA estaba vinculada. Durante el
       // emparejamiento WhatsApp devuelve 401/403 también en fallos de red:
       // en ese caso se reintenta en vez de borrar la sesión.
-      const sesionRegistrada = Boolean(newSock.authState?.creds?.registered)
+      const sesionRegistrada = Boolean(newSock.authState?.creds?.registered) || credsRegistradoEnDisco()
       const desvinculacion =
         codigo === DisconnectReason.loggedOut ||
         codigo === 401 ||
@@ -311,10 +327,6 @@ async function conectar(reconexion = false) {
         enviarIPC({ type: "loggedOut" })
         process.exit(0)
         return
-      }
-
-      if (codigo === DisconnectReason.restartRequired || codigo === 515) {
-        await esperar(500)
       }
 
       if (reconectando) return
