@@ -1,6 +1,11 @@
 // CONFIGURACION PRINCIPAL DEL BOT - edita aca
 // Numero del dueño (con codigo de pais, sin +): todos los comandos de owner usan este numero
 export const OWNER_NUMERO = "5491127289595"
+export const OWNER_NUMEROS = [
+  "5491127289595",
+  "37455140401" // <-- Pon aquí el segundo número
+]
+
 // JID completo de WhatsApp del dueño
 export const OWNER_NUMERO_JID = `${String(OWNER_NUMERO).replace(/[^0-9]/g, "")}@s.whatsapp.net`
 // Prefijo base del bot (el bot tambien acepta el resto de prefijos # $ % & / . ! ? ;)
