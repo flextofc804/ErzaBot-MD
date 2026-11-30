@@ -2,7 +2,6 @@ import makeWASocket, {
   useMultiFileAuthState,
   fetchLatestBaileysVersion,
   DisconnectReason,
-  Browsers,
   makeCacheableSignalKeyStore
 } from "@whiskeysockets/baileys"
 import pino from "pino"
@@ -22,18 +21,25 @@ const CARPETA_COMANDOS = path.join(RAIZ, "comandos")
 const CARPETA_SESIONES = path.join(RAIZ, "sessions")
 const SESION_PRINCIPAL = path.join(CARPETA_SESIONES, "principal")
 const SESION_HEREDADA = path.join(RAIZ, "zenith_session")
-const VERSION_BOT = "2.0.0"
+const VERSION_BOT = "2.1.0"
 const PREFIJOS_TEXTO = "# $ % & / . ! ? ;"
-const BACKOFF = [3, 6, 12, 24, 48, 60]
-const MAX_ERRORES_GLOBALES = 50
+// Backoff exponencial con techo fijo: 3s -> 6s -> 12s -> 25s -> 45s (nunca deja de reintentar)
+const BACKOFF = [3, 6, 12, 25, 45]
+const HEARTBEAT_MS = 25000
+const LIMPIEZA_MS = 10 * 60 * 1000
+const TTL_IDS_PROPIOS_MS = 5 * 60 * 1000
 
 let sockPrincipal = null
 let tokenSocket = null
 let intentosReconexion = 0
 let temporizadorReconexion = null
+let heartbeatTimer = null
+let limpiezaTimer = null
 let apagando = false
 let erroresGlobales = 0
-const idsPropios = new Set()
+const idsPropios = new Map()
+const metaGrupos = new Map()
+const mensajes = new Map()
 
 function carpetaSesionPrincipal() {
   const tieneNueva = fs.existsSync(path.join(SESION_PRINCIPAL, "creds.json"))
@@ -53,6 +59,33 @@ async function mostrarQrEnTerminal(qr) {
   }
 }
 
+function detenerHeartbeat() {
+  if (heartbeatTimer) {
+    clearInterval(heartbeatTimer)
+    heartbeatTimer = null
+  }
+}
+
+function iniciarHeartbeat(sock) {
+  detenerHeartbeat()
+  let fallosLatido = 0
+  heartbeatTimer = setInterval(async () => {
+    try {
+      await sock.sendPresenceUpdate("available")
+      fallosLatido = 0
+    } catch {
+      fallosLatido += 1
+      // Socket zombi: se cierra para forzar el "close" y que el backoff actúe.
+      if (fallosLatido >= 4) {
+        fallosLatido = 0
+        try {
+          sock.end(undefined)
+        } catch {}
+      }
+    }
+  }, HEARTBEAT_MS)
+}
+
 function programarReconexion(motivo) {
   if (apagando) return
   const indice = Math.min(intentosReconexion, BACKOFF.length - 1)
@@ -66,6 +99,24 @@ function programarReconexion(motivo) {
       programarReconexion("fallo al reconectar")
     })
   }, espera)
+}
+
+function limpiarCaches() {
+  const ahora = Date.now()
+  for (const [id, tiempo] of idsPropios) {
+    if (ahora - tiempo > TTL_IDS_PROPIOS_MS) idsPropios.delete(id)
+  }
+  if (idsPropios.size > 4000) idsPropios.clear()
+  if (metaGrupos.size > 200) metaGrupos.clear()
+  if (mensajes.size > 500) {
+    const sobrantes = mensajes.size - 500
+    let borrados = 0
+    for (const id of mensajes.keys()) {
+      mensajes.delete(id)
+      borrados += 1
+      if (borrados >= sobrantes) break
+    }
+  }
 }
 
 async function iniciarPrincipal() {
@@ -84,20 +135,38 @@ async function iniciarPrincipal() {
     logger: pino({ level: "silent" }),
     browser: ["୲୳ EʀᴢᴀBᴏᴛ-MD/OFC", "Chrome", VERSION_BOT],
     markOnlineOnConnect: false,
-    syncFullHistory: false
+    syncFullHistory: false,
+    generateHighQualityLinkPreview: false,
+    shouldIgnoreJid: (jid) => jid === "status@broadcast" || (typeof jid === "string" && jid.endsWith("@newsletter")),
+    cachedGroupMetadata: async (jid) => metaGrupos.get(jid),
+    keepAliveIntervalMs: 30000,
+    connectTimeoutMs: 90000,
+    defaultQueryTimeoutMs: 60000
   })
 
+  if (sockPrincipal && sockPrincipal !== sock) {
+    try {
+      sockPrincipal.end(undefined)
+    } catch {}
+  }
   sockPrincipal = sock
   registrarEventosGrupo(sock, "BOT PRINCIPAL")
   subbots.registrarSockAvisos(sock)
   envolverEnvioCanal(sock, {
     alEnviar: (respuesta) => {
       if (respuesta?.key?.id) {
-        idsPropios.add(String(respuesta.key.id))
+        idsPropios.set(String(respuesta.key.id), Date.now())
         if (idsPropios.size > 5000) idsPropios.clear()
       }
     }
   })
+
+  const envioBase = sock.sendMessage.bind(sock)
+  sock.sendMessage = async (...args) => {
+    const resultado = await envioBase(...args)
+    if (resultado?.key?.id) mensajes.set(resultado.key.id, args[1] || {})
+    return resultado
+  }
 
   sock.ev.on("creds.update", saveCreds)
 
@@ -108,16 +177,23 @@ async function iniciarPrincipal() {
     if (connection === "open") {
       intentosReconexion = 0
       clearTimeout(temporizadorReconexion)
-      logEvento("BOT PRINCIPAL", `conectado como +${String(sock.user?.id || "").split(":")[0].split("@")[0]} ✅`, "ok")
+      iniciarHeartbeat(sock)
+      const propio = String(sock.user?.id || "").split(":")[0].split("@")[0]
+      logEvento("BOT PRINCIPAL", `conectado como +${propio} ✅`, "ok")
       return
     }
     if (connection !== "close") return
+    detenerHeartbeat()
     const codigo = lastDisconnect?.error?.output?.statusCode
     const motivo = lastDisconnect?.error?.message || "sin detalle"
     logEvento("BOT PRINCIPAL", `desconectado (${codigo ?? "sin código"}) ${motivo}`, "warn")
-    if (codigo === DisconnectReason.loggedOut || codigo === 401 || codigo === 403 || codigo === DisconnectReason.forbidden) {
+    const registrada = Boolean(state.creds?.registered)
+    if (registrada && (codigo === DisconnectReason.loggedOut || codigo === 401 || codigo === DisconnectReason.forbidden || codigo === 403)) {
       logEvento("BOT PRINCIPAL", "sesión cerrada desde el teléfono: no se reconecta automáticamente", "error")
       return
+    }
+    if (codigo === DisconnectReason.restartRequired || codigo === 515) {
+      await new Promise((resolver) => setTimeout(resolver, 500))
     }
     programarReconexion("conexión cerrada")
   })
@@ -126,6 +202,9 @@ async function iniciarPrincipal() {
     if (evento?.type !== "notify") return
     for (const mensaje of evento.messages || []) {
       if (mensaje?.key?.id && idsPropios.has(String(mensaje.key.id))) continue
+      if (mensaje?.key?.id && mensaje?.message) {
+        mensajes.set(mensaje.key.id, mensaje.message)
+      }
       procesarMensaje(sock, mensaje, { instancia: "BOT PRINCIPAL", subbotManager: subbots }).catch((error) =>
         logError("BOT PRINCIPAL", error, "messages.upsert")
       )
@@ -138,9 +217,9 @@ async function iniciarPrincipal() {
 function registrarErrorGlobal(tipo, error) {
   erroresGlobales += 1
   logError("PROCESO", error, tipo)
-  if (erroresGlobales >= MAX_ERRORES_GLOBALES) {
-    logSistema(`Se acumularon ${erroresGlobales} errores globales: reiniciando proceso para limpiar estado`)
-    process.exit(1)
+  if (erroresGlobales % 100 === 0) {
+    logSistema(`${erroresGlobales} errores capturados: el proceso sigue vivo (sin reinicio forzado)`)
+    limpiarCaches()
   }
 }
 
@@ -152,14 +231,36 @@ function cierreOrdenado(senal) {
     guardarDB()
   } catch {}
   clearTimeout(temporizadorReconexion)
+  detenerHeartbeat()
+  if (limpiezaTimer) {
+    clearInterval(limpiezaTimer)
+    limpiezaTimer = null
+  }
   subbots.prepararApagado()
   try {
     sockPrincipal?.end(undefined)
   } catch {}
-  setTimeout(() => process.exit(0), 800)
+  setTimeout(() => process.exit(0), 1200)
+}
+
+function cargarEnv() {
+  try {
+    const envPath = path.join(RAIZ, ".env")
+    if (!fs.existsSync(envPath)) return
+    const contenido = fs.readFileSync(envPath, "utf8")
+    for (const linea of contenido.split(/\r?\n/)) {
+      const m = linea.match(/^\s*([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)\s*$/)
+      if (!m) continue
+      const key = m[1]
+      let val = m[2].trim()
+      if ((val.startsWith('"') && val.endsWith('"')) || (val.startsWith("'") && val.endsWith("'"))) val = val.slice(1, -1)
+      if (process.env[key] === undefined) process.env[key] = val
+    }
+  } catch {}
 }
 
 async function arrancar() {
+  cargarEnv()
   process.on("uncaughtException", (error) => registrarErrorGlobal("uncaughtException", error))
   process.on("unhandledRejection", (error) => registrarErrorGlobal("unhandledRejection", error))
   process.on("SIGINT", () => cierreOrdenado("SIGINT"))
@@ -169,6 +270,9 @@ async function arrancar() {
   obtenerDB()
   await cargarComandos(CARPETA_COMANDOS)
 
+  limpiezaTimer = setInterval(limpiarCaches, LIMPIEZA_MS)
+  if (typeof limpiezaTimer.unref === "function") limpiezaTimer.unref()
+
   logArranque({
     version: VERSION_BOT,
     prefijos: PREFIJOS_TEXTO,
@@ -176,11 +280,19 @@ async function arrancar() {
     subbots: subbots.total()
   })
 
-  await subbots.autoarrancar()
+  // Los sub-bots corren como procesos hijos: se levantan en paralelo escalonado
+  // (1 cada 1.5s) mientras el bot principal se conecta.
+  subbots.autoarrancar().catch((error) => logError("SUB-BOTS", error, "autoarranque"))
   await iniciarPrincipal()
 }
 
 arrancar().catch((error) => {
   logError("ARRANQUE", error, "iniciando el bot")
-  process.exit(1)
+  // Nunca se apaga: si falló un arranque puntual, reintenta solo la conexión.
+  setTimeout(() => {
+    iniciarPrincipal().catch((fallo) => {
+      logError("ARRANQUE", fallo, "reintentando conexión")
+      programarReconexion("arranque fallido")
+    })
+  }, 3000)
 })
