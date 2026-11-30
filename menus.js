@@ -221,7 +221,7 @@ const menuCategories = {
       {
         title: "🎬 YOUTUBE",
         items: [
-          { cmd: "play", desc: "audio de YouTube" },
+          { cmd: "play", aliases: ["audio", "mp3", "playaudio"], desc: "audio de YouTube" },
           { cmd: "mp4", desc: "video de YouTube" },
           { cmd: "ytsearch", desc: "buscar en YouTube" }
         ]
@@ -233,7 +233,7 @@ const menuCategories = {
           { cmd: "facebook", desc: "descargar de Facebook" },
           { cmd: "instagram", desc: "descargar de Instagram" },
           { cmd: "twitter", desc: "descargar de Twitter / X" },
-          { cmd: "pinterest", desc: "buscar en Pinterest" }
+          { cmd: "pinterest", aliases: ["pin"], desc: "buscar en Pinterest" }
         ]
       },
       {
