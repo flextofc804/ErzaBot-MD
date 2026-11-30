@@ -221,26 +221,27 @@ const menuCategories = {
       {
         title: "🎬 YOUTUBE",
         items: [
-          { cmd: "play", aliases: ["audio", "mp3", "playaudio"], desc: "audio de YouTube" },
-          { cmd: "mp4", desc: "video de YouTube" },
-          { cmd: "ytsearch", desc: "buscar en YouTube" }
+          { cmd: "play", aliases: ["audio", "mp3", "playaudio", "ytaudio", "song", "musica"], desc: "audio de YouTube" },
+          { cmd: "play2", aliases: ["playvideo", "video"], desc: "video de YouTube" },
+          { cmd: "mp4", aliases: ["ytmp4"], desc: "video de YouTube en mp4" },
+          { cmd: "ytsearch", aliases: ["search"], desc: "buscar en YouTube" }
         ]
       },
       {
         title: "🌐 REDES SOCIALES",
         items: [
-          { cmd: "tiktok", desc: "descargar de TikTok" },
-          { cmd: "facebook", desc: "descargar de Facebook" },
-          { cmd: "instagram", desc: "descargar de Instagram" },
-          { cmd: "twitter", desc: "descargar de Twitter / X" },
+          { cmd: "tiktok", aliases: ["tt", "ttdl"], desc: "descargar de TikTok" },
+          { cmd: "facebook", aliases: ["fb"], desc: "descargar de Facebook" },
+          { cmd: "instagram", aliases: ["reel", "ig"], desc: "descargar de Instagram" },
+          { cmd: "twitter", aliases: ["x"], desc: "descargar de Twitter / X" },
           { cmd: "pinterest", aliases: ["pin"], desc: "buscar en Pinterest" }
         ]
       },
       {
         title: "📁 ARCHIVOS",
         items: [
-          { cmd: "mediafire", desc: "descargar de MediaFire" },
-          { cmd: "pixiv", desc: "buscar en Pixiv" }
+          { cmd: "mediafire", aliases: ["mf"], desc: "descargar de MediaFire" },
+          { cmd: "pixiv", aliases: ["px", "pixivpdf"], desc: "buscar en Pixiv" }
         ]
       }
     ]
