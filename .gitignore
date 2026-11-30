@@ -21,6 +21,9 @@ backups/
 /assets/menus/
 
 # CREDENCIALES: nunca subir sesiones de WhatsApp ni claves de API
+.env
+.env.local
+access_token.txt
 /subbots/
 /sessions/
 /zeta-core.txt

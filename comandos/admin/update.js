@@ -7,13 +7,13 @@ import { fileURLToPath } from "node:url"
 const execAsync = promisify(exec)
 
 export default {
-  command: ["update","pull","git"],
+  command: ["update", "actualizar", "pull", "git"],
   category: "admin",
   group: false,
   admin: false,
   botAdmin: false,
   owner: true,
-  description: "Migrado de index-legacy.js (update, pull, git)",
+  description: "Actualiza el bot descargando los últimos cambios desde GitHub",
   async execute(sock, m, args, ctx) {
     const msg = m.mensaje || { key: m.key, message: {} }
     const from = m.chat
@@ -34,25 +34,42 @@ export default {
     const saveDB = ctx.guardarDB
     const getGroupMeta = (s, j) => obtenerMetaGrupo(s, j || from)
 
-if (!isOwner || !numerosOwner().has(String(senderNumber || "").replace(/\D/g, ""))) {
-  await reply(panel("SOLO EL DUEÑO", "> Este comando es exclusivo del dueño del bot 🔒"))
-  return
-}
-if (command === "git" && text.trim().toLowerCase() !== "pull") {
-  await reply("Usa .git pull (o .update / .pull)")
-  return
-}
-await reply("⏳ Ejecutando git pull...")
-const cwdBot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..")
-try {
-  await execAsync("git stash push -q -- database.json || true", { cwd: cwdBot, timeout: 30000 })
-  const { stdout, stderr } = await execAsync("git pull", { cwd: cwdBot, timeout: 60000 })
-  await execAsync("git stash pop -q || true", { cwd: cwdBot, timeout: 30000 }).catch(() => {})
-  const salida = String(stdout || stderr || "").trim()
-  await reply(panel("UPDATE", `> git pull OK${salida ? `\n> ${salida.slice(0, 500).replace(/\n/g, "\n> ")}` : "\n> sin cambios"}`))
-} catch (e) {
-  await execAsync("git stash pop -q || true", { cwd: cwdBot, timeout: 30000 }).catch(() => {})
-  await reply(`❌ git pull fallo:\n${String(e?.stderr || e?.stdout || e?.message || e).slice(0, 500)}`)
-}
+    if (!isOwner || !numerosOwner().has(String(senderNumber || "").replace(/\D/g, ""))) {
+      await reply(panel("SOLO EL DUEÑO", "> Este comando es exclusivo del dueño del bot 🔒"))
+      return
+    }
+    if (command === "git" && text.trim().toLowerCase() !== "pull") {
+      await reply("Usa .git pull (o .update / .pull / .actualizar)")
+      return
+    }
+
+    await reply("🔄 *Conectando con GitHub (`ErzaBot-MD`) y descargando actualizaciones...*")
+
+    try {
+      const token = process.env.ACCESS_TOKEN || ""
+      const repoUrl = token
+        ? `https://flextofc804:${token}@github.com/flextofc804/ErzaBot-MD.git`
+        : "https://github.com/flextofc804/ErzaBot-MD.git"
+
+      const comandoGit = [
+        `if [ ! -d .git ]; then git init && git remote add origin "${repoUrl}"; else git remote set-url origin "${repoUrl}"; fi`,
+        `git fetch origin main`,
+        `git reset --hard origin/main`,
+        `git log -1 --pretty=format:"%h - %s (%cr)"`
+      ].join(" && ")
+
+      const cwdBot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..")
+      const { stdout } = await execAsync(comandoGit, { cwd: cwdBot, timeout: 120000 })
+      await reply(`✅ *¡Actualización descargada con éxito!*\n\n📌 *Último cambio:*\n\`\`\`${stdout.trim()}\`\`\`\n\n⚡ *Reiniciando bot para aplicar cambios...*`)
+
+      setTimeout(() => {
+        process.exit(0)
+      }, 1500)
+    } catch (err) {
+      const detalle = String(err?.stderr || err?.message || err)
+        .replace(/ghp_[a-zA-Z0-9]+/g, "***TOKEN***")
+        .replace(/github_pat_[a-zA-Z0-9_]+/g, "***TOKEN***")
+      await reply(`❌ *Error al actualizar desde GitHub:*\n\`\`\`${detalle}\`\`\``)
+    }
   }
 }
