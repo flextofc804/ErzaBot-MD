@@ -3,7 +3,7 @@
 export const OWNER_NUMERO = "5491127289595"
 export const OWNER_NUMEROS = [
   "5491127289595",
-  "37455140401" // <-- Pon aquí el segundo número
+  "374551404011" // <-- Pon aquí el segundo número
 ]
 
 // JID completo de WhatsApp del dueño
