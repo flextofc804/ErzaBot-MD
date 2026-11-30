@@ -19,7 +19,7 @@ function explicarError(mensaje) {
 }
 
 export default {
-  command: ["play", "ytaudio", "playaudio", "song", "musica"],
+  command: ["play", "audio", "mp3", "playaudio", "ytaudio", "song", "musica"],
   category: "descargas",
   group: false,
   admin: false,

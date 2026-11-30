@@ -1,5 +1,16 @@
 import { panel, obtenerMetaGrupo, getGroupSettings, getUserEconomy, getUserProfile, getUserGacha, getWarns, addXP, formatCoins, getRarityColor, reaccionar, startTyping, stopTyping, sleep, tempFile, removeFile, searchHistory, ttSearchCooldown, gachaCharacters, config, downloadMediaMessage, getContentType, fs, path, pino, axios, crypto, enviarPortada, decorarPortada, fmtDuracion, fmtVisitas, isNsfwText, normalizeText, menuCategorias, contarUsuariosBot, formatearUptime, fechaHoraArgentina, imageToSticker, videoToSticker, stickerToImage, primerFrameVideo, loadSharp, loadFfmpeg, stickerListo, spackPorNombre, SPACK_PENDIENTES, mandarPackReal, sendAlbumVideos, enviarMenuVisual, elegirSimbolos, estilizarLetra, jidCore, jidVariantSet, jidANumero, numeroLimpioSub, pinSearchCooldown, iniciarSubBot, detenerSubBot, SUBBOTS, PEDIGO_CODIGO, PREFIJOS_BASE } from "../../lib/legacy-bridge.js"
 
+// Cada pin existe en varios tamaños; se prueban todos hasta que uno responda.
+function variantesPin(url) {
+  const base = String(url || "").replace(/\/(?:originals|736x|564x|474x)\//, "/TAMANO/")
+  if (!base.includes("/TAMANO/")) return [String(url || "")]
+  return ["736x", "564x", "474x", "originals"].map((tamano) => base.replace("/TAMANO/", `/${tamano}/`))
+}
+
+function clavePin(url) {
+  return String(url || "").split("/").pop()
+}
+
 export default {
   command: ["pinterest","pin"],
   category: "descargas",
@@ -78,18 +89,33 @@ try {
       console.log("pin: JSON embebido no usable →", pinJsonError?.message || pinJsonError)
     }
     if (!imagenes.length) {
-      const pinRegex = /https:\/\/i\.pinimg\.com\/(?:originals|736x)\/[0-9a-f/]+\.(?:jpg|png|jpeg|webp)/g
-      imagenes = [...new Set((fuente.match(pinRegex) || []).map((u) => u.replace(/\/(?:originals|736x)\//, "/736x/")))].slice(0, 5)
+      const pinRegex = /https:\/\/i\.pinimg\.com\/(?:originals|736x|564x|474x)\/[0-9a-f/]+\.(?:jpg|png|jpeg|webp)/g
+      const vistos = new Set()
+      imagenes = []
+      for (const encontrada of fuente.match(pinRegex) || []) {
+        // 474x, 564x y 736x del mismo pin son la misma imagen: se cuenta una sola vez.
+        const clave = clavePin(encontrada)
+        if (vistos.has(clave)) continue
+        vistos.add(clave)
+        imagenes.push(encontrada)
+        if (imagenes.length >= 5) break
+      }
     }
   }
-  imagenes = [...new Set(imagenes)].slice(0, 5)
+  const unicas = new Set()
+  imagenes = imagenes.filter((url) => {
+    const clave = clavePin(url)
+    if (!clave || unicas.has(clave)) return false
+    unicas.add(clave)
+    return true
+  }).slice(0, 5)
   if (!imagenes.length) {
     await reply(`😐 No encontré imágenes de Pinterest para "${pinQuery}". Probá con otras palabras.`)
     return
   }
   const pinBajados = []
   for (let i = 0; i < imagenes.length; i++) {
-    const candidatas = [...new Set([imagenes[i], imagenes[i].replace("/736x/", "/originals/")])]
+    const candidatas = variantesPin(imagenes[i])
     for (const candidata of candidatas) {
       try {
         const pinResp = await fetch(candidata, {
@@ -100,10 +126,12 @@ try {
         if (!pinResp.ok || !tipo.startsWith("image/")) throw new Error(`HTTP ${pinResp.status} ${tipo}`)
         const buf = Buffer.from(await pinResp.arrayBuffer())
         if (buf.length < 5120) throw new Error("imagen vacía")
-        const pinFile = tempFile("jpg")
+        const extension = tipo.includes("webp") ? "webp" : tipo.includes("png") ? "png" : "jpg"
+        const pinFile = tempFile(extension)
         fs.writeFileSync(pinFile, buf)
         pinBajados.push({ kind: "image", file: pinFile, caption: "" })
-        return
+        // Antes había un return acá: cortaba el comando y nunca se enviaban las fotos.
+        break
       } catch (imgError) {
         console.log(`pin: imagen ${i + 1} falló (${candidata.slice(28, 60)}) →`, imgError?.message || imgError)
       }
