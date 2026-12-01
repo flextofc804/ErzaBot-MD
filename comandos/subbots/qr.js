@@ -80,7 +80,7 @@ export default {
     try {
       const resultado = await ctx.subbotManager.crear(numeroObjetivo, {
         sock,
-        id: m.chat,
+        jid: m.chat,
         modoQr: true
       })
       if (resultado?.yaVinculado) {
