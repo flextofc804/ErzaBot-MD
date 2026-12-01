@@ -384,7 +384,10 @@ async function conectar(reconexion = false) {
     if (newSock.user?.id) return
 
     let ultimoError = null
-    for (let intento = 1; intento <= 3; intento += 1) {
+    // 5 intentos con espera larga: WhatsApp a veces rechaza el pedido de
+    // código las primeras veces (401 de arranque o límite temporal) y con
+    // 3 intentos cortos se rendía antes de conseguirlo.
+    for (let intento = 1; intento <= 5; intento += 1) {
       try {
         const codigo = await newSock.requestPairingCode(numeroParaPairing(NUMERO))
         const formateado = formatearCodigo(codigo)
@@ -393,8 +396,8 @@ async function conectar(reconexion = false) {
         return
       } catch (error) {
         ultimoError = error
-        logSubbot(`+${NUMERO}`, `intento ${intento}/3 de pairing falló: ${error?.message || error}`)
-        if (intento < 3) await esperar(2000)
+        logSubbot(`+${NUMERO}`, `intento ${intento}/5 de pairing falló: ${error?.message || error}`)
+        if (intento < 5) await esperar(4000)
       }
     }
     throw new Error(`No se pudo generar el código de vinculación: ${ultimoError?.message || "conexión fallida"}`)
