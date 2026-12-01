@@ -476,10 +476,12 @@ const ES_URL_IMAGEN = /\.(jpe?g|png|webp|gif|heic)(\?|#|$)/i
 async function zetaCoreInstagram(url, prefix) {
   let dlError = null
   let errorMeta = null
+  let tipoPost = ""
   // 1) metadata del post por /instagram (SIN clave): candidatos = links CDN directos
   let candidatos = []
   try {
     const data = await zetaCoreJson("/instagram", new URLSearchParams({ query: url }))
+    tipoPost = String(data?.tipo || data?.type || "").toLowerCase()
     candidatos = zetaCoreCandidatosMedia(data)
   } catch (e) {
     errorMeta = e
@@ -506,10 +508,19 @@ async function zetaCoreInstagram(url, prefix) {
     for (const b of delAlbum) removeFile(b.file)
   }
   // 3) DIRECTO PRIMERO: los links CDN de Instagram NO necesitan la clave de /dl
+  // Se separan videos de imagenes: si el post es un reel/video y Instagram solo
+  // expuso la MINIATURA (jpg), NO se manda la miniatura haciendose pasar por el
+  // video (eso era el "reel que llega como imagen con logo de pausa").
+  const esVideoElPost = /video|reel/.test(tipoPost)
   const bajados = []
   for (const directo of candidatos) {
     if (bajados.length >= 5) break
-    const tipoCand = ES_URL_IMAGEN.test(directo) ? "imagen" : "video"
+    const esImagenUrl = ES_URL_IMAGEN.test(directo)
+    if (esVideoElPost && esImagenUrl && bajados.length === 0 && !candidatos.some((c) => !ES_URL_IMAGEN.test(c))) {
+      // solo hay miniatura y el post es video: no sirve, probamos /dl y si no, error claro
+      break
+    }
+    const tipoCand = esImagenUrl ? "imagen" : "video"
     try {
       const file = await zetaCoreSaveFile(directo, `${prefix}_${bajados.length}`, tipoCand)
       bajados.push({ file, tipo: tipoCand })
@@ -526,9 +537,10 @@ async function zetaCoreInstagram(url, prefix) {
     for (const b of bajados) if (b !== video) removeFile(b.file)
     return { file: video.file, tipo: "video" }
   }
-  if (bajados.length) {
+  if (bajados.length && !esVideoElPost) {
     return { tipo: "imagen", files: bajados.filter((b) => b.tipo === "imagen").map((b) => b.file) }
   }
+  for (const b of bajados) removeFile(b.file)
   // 4) /dl como respaldo (necesita la clave de la linea 3 de zeta-core.txt)
   try {
     const file = await zetaCoreDlRetry(url, "instagram", prefix)
