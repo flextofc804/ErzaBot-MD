@@ -252,7 +252,7 @@ async function conectar(reconexion = false) {
       if (evento?.type !== "notify") return
       for (const mensaje of evento.messages || []) {
         if (mensaje?.key?.id && mensaje?.message) {
-          mensajes.set(mensaje.key.id, args[1] || {})
+          mensajes.set(mensaje.key.id, mensaje.message)
         }
         procesarMensaje(newSock, mensaje, { instancia: `SUB-BOT +${NUMERO}`, subbotManager: subbotGestor }).catch((error) =>
           logError(`SUB-BOT +${NUMERO}`, error, "messages.upsert")
