@@ -32,10 +32,10 @@ if (!isOwner && !SUBBOTS.has(senderNumber)) {
   await reply("Solo el dueño o el numero conectado como sub-bot puede usar #stop")
   return
 }
-const numStop = isOwner ? (numeroLimhioSub(args[0] || "") || senderNumber) : senderNumber
+const numStop = isOwner ? (numeroLimpioSub(args[0] || "") || senderNumber) : senderNumber
 try {
   await detenerSubBot(numStop, false)
-  await reply(`${panel(`SUB-BOT DETENIDO`, `> ⏹ +${numStop} fue desconectado\n> Su sesión queda guardada\n> Se reconecta solo cuando reinicies el bot`)}`)
+  await reply(`${panel(`SUB-BOT DETENIDO`, `> ⏹ +${numStop} fue desconectado\n> Su sesion queda guardada\n> Se reconecta solo cuando reinicies el bot`)}`)
 } catch (e) {
   await reply(String(e?.message || "No se pudo detener ese sub-bot"))
 }
