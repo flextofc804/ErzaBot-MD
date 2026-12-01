@@ -270,7 +270,9 @@ async function conectar(reconexion = false) {
 
     newSock.ev.on("connection.update", async (actualizacion) => {
       if (actualizacion?.qr) {
-        enviarIPC({ type: "qr", qr: actualizacion.qr })
+        // En modo código NO se avisa el QR: el manager resolvería la creación
+        // con el QR antes del pairing y .code se quedaría sin código.
+        if (MODO_QR) enviarIPC({ type: "qr", qr: actualizacion.qr })
         return
       }
       const { connection, lastDisconnect } = actualizacion || {}
@@ -399,7 +401,7 @@ async function conectar(reconexion = false) {
         const codigo = await newSock.requestPairingCode(numeroParaPairing(NUMERO))
         const formateado = formatearCodigo(codigo)
         logCodigo(NUMERO, formateado)
-        enviarIPC({ type: "pairing", code: formateado, vence: Date.now() + 600000 })
+        enviarIPC({ type: "pairing", code: formateado, vence: Date.now() + 60000 })
         return
       } catch (error) {
         ultimoError = error
