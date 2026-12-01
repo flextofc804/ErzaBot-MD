@@ -9,8 +9,6 @@ function esEnlaceTiktok(texto) {
   return /(tiktok\.com|vm\.tiktok\.com|vt\.tiktok\.com)/i.test(String(texto || ""))
 }
 
-// Datos del video (creador, titulo, likes, visitas y duracion) para la ficha.
-// Si el proveedor no responde, se sigue con la descarga y la leyenda normal.
 async function metaTiktok(enlace) {
   try {
     const { default: axios } = await import("axios")
@@ -110,48 +108,9 @@ export default {
         return
       }
 
-      const { tiktokDownload } = await import("../../downloader.js")
-      const resultado = await tiktokDownload(enlace)
-
-      if (resultado.type === "video") {
-        archivosTemporales.push(resultado.file)
-        const tamano = fs.statSync(resultado.file).size
-        const leyenda = meta
-          ? ficha
-          : resultado.caption
-            ? `⋆ ୲୳ ⋆ TikTok ⋆ ୲୳ ⋆\n${String(resultado.caption).slice(0, 120)}`
-            : LEYENDA_TIKTOK
-        if (tamano > LIMITE_VIDEO) {
-          await sock.sendMessage(
-            m.chat,
-            { document: { url: resultado.file }, mimetype: "video/mp4", fileName: "erzabot_tiktok.mp4", caption: leyenda },
-            { quoted: m.mensaje || undefined }
-          )
-        } else {
-          await sock.sendMessage(
-            m.chat,
-            { video: fs.readFileSync(resultado.file), mimetype: "video/mp4", caption: leyenda },
-            { quoted: m.mensaje || undefined }
-          )
-        }
-        m.reaccionar(["✅"]).catch(() => {})
-        return
-      }
-
-      const imagenes = (resultado.files || []).slice(0, 10)
-      if (!imagenes.length) {
-        await m.reply(panel("SIN CONTENIDO", "> No encontré fotos ni video en ese enlace"))
-        return
-      }
-      for (const imagen of imagenes) {
-        archivosTemporales.push(imagen)
-        await sock.sendMessage(
-          m.chat,
-          { image: fs.readFileSync(imagen), caption: "⋆ ୲୳ ⋆ TikTok ⋆ ୲୳ ⋆" },
-          { quoted: m.mensaje || undefined }
-        )
-      }
-      m.reaccionar(["✅"]).catch(() => {})
+      await m.reply(panel("SIN CONTENIDO", "> No pude descargar el video de TikTok (probá con otro link)"))
+      m.reaccionar(["❌"]).catch(() => {})
+      return
     } catch (error) {
       await m.reply(
         panel(

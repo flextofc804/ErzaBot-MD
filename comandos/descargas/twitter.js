@@ -59,34 +59,8 @@ try {
       console.log("API propia twitter falló:", twApiError?.message || twApiError)
     }
   }
-  const tweetId = (text.match(/status\/(\d+)/) || [])[1] || (text.match(/^\d+$/) || [])[0]
-  if (!tweetId) {
-    await reply("No pude leer el ID del tweet. Pasá el link completo.")
-    return
-  }
-  const tweet = await axios.get(`https://cdn.syndication.twimg.com/tweet-result?id=${tweetId}&lang=es&token=a`, {
-    headers: { "User-Agent": "Mozilla/5.0", Accept: "application/json" },
-    timeout: 20000
-  })
-  const media = tweet.data?.mediaDetails || []
-  const videoVariant = media
-    .flatMap((item) => item.video_info?.variants || [])
-    .filter((variant) => variant.content_type === "video/mp4")
-    .sort((a, b) => (b.bitrate || 0) - (a.bitrate || 0))[0]
-  if (videoVariant) {
-    const twVideo = await axios.get(videoVariant.url, { responseType: "arraybuffer", timeout: 60000 })
-    reaccionar(sock, from, msg, ["✅"]).catch(() => {})
-    await sock.sendMessage(from, { video: Buffer.from(twVideo.data), mimetype: "video/mp4" }, { quoted: msg })
-    return
-  }
-  const photo = media.find((item) => item.media_url_https)
-  if (photo) {
-    const twImg = await axios.get(photo.media_url_https, { responseType: "arraybuffer", timeout: 60000 })
-    reaccionar(sock, from, msg, ["✅"]).catch(() => {})
-    await sock.sendMessage(from, { image: Buffer.from(twImg.data) }, { quoted: msg })
-    return
-  }
-  await reply("Ese tweet no tiene video ni imagen")
+  await reply("No pude descargar el tweet (probá con otro link)")
+  reaccionar(sock, from, msg, ["❌"]).catch(() => {})
 } catch (e) {
   console.log("Error en twitter:", e?.message || e)
   await reply("Error al descargar de Twitter/X")
