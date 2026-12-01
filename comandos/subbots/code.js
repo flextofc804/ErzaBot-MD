@@ -110,6 +110,9 @@ export default {
         try {
           await ctx.subbotManager.eliminar(resultado.numero)
         } catch {}
+        // Margen extra: que el worker viejo termine su flush final de Baileys
+        // antes de que el worker nuevo lea creds.json
+        await new Promise((r) => setTimeout(r, 500))
         const reintentado = await ctx.subbotManager.crear(numeroObjetivo, {
           sock,
           jid: m.chat,
