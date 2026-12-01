@@ -1,6 +1,7 @@
 import makeWASocket, {
   useMultiFileAuthState,
   fetchLatestBaileysVersion,
+  fetchLatestWaWebVersion,
   DisconnectReason,
   Browsers,
   makeCacheableSignalKeyStore,
@@ -164,11 +165,14 @@ process.on("message", (msg) => {
 
 async function obtenerVersion() {
   try {
-    const resultado = await fetchLatestBaileysVersion()
-    return resultado?.version
-  } catch {
-    return undefined
-  }
+    const r1 = await fetchLatestWaWebVersion()
+    if (r1?.isLatest && Array.isArray(r1?.version)) return r1.version
+  } catch {}
+  try {
+    const r2 = await fetchLatestBaileysVersion()
+    if (r2?.isLatest && Array.isArray(r2?.version)) return r2.version
+  } catch {}
+  return undefined
 }
 
 async function sincronizarGrupos() {
@@ -309,9 +313,6 @@ async function conectar(reconexion = false) {
         await esperar(500)
       }
 
-      // Solo es definitivo si la sesión YA estaba vinculada. Durante el
-      // emparejamiento WhatsApp devuelve 401/403 también en fallos de red:
-      // en ese caso se reintenta en vez de borrar la sesión.
       const sesionRegistrada = Boolean(newSock.authState?.creds?.registered) || credsRegistradoEnDisco()
       const desvinculacion =
         codigo === DisconnectReason.loggedOut ||
@@ -319,8 +320,25 @@ async function conectar(reconexion = false) {
         codigo === DisconnectReason.forbidden ||
         codigo === 403 ||
         codigo === DisconnectReason.badSession
-      const mortal = sesionRegistrada && desvinculacion
-      if (mortal) {
+
+      // SESIÓN NUNCA VINCULADA: detener inmediatamente, sin bucle de
+      // reconexión, y borrar la carpeta para que el usuario pueda pedir un
+      // .code limpio cuando quiera. Esto cubre 408 (QR refs ended), 401
+      // Connection Failure y timeouts de código.
+      if (!sesionRegistrada) {
+        logSubbot(`+${NUMERO}`, `sesión no vinculada (${codigo ?? "sin código"}): deteniendo sin reintentar`)
+        try {
+          fs.rmSync(CARPETA_SESION, { recursive: true, force: true })
+        } catch {}
+        enviarIPC({ type: "expired" })
+        process.exit(0)
+        return
+      }
+
+      // SESIÓN YA VINCULADA: solo es mortal si el usuario cerró sesión
+      // desde Dispositivos vinculados (loggedOut/forbidden). En ese caso se
+      // borra la carpeta y se detiene.
+      if (desvinculacion) {
         try {
           fs.rmSync(CARPETA_SESION, { recursive: true, force: true })
         } catch {}
@@ -368,7 +386,7 @@ async function conectar(reconexion = false) {
         const codigo = await newSock.requestPairingCode(numeroParaPairing(NUMERO))
         const formateado = formatearCodigo(codigo)
         logCodigo(NUMERO, formateado)
-        enviarIPC({ type: "pairing", code: formateado, vence: Date.now() + 600000 })
+        enviarIPC({ type: "pairing", code: formateado, vence: Date.now() + 60000 })
         return
       } catch (error) {
         ultimoError = error
