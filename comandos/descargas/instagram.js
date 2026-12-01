@@ -191,11 +191,12 @@ try {
   }
   if (igApiFile) {
     const igBuffer = fs.readFileSync(igApiFile)
-    await sock.sendMessage(
-      from,
-      { video: igBuffer, mimetype: "video/mp4", caption: "୲୳ EʀᴢᴀBᴏᴛ-MD/OFC - Instagram" },
-      { quoted: msg }
-    )
+    const esImgIg = igBuffer.length > 3 && (igBuffer[0] === 0xff && igBuffer[1] === 0xd8 || igBuffer[0] === 0x89 && igBuffer[1] === 0x50 || (igBuffer.subarray(0, 4).toString("latin1") === "RIFF" && igBuffer.subarray(8, 12).toString("latin1") === "WEBP") || igBuffer.subarray(0, 3).toString("latin1") === "GIF")
+    if (esImgIg) {
+      await sock.sendMessage(from, { image: igBuffer, caption: "ʙʏ EʀᴢᴀBᴏᴛ-MD/OFC - Instagram" }, { quoted: msg })
+    } else {
+      await sock.sendMessage(from, { video: igBuffer, mimetype: "video/mp4", caption: "୲୳ EʀᴢᴀBᴏᴛ-MD/OFC - Instagram" }, { quoted: msg })
+    }
     reaccionar(sock, from, msg, ["✅"]).catch(() => {})
     removeFile(igApiFile)
     return
