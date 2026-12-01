@@ -130,15 +130,34 @@ export default {
         )
         return
       }
-      if (!resultado.codigo) {
+      if (resultado?.qr) {
+        // No debería pasar en modo código, pero si pasa no se miente al usuario.
         await m.reply(
           panel(
-            "SUB-BOT YA VINCULADO",
+            "NO SE PUDO GENERAR EL CÓDIGO",
             [
-              `> +${numeroObjetivo} ya tiene una sesión guardada en el servidor`,
-              "> 🔄 La estoy reconectando automáticamente",
-              "⏳ Si en un minuto no aparece en línea, borralo y creá uno nuevo:",
-              `> *${ctx.prefix}delbot ${numeroObjetivo}*`
+              "> El sub-bot respondió con un QR en vez de un código 🤕",
+              "> 🔁 Probá de nuevo:",
+              "> *" + ctx.prefix + "code " + numeroObjetivo + "*"
+            ].join("\n")
+          )
+        )
+        return
+      }
+      if (!resultado?.codigo) {
+        // Sin código no hay vinculación: se apaga el worker para no dejar un
+        // proceso colgado y se avisa del fallo real (nunca "ya vinculado").
+        try {
+          await ctx.subbotManager.detener(numeroObjetivo)
+        } catch {}
+        await m.reply(
+          panel(
+            "NO SE PUDO GENERAR EL CÓDIGO",
+            [
+              `> ❌ +${numeroObjetivo} no devolvió un código de vinculación`,
+              "> 🧹 La sesión temporal fue descartada",
+              "> 🔁 Probá de nuevo:",
+              "> *" + ctx.prefix + "code " + numeroObjetivo + "*"
             ].join("\n")
           )
         )
