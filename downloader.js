@@ -506,10 +506,11 @@ export async function instagramDownload(url) {
   //    devuelve la original.
   // 3) GraphQL/embed quedan como ultimo recurso (suelen recortar a cuadrado).
   let found = await instagramFromPage(target)
-  if (!found || found.cropped) {
+  const esReel = /\/reels?\//i.test(target)
+  if (!found || found.cropped || (esReel && found?.type !== "video")) {
     found = (await instagramFromJina(target)) || found
   }
-  if (!found || found.cropped) {
+  if (!found || found.cropped || (esReel && found?.type !== "video")) {
     found = (await instagramFromGraphql(shortcode)) || (await instagramFromEmbed(shortcode)) || found
   }
   if (!found) throw new Error("no se encontró media (el post puede ser privado)")
