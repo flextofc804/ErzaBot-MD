@@ -19,3 +19,4 @@ export const CANAL_JID = "120363432287163228@newsletter"
 export const CANAL_NOMBRE = "🌺Danielaa/naniii💖"
 
 export default { OWNER_NUMERO, OWNER_NUMERO_JID, PREFIJO, ERZA_CLAVE_MENU, CANAL_JID, CANAL_NOMBRE }
+
