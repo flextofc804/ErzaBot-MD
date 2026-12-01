@@ -198,6 +198,14 @@ async function conectar(reconexion = false) {
       sock?.end(undefined)
     } catch {}
     sock = null
+    // REGLA DE ORO DEL PAIRING: una sesión SIN registrar solo sirve para
+    // pedir código. Si quedó basura de un intento anterior (claves de
+    // ruido quemadas), WhatsApp corta la conexión al instante y jamás se
+    // consigue código nuevo. Se limpia y se arranca pristine SIEMPRE.
+    try {
+      const actuales = JSON.parse(fs.readFileSync(path.join(CARPETA_SESION, "creds.json"), "utf8"))
+      if (!actuales?.registered) fs.rmSync(CARPETA_SESION, { recursive: true, force: true })
+    } catch {}
     fs.mkdirSync(CARPETA_SESION, { recursive: true })
     const { state, saveCreds } = await useMultiFileAuthState(CARPETA_SESION)
     const yaRegistrada = Boolean(state.creds?.registered)

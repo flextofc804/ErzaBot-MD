@@ -139,6 +139,9 @@ export default {
         await m.reply(resultado.codigo)
       }
   } catch {
+    // Limpiar cualquier sesión a medio hacer para que el próximo .code
+    // arranque con una carpeta pristine (claves nuevas).
+    try { await ctx.subbotManager.eliminar(numeroObjetivo) } catch {}
     // ÚNICO mensaje de error posible: el sub-bot no se pudo conectar.
     await m.reply(
       panel(
