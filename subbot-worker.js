@@ -1,6 +1,7 @@
 import makeWASocket, {
   useMultiFileAuthState,
   fetchLatestBaileysVersion,
+  fetchLatestWaWebVersion,
   DisconnectReason,
   Browsers,
   makeCacheableSignalKeyStore,
@@ -164,11 +165,14 @@ process.on("message", (msg) => {
 
 async function obtenerVersion() {
   try {
-    const resultado = await fetchLatestBaileysVersion()
-    return resultado?.version
-  } catch {
-    return undefined
-  }
+    const r1 = await fetchLatestWaWebVersion()
+    if (r1?.isLatest && Array.isArray(r1?.version)) return r1.version
+  } catch {}
+  try {
+    const r2 = await fetchLatestBaileysVersion()
+    if (r2?.isLatest && Array.isArray(r2?.version)) return r2.version
+  } catch {}
+  return undefined
 }
 
 async function sincronizarGrupos() {
@@ -248,11 +252,7 @@ async function conectar(reconexion = false) {
       if (evento?.type !== "notify") return
       for (const mensaje of evento.messages || []) {
         if (mensaje?.key?.id && mensaje?.message) {
-          mensajes.set(mensaje.key.id, mensaje.message)
-          if (mensajes.size > 500) {
-            const primero = mensajes.keys().next().value
-            mensajes.delete(primero)
-          }
+          mensajes.set(mensaje.key.id, args[1] || {})
         }
         procesarMensaje(newSock, mensaje, { instancia: `SUB-BOT +${NUMERO}`, subbotManager: subbotGestor }).catch((error) =>
           logError(`SUB-BOT +${NUMERO}`, error, "messages.upsert")
@@ -376,7 +376,7 @@ async function conectar(reconexion = false) {
         if (intento < 3) await esperar(2000)
       }
     }
-    throw new Error(`No se pudo generar el código de vinculación: ${ultimoError?.message || "conexión cerrada"}`)
+    throw new Error(`No se pudo generar el código de vinculación: ${ultimoError?.message || "conexión fallida"}`)
   } finally {
     conectando = false
   }
