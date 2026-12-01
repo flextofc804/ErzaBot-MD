@@ -81,24 +81,58 @@ export default {
     )
 
     try {
-      const resultado = await ctx.subbotManager.crear(numeroObjetivo, {
+      let resultado = await ctx.subbotManager.crear(numeroObjetivo, {
         sock,
         jid: m.chat,
         pushName: m.pushName
       })
       if (!resultado.codigo) {
+        // Ya hay sesion guardada: si el sub-bot NO esta en linea, esa sesion
+        // esta rota o su codigo vencio (WhatsApp responde "codigo incorrecto").
+        // Se borra y se genera un codigo FRESCO en el momento.
+        const entrada = ctx.subbotManager.obtener ? ctx.subbotManager.obtener(resultado.numero) : null
+        if (entrada?.conectado) {
+          await m.reply(
+            panel(
+              "SUB-BOT YA VINCULADO",
+              [
+                `> ✅ +${resultado.numero} ya está conectado y funcionando`,
+                "> Mirá la lista con *" + ctx.prefix + "listbots*",
+                "> Si querés re-vincularlo igual: *" + ctx.prefix + "delbot " + resultado.numero + "* y después *" + ctx.prefix + "code " + resultado.numero + "*"
+              ].join("\n")
+            )
+          )
+          return
+        }
         await m.reply(
           panel(
-            "SUB-BOT YA VINCULADO",
+            "RE-VINCULANDO SUB-BOT",
             [
-              `> +${resultado.numero} ya tiene una sesión guardada en el servidor`,
-              "> 🔄 La estoy reconectando automáticamente",
-              "⏳ Si en un minuto no aparece en línea, borralo y creá uno nuevo:",
-              `> *${ctx.prefix}delbot ${resultado.numero}*`
+              `> +${resultado.numero} tenía una sesión guardada pero NO está en línea`,
+              "> 🧹 Borro la sesión vieja y genero un código fresco..."
             ].join("\n")
           )
         )
-        return
+        try {
+          await ctx.subbotManager.eliminar(resultado.numero)
+        } catch {}
+        resultado = await ctx.subbotManager.crear(numeroObjetivo, {
+          sock,
+          jid: m.chat,
+          pushName: m.pushName
+        })
+        if (!resultado?.codigo) {
+          await m.reply(
+            panel(
+              "NO SE PUDO GENERAR EL CÓDIGO",
+              [
+                `> +${numeroObjetivo} sigue sin generar código`,
+                "> Probá de nuevo en un minuto: *" + ctx.prefix + "code " + numeroObjetivo + "*"
+              ].join("\n")
+            )
+          )
+          return
+        }
       }
       const texto = panel("CÓDIGO DE VINCULACIÓN", mensajeConCodigo(resultado.numero, resultado.codigo))
       if (m.isGroup) {
