@@ -68,17 +68,9 @@ export default {
     }
 
     const jidObjetivo = `${numeroObjetivo}@s.whatsapp.net`
-    await m.reply(
-      panel(
-        "CONECTANDO SUB-BOT",
-        [
-          `> 🔗 Número: +${numeroObjetivo}`,
-          "> ⚙️ Creando sesión aislada...",
-          "> 🔢 Generando tu código de vinculación..."
-        ].join("\n")
-      ),
-      { mentions: [jidObjetivo] }
-    )
+    // Sin mensajes intermedios: cuando el código esté listo se manda el texto
+    // con el método explicado y ABAJO el código solo. El aviso de "SUB-BOT
+    // CONECTADO" llega recién cuando el sub-bot conecta de verdad.
 
     try {
       const resultado = await ctx.subbotManager.crear(numeroObjetivo, {
