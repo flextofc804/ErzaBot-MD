@@ -8,7 +8,7 @@ function esNumeroValido(numero) {
 function mensajeConCodigo(numero, codigo) {
   return [
     "> 🔗 Sub-bot: +" + numero,
-    "> ⏳ El código vence en 10 minutos",
+    "> ⏳ El código vence en 60 segundos",
     "",
     "> 📲 Cómo vincularlo paso a paso:",
     "> 1. Abrí WhatsApp en el teléfono del sub-bot",
@@ -138,20 +138,20 @@ export default {
       } else {
         await m.reply(resultado.codigo)
       }
-  } catch {
-    // Limpiar cualquier sesión a medio hacer para que el próximo .code
-    // arranque con una carpeta pristine (claves nuevas).
-    try { await ctx.subbotManager.eliminar(numeroObjetivo) } catch {}
-    // ÚNICO mensaje de error posible: el sub-bot no se pudo conectar.
-    await m.reply(
-      panel(
-        "NO SE PUDO CONECTAR EL SUB-BOT",
-        [
-          `> ❌ No se pudo conectar el sub-bot +${numeroObjetivo}`,
-          "> 🔁 Poné .code de nuevo en unos minutos"
-        ].join("\n")
+    } catch {
+      // Limpiar cualquier sesión a medio hacer para que el próximo .code
+      // arranque con una carpeta pristine (claves nuevas).
+      try { await ctx.subbotManager.eliminar(numeroObjetivo) } catch {}
+      // ÚNICO mensaje de error posible: el sub-bot no se pudo conectar.
+      await m.reply(
+        panel(
+          "NO SE PUDO CONECTAR EL SUB-BOT",
+          [
+            `> ❌ No se pudo conectar el sub-bot +${numeroObjetivo}`,
+            "> 🔁 Poné .code de nuevo en unos minutos"
+          ].join("\n")
+        )
       )
-    )
-  }
+    }
   }
 }
