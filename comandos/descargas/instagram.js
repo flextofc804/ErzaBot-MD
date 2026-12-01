@@ -205,7 +205,12 @@ try {
   throw new Error("sin media descargable")
 } catch (e) {
   console.log("Error en instagram:", e?.message || e)
-  await reply("Error al descargar de Instagram (el post puede ser privado)")
+  const detalleIg = String(e?.message || e)
+  if (/sesion|cookies de Instagram|no expone/i.test(detalleIg)) {
+    await reply("❌ Ese reel no se pudo bajar: Instagram no deja ver el video sin sesion iniciada.\n> La API necesita cookies de Instagram (config del lado del servidor de la API)")
+  } else {
+    await reply("Error al descargar de Instagram (el post puede ser privado)")
+  }
 }
   }
 }
