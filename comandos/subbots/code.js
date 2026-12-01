@@ -96,17 +96,8 @@ export default {
           return
         }
         // Sesión guardada pero NO conectada: se borra la sesión rota y se
-        // genera un código fresco. SIEMPRE termina mandando el método
-        // explicado + el código solo en mensaje aparte.
-        await m.reply(
-          panel(
-            "RE-VINCULANDO SUB-BOT",
-            [
-              `> +${resultado.numero} tiene una sesión guardada que no conecta`,
-              "> 🔄 La borro y te genero un código fresco en un momento..."
-            ].join("\n")
-          )
-        )
+        // genera un código fresco, SIN mensaje intermedio (un solo mensaje
+        // final: o el código, o el aviso de fallo).
         try {
           await ctx.subbotManager.eliminar(resultado.numero)
         } catch {}
