@@ -331,6 +331,23 @@ async function conectar(reconexion = false) {
         return
       }
 
+      // Sesión NUNCA vinculada + rechazos 401/403 repetidos: los creds son
+      // basura de un emparejamiento a medio hacer. Sin esto el worker loopea
+      // 401 "Connection Failure" eterno sin pedir jamás un código nuevo.
+      // Se auto-limpia y avisa para re-vincular con .code.
+      if (!sesionRegistrada && desvinculacion && intentos >= 4) {
+        logSubbot(
+          `+${NUMERO}`,
+          `sesión sin vincular rechazada ${intentos + 1} veces (401/403): autolimpieza`
+        )
+        try {
+          fs.rmSync(CARPETA_SESION, { recursive: true, force: true })
+        } catch {}
+        enviarIPC({ type: "loggedOut" })
+        process.exit(0)
+        return
+      }
+
       if (reconectando) return
       reconectando = true
       intentos += 1
