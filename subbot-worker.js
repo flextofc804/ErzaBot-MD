@@ -61,10 +61,10 @@ function esperar(ms) {
 }
 
 function numeroParaPairing(valor) {
-  let numero = soloDigitos(valor).replace(/^0+/, "")
-  if (/^549\d+$/.test(numero)) numero = "54" + numero.slice(3)
-  else if (/^540\d+$/.test(numero)) numero = "54" + numero.slice(3)
-  return numero
+  // WhatsApp necesita el número completo, con el 9 de Argentina (+54 9 ...).
+  // Si se le quita el 9, el pedido de código queda atado a un número que no
+  // es la cuenta y el teléfono se queda cargando sin vincular nunca.
+  return soloDigitos(valor).replace(/^0+/, "")
 }
 
 function formatearCodigo(codigo) {
@@ -226,6 +226,11 @@ async function conectar(reconexion = false) {
       cachedGroupMetadata: async (jid) => metaGrupos.get(jid),
       keepAliveIntervalMs: 30000,
       connectTimeoutMs: 90000,
+      // En modo código no se muestra QR, pero Baileys igual arma la cadena de
+      // refs del QR y con el valor por defecto se agota a los pocos segundos:
+      // cierra el socket con 408 "QR refs attempts ended" justo cuando el
+      // usuario está escribiendo el código. En modo QR se deja como estaba.
+      ...(MODO_QR ? {} : { qrTimeout: 300000 }),
       defaultQueryTimeoutMs: 60000,
       retryRequestDelayMs: 2000,
       maxMsgRetryCount: 5,
@@ -331,25 +336,25 @@ async function conectar(reconexion = false) {
         codigo === DisconnectReason.forbidden ||
         codigo === 403 ||
         codigo === DisconnectReason.badSession
-      const mortal = sesionRegistrada && desvinculacion
-      if (mortal) {
+      // EMPAREJAMIENTO SIN TERMINAR: si el socket se cae antes de que los
+      // creds queden registrados, no se reconecta ni se pide otro código.
+      // Antes reconectaba solo y generaba un código NUEVO en cada vuelta: el
+      // código que el usuario tenía en pantalla dejaba de servir y el
+      // teléfono se quedaba cargando para siempre. Se borra la sesión (así
+      // el manager no revive nada) y el worker se detiene.
+      if (!sesionRegistrada) {
+        logSubbot(
+          `+${NUMERO}`,
+          `sin vincular (${codigo ?? "sin código"}): se detiene sin pedir otro código`
+        )
         try {
           fs.rmSync(CARPETA_SESION, { recursive: true, force: true })
         } catch {}
-        enviarIPC({ type: "loggedOut" })
         process.exit(0)
         return
       }
 
-      // Sesión NUNCA vinculada + rechazos 401/403 repetidos: los creds son
-      // basura de un emparejamiento a medio hacer. Sin esto el worker loopea
-      // 401 "Connection Failure" eterno sin pedir jamás un código nuevo.
-      // Se auto-limpia y avisa para re-vincular con .code.
-      if (!sesionRegistrada && desvinculacion && intentos >= 4) {
-        logSubbot(
-          `+${NUMERO}`,
-          `sesión sin vincular rechazada ${intentos + 1} veces (401/403): autolimpieza`
-        )
+      if (desvinculacion) {
         try {
           fs.rmSync(CARPETA_SESION, { recursive: true, force: true })
         } catch {}
