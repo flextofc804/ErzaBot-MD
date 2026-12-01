@@ -2,7 +2,7 @@ import { panel } from "../../lib/handler.js"
 import { soloDigitos } from "../../lib/subbotManager.js"
 
 export default {
-  command: ["delbot", "delsub", "stopbot"],
+  command: ["delbot", "delsub", "deletesession"],
   category: "subbots",
   group: false,
   admin: false,
@@ -18,7 +18,7 @@ export default {
     const propio = soloDigitos(m.senderNumber || "")
     const numero = soloDigitos(args[0] || "") || propio
 
-    if (!/^\d{8,13}$/.test(numero)) {
+    if (!/^\d{10,15}$/.test(numero)) {
       await m.reply(
         panel(
           "USO DEL COMANDO",
