@@ -30,3 +30,6 @@ access_token.txt
 /database.json.tmp
 /database.json.corrupto-*
 /tmp_*
+/reels-procesados.json
+/reels-procesados.json.tmp
+/reels-procesados.json.lock
