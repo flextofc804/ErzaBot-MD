@@ -123,7 +123,7 @@ async function igDescargarUno(url, prefix) {
     for (const b of bajados) if (b !== video) removeFile(b.file)
     return { file: video.file, tipo: "video" }
   }
-  return { tipo: "imagen", filer: bajados.filter((b) => b.tipo === "imagen").map((b) => b.file) }
+  return { tipo: "imagen", files: bajados.filter((b) => b.tipo === "imagen").map((b) => b.file) }
 }
 
 export default {
