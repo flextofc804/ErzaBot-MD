@@ -1,6 +1,7 @@
 import makeWASocket, {
   useMultiFileAuthState,
   fetchLatestBaileysVersion,
+  fetchLatestWaWebVersion,
   DisconnectReason,
   makeCacheableSignalKeyStore
 } from "@whiskeysockets/baileys"
@@ -124,7 +125,18 @@ async function iniciarPrincipal() {
   tokenSocket = token
   const carpeta = carpetaSesionPrincipal()
   const { state, saveCreds } = await useMultiFileAuthState(carpeta)
-  const { version } = await fetchLatestBaileysVersion()
+  // WhatsApp rechaza (405) si la version del cliente Web esta desactualizada.
+  // fetchLatestBaileysVersion() a veces devuelve una version vieja del repo;
+  // fetchLatestWaWebVersion() lee el client_revision real de web.whatsapp.com.
+  let version
+  try {
+    const r1 = await fetchLatestWaWebVersion()
+    if (r1?.isLatest && Array.isArray(r1?.version)) version = r1.version
+    else {
+      const r2 = await fetchLatestBaileysVersion()
+      if (r2?.isLatest && Array.isArray(r2?.version)) version = r2.version
+    }
+  } catch {}
 
   const sock = makeWASocket({
     version,
