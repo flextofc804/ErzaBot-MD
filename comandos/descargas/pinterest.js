@@ -1,9 +1,10 @@
 import { panel, obtenerMetaGrupo, getGroupSettings, getUserEconomy, getUserProfile, getUserGacha, getWarns, addXP, formatCoins, getRarityColor, reaccionar, startTyping, stopTyping, sleep, tempFile, removeFile, searchHistory, ttSearchCooldown, gachaCharacters, config, downloadMediaMessage, getContentType, fs, path, pino, axios, crypto, enviarPortada, decorarPortada, fmtDuracion, fmtVisitas, isNsfwText, normalizeText, menuCategorias, contarUsuariosBot, formatearUptime, fechaHoraArgentina, imageToSticker, videoToSticker, stickerToImage, primerFrameVideo, loadSharp, loadFfmpeg, stickerListo, spackPorNombre, SPACK_PENDIENTES, mandarPackReal, sendAlbumVideos, enviarMenuVisual, elegirSimbolos, estilizarLetra, jidCore, jidVariantSet, jidANumero, numeroLimpioSub, pinSearchCooldown, iniciarSubBot, detenerSubBot, SUBBOTS, PEDIGO_CODIGO, PREFIJOS_BASE } from "../../lib/legacy-bridge.js"
 
+// Cada pin existe en varios tamaños; se prueban todos hasta que uno responda.
 function variantesPin(url) {
   const base = String(url || "").replace(/\/(?:originals|736x|564x|474x)\//, "/TAMANO/")
   if (!base.includes("/TAMANO/")) return [String(url || "")]
-  return ["736x", "564x", "474x", "originals"].map((tamano) => base.replace("/TAMANO/", `/${tamano}/`))
+  return ["originals", "736x", "564x", "474x"].map((tamano) => base.replace("/TAMANO/", `/${tamano}/`))
 }
 
 function clavePin(url) {
@@ -96,6 +97,7 @@ try {
         const pinFile = tempFile(extension)
         fs.writeFileSync(pinFile, buf)
         pinBajados.push({ kind: "image", file: pinFile, caption: "" })
+        // Antes había un return acá: cortaba el comando y nunca se enviaban las fotos.
         break
       } catch (imgError) {
         console.log(`pin: imagen ${i + 1} falló (${candidata.slice(28, 60)}) →`, imgError?.message || imgError)
