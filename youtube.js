@@ -475,12 +475,16 @@ const ES_URL_IMAGEN = /\.(jpe?g|png|webp|gif|heic)(\?|#|$)/i
 // o { tipo: "album", items: [{ file, tipo }] } (carrusel con VARIOS videos/fotos tipo "1/8")
 async function zetaCoreInstagram(url, prefix) {
   let dlError = null
-  // 1) ALBUM: el JSON de /instagram lista todo el carrusel; si hay 2+ media se baja TODO
+  let errorMeta = null
+  // 1) metadata del post por /instagram (SIN clave): candidatos = links CDN directos
   let candidatos = []
   try {
     const data = await zetaCoreJson("/instagram", new URLSearchParams({ query: url }))
     candidatos = zetaCoreCandidatosMedia(data)
-  } catch {}
+  } catch (e) {
+    errorMeta = e
+  }
+  // 2) ALBUM: el JSON de /instagram lista todo el carrusel; si hay 2+ media se baja TODO
   if (candidatos.length >= 2) {
     const delAlbum = []
     for (const directo of candidatos) {
@@ -501,15 +505,7 @@ async function zetaCoreInstagram(url, prefix) {
     // quedo 1 solo (o ninguno): sigo con el flujo de video unico (/dl da mejor calidad)
     for (const b of delAlbum) removeFile(b.file)
   }
-  // 2) video unico por /dl
-  try {
-    const file = await zetaCoreDlRetry(url, "instagram", prefix)
-    return { file, tipo: "video" }
-  } catch (e) {
-    dlError = e
-    if (String(e?.message || e).includes("falta la clave")) throw e
-  }
-  if (!candidatos.length) throw dlError || new Error("el post no tiene media descargable")
+  // 3) DIRECTO PRIMERO: los links CDN de Instagram NO necesitan la clave de /dl
   const bajados = []
   for (const directo of candidatos) {
     if (bajados.length >= 5) break
@@ -525,14 +521,27 @@ async function zetaCoreInstagram(url, prefix) {
       } catch {}
     }
   }
-  if (!bajados.length) throw dlError || new Error("el post no tiene media descargable")
   const video = bajados.find((b) => b.tipo === "video")
   if (video) {
-    // la API de /dl entrega el video en la mejor calidad disponible; conservarlo tal cual
     for (const b of bajados) if (b !== video) removeFile(b.file)
     return { file: video.file, tipo: "video" }
   }
-  return { tipo: "imagen", files: bajados.filter((b) => b.tipo === "imagen").map((b) => b.file) }
+  if (bajados.length) {
+    return { tipo: "imagen", files: bajados.filter((b) => b.tipo === "imagen").map((b) => b.file) }
+  }
+  // 4) /dl como respaldo (necesita la clave de la linea 3 de zeta-core.txt)
+  try {
+    const file = await zetaCoreDlRetry(url, "instagram", prefix)
+    return { file, tipo: "video" }
+  } catch (e) {
+    dlError = e
+  }
+  // 5) nada funciono: mensaje claro segun la causa
+  const msgMeta = String(errorMeta?.message || errorMeta || "")
+  if (/no expone|sin sesion|sin sesi[o]n|no existe o es privado/i.test(msgMeta)) {
+    throw new Error("Instagram no deja ver ese post sin sesion iniciada (la API necesita cookies de Instagram del lado de Vercel)")
+  }
+  throw dlError || errorMeta || new Error("el post no tiene media descargable")
 }
 
 async function zetaCoreFacebook(url, prefix) {
