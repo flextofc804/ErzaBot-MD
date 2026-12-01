@@ -79,18 +79,58 @@ export default {
         pushName: m.pushName
       })
       if (!resultado.codigo) {
+        const entrada = ctx.subbotManager.obtener?.(resultado.numero)
+        if (entrada?.conectado) {
+          await m.reply(
+            panel(
+              "SUB-BOT YA VINCULADO",
+              [
+                `> +${resultado.numero} ya está conectado como sub-bot ✅`,
+                "> Mirá la lista con:",
+                `> *${ctx.prefix}listbots*`,
+                "> Si querés desvincularlo:",
+                `> *${ctx.prefix}delbot ${resultado.numero}*`
+              ].join("\n")
+            )
+          )
+          return
+        }
+        // Sesión guardada pero NO conectada: se borra la sesión rota y se
+        // genera un código fresco. SIEMPRE termina mandando el método
+        // explicado + el código solo en mensaje aparte.
         await m.reply(
           panel(
-            "SUB-BOT YA VINCULADO",
+            "RE-VINCULANDO SUB-BOT",
             [
-              `> +${resultado.numero} ya tiene una sesión guardada en el servidor`,
-              "> 🔄 La estoy reconectando automáticamente",
-              "⏳ Si en un minuto no aparece en línea, borralo y creá uno nuevo:",
-              `> *${ctx.prefix}delbot ${resultado.numero}*`
+              `> +${resultado.numero} tiene una sesión guardada que no conecta`,
+              "> 🔄 La borro y te genero un código fresco en un momento..."
             ].join("\n")
           )
         )
-        return
+        try {
+          await ctx.subbotManager.eliminar(resultado.numero)
+        } catch {}
+        const reintentado = await ctx.subbotManager.crear(numeroObjetivo, {
+          sock,
+          jid: m.chat,
+          pushName: m.pushName
+        })
+        if (!reintentado?.codigo) {
+          await m.reply(
+            panel(
+              "NO SE PUDO GENERAR EL CÓDIGO",
+              [
+                "> ❌ El sub-bot no terminó de generar el código",
+                "> 🧹 Borrá la sesión y probá de nuevo:",
+                `> *${ctx.prefix}delbot ${resultado.numero}*`,
+                `> Después: *${ctx.prefix}code ${resultado.numero}*`
+              ].join("\n")
+            )
+          )
+          return
+        }
+        resultado.numero = reintentado.numero
+        resultado.codigo = reintentado.codigo
       }
       const texto = panel("CÓDIGO DE VINCULACIÓN", mensajeConCodigo(resultado.numero, resultado.codigo))
       if (m.isGroup) {
