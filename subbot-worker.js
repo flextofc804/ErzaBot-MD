@@ -22,6 +22,8 @@ process.on("unhandledRejection", (reason) => console.error("[PROMESA RECHAZADA]"
 function apagarLimpio() {
   if (heartbeatTimer) clearInterval(heartbeatTimer)
   heartbeatTimer = null
+  if (pairingTimer) clearTimeout(pairingTimer)
+  pairingTimer = null
   try {
     sock?.end(undefined)
   } catch {}
@@ -39,6 +41,8 @@ const SILENCIOSO = process.env.SILENCIOSO === "1"
 const RESPUESTA_JID = process.env.RESPUESTA_JID || `${NUMERO}@s.whatsapp.net`
 const CARPETA_SESION = path.join(RAIZ, "sessions", "subbots", NUMERO)
 const BACKOFF = [3, 6, 12, 25, 45]
+// Si nadie ingresa el código, el worker se cierra solo y borra la sesión.
+const TTL_PAIRING_MS = Number(process.env.SUBBOT_PAIRING_TTL_MS || 120000)
 
 let sock = null
 let token = `t${Date.now()}${Math.random().toString(36).slice(2, 8)}`
@@ -46,6 +50,7 @@ let intentos = 0
 let conectando = false
 let reconectando = false
 let heartbeatTimer = null
+let pairingTimer = null
 const metaGrupos = new Map()
 const mensajes = new Map()
 const rpcPendientes = new Map()
@@ -266,12 +271,19 @@ async function conectar(reconexion = false) {
 
     newSock.ev.on("connection.update", async (actualizacion) => {
       if (actualizacion?.qr) {
-        enviarIPC({ type: "qr", qr: actualizacion.qr })
+        // En modo código NO se avisa el QR: si se manda, el manager resuelve la
+        // creación con el QR antes de que se pida el pairing y .code termina
+        // mostrando un falso "SUB-BOT YA VINCULADO".
+        if (MODO_QR) enviarIPC({ type: "qr", qr: actualizacion.qr })
         return
       }
       const { connection, lastDisconnect } = actualizacion || {}
       if (connection === "open") {
         intentos = 0
+        if (pairingTimer) {
+          clearTimeout(pairingTimer)
+          pairingTimer = null
+        }
         if (heartbeatTimer) clearInterval(heartbeatTimer)
         let fallosLatido = 0
         heartbeatTimer = setInterval(async () => {
@@ -387,6 +399,18 @@ async function conectar(reconexion = false) {
         const formateado = formatearCodigo(codigo)
         logCodigo(NUMERO, formateado)
         enviarIPC({ type: "pairing", code: formateado, vence: Date.now() + 60000 })
+        // Sin vinculación no se queda colgado: borra la sesión y avisa al
+        // manager, que la saca de la lista sin reintentar.
+        if (pairingTimer) clearTimeout(pairingTimer)
+        pairingTimer = setTimeout(() => {
+          if (newSock.authState?.creds?.registered || credsRegistradoEnDisco()) return
+          logSubbot(`+${NUMERO}`, "código vencido sin vincular: cerrando y borrando la sesión")
+          try {
+            fs.rmSync(CARPETA_SESION, { recursive: true, force: true })
+          } catch {}
+          enviarIPC({ type: "expired" })
+          process.exit(0)
+        }, TTL_PAIRING_MS)
         return
       } catch (error) {
         ultimoError = error
