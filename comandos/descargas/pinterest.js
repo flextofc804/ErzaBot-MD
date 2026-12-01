@@ -4,7 +4,7 @@ import { panel, obtenerMetaGrupo, getGroupSettings, getUserEconomy, getUserProfi
 function variantesPin(url) {
   const base = String(url || "").replace(/\/(?:originals|736x|564x|474x)\//, "/TAMANO/")
   if (!base.includes("/TAMANO/")) return [String(url || "")]
-  return ["originals", "736x", "564x", "474x"].map((tamano) => base.replace("/TAMANO/", `/${tamano}/`))
+  return ["736x", "564x", "474x", "originals"].map((tamano) => base.replace("/TAMANO/", `/${tamano}/`))
 }
 
 function clavePin(url) {
