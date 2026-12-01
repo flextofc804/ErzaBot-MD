@@ -40,7 +40,9 @@ export default {
         lineas.push(`> ${indice + 1}. +${sub.numero}`)
         lineas.push(`>    Estado: ${estado}`)
         lineas.push(`>    Tiempo: ${duracion(sub.segundos)}`)
-        if (!sub.conectado && sub.codigo) lineas.push(`>    Código: ${sub.codigo}`)
+        // El código NUNCA se muestra acá: cualquiera que escriba .bots lo
+        // vería y podría robar la vinculación del sub-bot con otro celular.
+        if (!sub.conectado && sub.codigo) lineas.push(">    🔒 Vinculación en curso (el código se envió por mensaje privado)")
       })
     }
 

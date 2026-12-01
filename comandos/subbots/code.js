@@ -96,8 +96,6 @@ export default {
           return
         }
         // Sesión guardada pero NO conectada: se borra la sesión rota y se
-        // genera un código fresco. SIEMPRE termina mandando el método
-        // explicado + el código solo en mensaje aparte.
         // Re-vinculación SILENCIOSA: se borra la sesión rota y se genera
         // un código fresco sin mandar mensajes intermedios.
         try {
