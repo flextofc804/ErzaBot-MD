@@ -274,6 +274,8 @@ async function conectar(reconexion = false) {
           try {
             await newSock.sendPresenceUpdate("available")
             fallosLatido = 0
+            // Latido para el master: le confirma que este worker sigue vivo
+            enviarIPC({ type: "latido" })
           } catch {
             fallosLatido += 1
             // Socket zombi: sigue abierto pero no responde. Se cierra para
@@ -337,6 +339,8 @@ async function conectar(reconexion = false) {
       logSubbot(`+${NUMERO}`, `reconectando en ${espera / 1000}s (intento ${intentos})`)
       await esperar(espera)
       if (token !== thisToken) return
+      // Latido durante la reconexion: el master sabe que seguimos trabajando
+      enviarIPC({ type: "latido" })
       conectar(true).catch((error) => {
         reconectando = false
         logError(`SUB-BOT +${NUMERO}`, error, "reconexión")
