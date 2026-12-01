@@ -28,13 +28,13 @@ export default {
     const lista = ctx.subbotManager.listar()
     const lineas = ["⦿ *BOT PRINCIPAL*", `> +${numeroPrincipal} · ✅ En línea`, ""]
 
+    const conectados = lista.filter((sub) => sub.conectado).length
     if (!lista.length) {
       lineas.push("⦿ *SUB-BOTS*")
       lineas.push("> No hay sub-bots vinculados")
       lineas.push(`> Conectá uno con *${ctx.prefix}code*`)
     } else {
-      const conectados = lista.filter((sub) => sub.conectado).length
-      lineas.push(`⦿ *SUB-BOTS* (${conectados}/${lista.length} conectados)`)
+      lineas.push(`⦿ *SUB-BOTS* (${conectados}/30 conectados)`)
       lista.forEach((sub, indice) => {
         const estado = sub.conectado ? "✅ Conectado" : "⏳ Reconectando"
         lineas.push(`> ${indice + 1}. +${sub.numero}`)
