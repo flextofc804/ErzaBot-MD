@@ -2,13 +2,13 @@ import { panel } from "../../lib/handler.js"
 import { soloDigitos } from "../../lib/subbotManager.js"
 
 function esNumeroValido(numero) {
-  return /^\d{8,13}$/.test(numero)
+  return /^\d{10,15}$/.test(numero)
 }
 
 function mensajeConCodigo(numero, codigo) {
   return [
     "> 🔗 Sub-bot: +" + numero,
-    "> ⏳ El código vence en 10 minutos",
+    "> ⏳ El código vence en 60 segundos",
     "",
     "> 📲 Cómo vincularlo paso a paso:",
     "> 1. Abrí WhatsApp en el teléfono del sub-bot",
@@ -80,13 +80,29 @@ export default {
       { mentions: [jidObjetivo] }
     )
 
+    // Si ya está realmente conectado ahora, avisar y no reconectar.
+    const activo = ctx.subbotManager.obtener(numeroObjetivo)
+    if (activo?.conectado && activo?.proceso && activo.proceso.exitCode === null) {
+      await m.reply(
+        panel(
+          "SUB-BOT ACTIVO",
+          [
+            `> ✅ +${numeroObjetivo} ya está en línea`,
+            "> No hace falta vincularlo de nuevo",
+            `> Mirá el estado con *${ctx.prefix}bots*`
+          ].join("\n")
+        )
+      )
+      return
+    }
+
     try {
       const resultado = await ctx.subbotManager.crear(numeroObjetivo, {
         sock,
         jid: m.chat,
         pushName: m.pushName
       })
-      if (!resultado.codigo) {
+      if (resultado?.yaVinculado) {
         await m.reply(
           panel(
             "SUB-BOT YA VINCULADO",
@@ -95,6 +111,34 @@ export default {
               "> 🔄 La estoy reconectando automáticamente",
               "⏳ Si en un minuto no aparece en línea, borralo y creá uno nuevo:",
               `> *${ctx.prefix}delbot ${resultado.numero}*`
+            ].join("\n")
+          )
+        )
+        return
+      }
+      if (resultado?.expirado) {
+        await m.reply(
+          panel(
+            "SUB-BOT NO VINCULADO",
+            [
+              `> ⏳ +${numeroObjetivo} no completó la vinculación a tiempo`,
+              "> 🧹 La sesión temporal fue eliminada",
+              "> 🔁 Probá de nuevo:",
+              `> *${ctx.prefix}code ${numeroObjetivo}*`
+            ].join("\n")
+          )
+        )
+        return
+      }
+      if (!resultado.codigo) {
+        await m.reply(
+          panel(
+            "SUB-BOT YA VINCULADO",
+            [
+              `> +${numeroObjetivo} ya tiene una sesión guardada en el servidor`,
+              "> 🔄 La estoy reconectando automáticamente",
+              "⏳ Si en un minuto no aparece en línea, borralo y creá uno nuevo:",
+              `> *${ctx.prefix}delbot ${numeroObjetivo}*`
             ].join("\n")
           )
         )
@@ -114,11 +158,25 @@ export default {
         await m.reply(resultado.codigo)
       }
     } catch (error) {
+      const msgErr = String(error?.message || error)
+      if (msgErr === "YA_CONECTADO") {
+        await m.reply(
+          panel(
+            "SUB-BOT ACTIVO",
+            [
+              `> ✅ +${numeroObjetivo} ya está en línea`,
+              "> No hace falta vincularlo de nuevo",
+              `> Mirá el estado con *${ctx.prefix}bots*`
+            ].join("\n")
+          )
+        )
+        return
+      }
       await m.reply(
         panel(
           "NO SE PUDO CONECTAR",
           [
-            `> ❌ ${String(error?.message || error).slice(0, 300)}`,
+            `> ❌ ${msgErr.slice(0, 300)}`,
             "> 🔁 Probá de nuevo con:",
             "> *" + ctx.prefix + "code " + numeroObjetivo + "*"
           ].join("\n")
