@@ -116,15 +116,29 @@ export default {
           pushName: m.pushName
         })
         if (!reintentado?.codigo) {
+          const rechazado = reintentado?.motivo === "whatsapp_rechazo_la_sesion"
           await m.reply(
             panel(
-              "NO SE PUDO GENERAR EL CÓDIGO",
-              [
-                "> ❌ El sub-bot no terminó de generar el código",
-                "> 🧹 Borrá la sesión y probá de nuevo:",
-                `> *${ctx.prefix}delbot ${resultado.numero}*`,
-                `> Después: *${ctx.prefix}code ${resultado.numero}*`
-              ].join("\n")
+              rechazado ? "WHATSAPP RECHAZÓ LA CONEXIÓN" : "NO SE PUDO GENERAR EL CÓDIGO",
+              rechazado
+                ? [
+                    `> ⚠️ WhatsApp no deja conectar +${resultado.numero}`,
+                    "> Posibles causas:",
+                    "> • El teléfono del sub-bot está sin internet 📵",
+                    "> • El número quedó marcado/bloqueado por WhatsApp 🚫",
+                    "",
+                    "> Qué hacer:",
+                    "> 1. Fijate que ese celular tenga internet",
+                    "> 2. Esperá 10 minutos y probá de nuevo:",
+                    `> *${ctx.prefix}code ${resultado.numero}*`,
+                    "> 3. Si sigue rechazando, es el número 🚫"
+                  ].join("\n")
+                : [
+                    "> ❌ El sub-bot no terminó de generar el código",
+                    "> 🧹 Borrá la sesión y probá de nuevo:",
+                    `> *${ctx.prefix}delbot ${resultado.numero}*`,
+                    `> Después: *${ctx.prefix}code ${resultado.numero}*`
+                  ].join("\n")
             )
           )
           return
