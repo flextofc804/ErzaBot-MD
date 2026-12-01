@@ -1,6 +1,5 @@
 import { panel, obtenerMetaGrupo, getGroupSettings, getUserEconomy, getUserProfile, getUserGacha, getWarns, addXP, formatCoins, getRarityColor, reaccionar, startTyping, stopTyping, sleep, tempFile, removeFile, searchHistory, ttSearchCooldown, gachaCharacters, config, downloadMediaMessage, getContentType, fs, path, pino, axios, crypto, enviarPortada, decorarPortada, fmtDuracion, fmtVisitas, isNsfwText, normalizeText, menuCategorias, contarUsuariosBot, formatearUptime, fechaHoraArgentina, imageToSticker, videoToSticker, stickerToImage, primerFrameVideo, loadSharp, loadFfmpeg, stickerListo, spackPorNombre, SPACK_PENDIENTES, mandarPackReal, sendAlbumVideos, enviarMenuVisual, elegirSimbolos, estilizarLetra, jidCore, jidVariantSet, jidANumero, numeroLimpioSub, pinSearchCooldown, iniciarSubBot, detenerSubBot, SUBBOTS, PEDIGO_CODIGO, PREFIJOS_BASE } from "../../lib/legacy-bridge.js"
 
-// Cada pin existe en varios tamaños; se prueban todos hasta que uno responda.
 function variantesPin(url) {
   const base = String(url || "").replace(/\/(?:originals|736x|564x|474x)\//, "/TAMANO/")
   if (!base.includes("/TAMANO/")) return [String(url || "")]
@@ -66,41 +65,8 @@ try {
     console.log("pin: ZETA-CORE falló →", zetaError?.message || zetaError)
   }
   if (!imagenes.length) {
-    const pinRes = await fetch(`https://www.pinterest.com/search/pins/?q=${encodeURIComponent(pinQuery)}`, {
-      headers: { "User-Agent": "Mozilla/5.0 (Linux; Android 10; SM-G975F) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36" },
-      signal: AbortSignal.timeout(20000)
-    })
-    if (!pinRes.ok) throw new Error(`Pinterest respondió HTTP ${pinRes.status}`)
-    const html = await pinRes.text()
-    const marker = '<script id="__PWS_INITIAL_PROPS__" type="application/json">'
-    const markerIdx = html.indexOf(marker)
-    const fuente = markerIdx >= 0 ? html.slice(markerIdx + marker.length, html.indexOf("</script>", markerIdx)) : html
-    try {
-      const pinJson = JSON.parse(fuente)
-      const pins = pinJson?.initialReduxState?.pins || {}
-      for (const p of Object.values(pins)) {
-        const img = String(p?.images?.["736x"]?.url || p?.images?.orig?.url || "")
-        if (!/^https:\/\/i\.pinimg\.com\//.test(img)) continue
-        if (isNsfwText(String(p?.description || p?.gridTitle || p?.title || ""))) continue
-        imagenes.push(img)
-        if (imagenes.length >= 5) break
-      }
-    } catch (pinJsonError) {
-      console.log("pin: JSON embebido no usable →", pinJsonError?.message || pinJsonError)
-    }
-    if (!imagenes.length) {
-      const pinRegex = /https:\/\/i\.pinimg\.com\/(?:originals|736x|564x|474x)\/[0-9a-f/]+\.(?:jpg|png|jpeg|webp)/g
-      const vistos = new Set()
-      imagenes = []
-      for (const encontrada of fuente.match(pinRegex) || []) {
-        // 474x, 564x y 736x del mismo pin son la misma imagen: se cuenta una sola vez.
-        const clave = clavePin(encontrada)
-        if (vistos.has(clave)) continue
-        vistos.add(clave)
-        imagenes.push(encontrada)
-        if (imagenes.length >= 5) break
-      }
-    }
+    await reply(`😐 No encontré imágenes de Pinterest para "${pinQuery}". Probá con otras palabras.`)
+    return
   }
   const unicas = new Set()
   imagenes = imagenes.filter((url) => {
@@ -130,7 +96,6 @@ try {
         const pinFile = tempFile(extension)
         fs.writeFileSync(pinFile, buf)
         pinBajados.push({ kind: "image", file: pinFile, caption: "" })
-        // Antes había un return acá: cortaba el comando y nunca se enviaban las fotos.
         break
       } catch (imgError) {
         console.log(`pin: imagen ${i + 1} falló (${candidata.slice(28, 60)}) →`, imgError?.message || imgError)
