@@ -385,8 +385,7 @@ async function conectar(reconexion = false) {
 
     let ultimoError = null
     // 5 intentos con espera larga: WhatsApp a veces rechaza el pedido de
-    // código las primeras veces (401 de arranque o límite temporal) y con
-    // 3 intentos cortos se rendía antes de conseguirlo.
+    // código las primeras veces y con 3 intentos cortos se rendía antes.
     for (let intento = 1; intento <= 5; intento += 1) {
       try {
         const codigo = await newSock.requestPairingCode(numeroParaPairing(NUMERO))

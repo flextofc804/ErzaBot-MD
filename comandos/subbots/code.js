@@ -96,8 +96,8 @@ export default {
           return
         }
         // Sesión guardada pero NO conectada: se borra la sesión rota y se
-        // genera un código fresco, SIN mensaje intermedio (un solo mensaje
-        // final: o el código, o el aviso de fallo).
+        // Re-vinculación SILENCIOSA: se borra la sesión rota y se genera
+        // un código fresco sin mandar mensajes intermedios.
         try {
           await ctx.subbotManager.eliminar(resultado.numero)
         } catch {}
@@ -110,29 +110,14 @@ export default {
           pushName: m.pushName
         })
         if (!reintentado?.codigo) {
-          const rechazado = reintentado?.motivo === "whatsapp_rechazo_la_sesion"
+          // ÚNICO mensaje de error: corto y sin detalles técnicos.
           await m.reply(
             panel(
-              rechazado ? "WHATSAPP RECHAZÓ LA CONEXIÓN" : "NO SE PUDO GENERAR EL CÓDIGO",
-              rechazado
-                ? [
-                    `> ⚠️ WhatsApp no deja conectar +${resultado.numero}`,
-                    "> Posibles causas:",
-                    "> • El teléfono del sub-bot está sin internet 📵",
-                    "> • El número quedó marcado/bloqueado por WhatsApp 🚫",
-                    "",
-                    "> Qué hacer:",
-                    "> 1. Fijate que ese celular tenga internet",
-                    "> 2. Esperá 10 minutos y probá de nuevo:",
-                    `> *${ctx.prefix}code ${resultado.numero}*`,
-                    "> 3. Si sigue rechazando, es el número 🚫"
-                  ].join("\n")
-                : [
-                    "> ❌ El sub-bot no terminó de generar el código",
-                    "> 🧹 Borrá la sesión y probá de nuevo:",
-                    `> *${ctx.prefix}delbot ${resultado.numero}*`,
-                    `> Después: *${ctx.prefix}code ${resultado.numero}*`
-                  ].join("\n")
+              "NO SE PUDO CONECTAR EL SUB-BOT",
+              [
+                `> ❌ No se pudo conectar el sub-bot +${resultado.numero}`,
+                "> 🔁 Poné .code de nuevo en unos minutos"
+              ].join("\n")
             )
           )
           return
@@ -153,17 +138,17 @@ export default {
       } else {
         await m.reply(resultado.codigo)
       }
-    } catch (error) {
-      await m.reply(
-        panel(
-          "NO SE PUDO CONECTAR",
-          [
-            `> ❌ ${String(error?.message || error).slice(0, 300)}`,
-            "> 🔁 Probá de nuevo con:",
-            "> *" + ctx.prefix + "code " + numeroObjetivo + "*"
-          ].join("\n")
-        )
+  } catch {
+    // ÚNICO mensaje de error posible: el sub-bot no se pudo conectar.
+    await m.reply(
+      panel(
+        "NO SE PUDO CONECTAR EL SUB-BOT",
+        [
+          `> ❌ No se pudo conectar el sub-bot +${numeroObjetivo}`,
+          "> 🔁 Poné .code de nuevo en unos minutos"
+        ].join("\n")
       )
-    }
+    )
+  }
   }
 }
