@@ -1,4 +1,5 @@
 import { panel, obtenerMetaGrupo, getGroupSettings, getUserEconomy, getUserProfile, getUserGacha, getWarns, addXP, formatCoins, getRarityColor, reaccionar, startTyping, stopTyping, sleep, tempFile, removeFile, searchHistory, ttSearchCooldown, gachaCharacters, config, downloadMediaMessage, getContentType, fs, path, pino, axios, crypto, enviarPortada, decorarPortada, fmtDuracion, fmtVisitas, isNsfwText, normalizeText, menuCategorias, contarUsuariosBot, formatearUptime, fechaHoraArgentina, imageToSticker, videoToSticker, stickerToImage, primerFrameVideo, loadSharp, loadFfmpeg, stickerListo, spackPorNombre, SPACK_PENDIENTES, mandarPackReal, sendAlbumVideos, enviarMenuVisual, elegirSimbolos, estilizarLetra, jidCore, jidVariantSet, jidANumero, numeroLimpioSub, pinSearchCooldown, iniciarSubBot, detenerSubBot, SUBBOTS, PEDIGO_CODIGO, PREFIJOS_BASE } from "../../lib/legacy-bridge.js"
+import { buscarTt } from "../../lib/ttsearch-core.js"
 
 const UA_TIKTOK_SEARCH = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36"
 
@@ -79,7 +80,7 @@ if (nowTs - (ttSearchCooldown.get(from) || 0) < 8000) {
   return
 }
 ttSearchCooldown.set(from, nowTs)
-const { customApiInfo, customApiDownloadUrl, zetaCoreTtSearch, zetaCoreTiktok } = await import("../../youtube.js")
+const { customApiInfo, customApiDownloadUrl, zetaCoreTiktok } = await import("../../youtube.js")
 await reply(`🔍 Buscando en TikTok: "${query}"...`)
 try {
   let results = null
@@ -88,7 +89,7 @@ try {
   // falla, un par de variantes que siguen siendo el mismo tema buscado.
   for (const intento of [query, `${query} tiktok`, `${query} video`]) {
     try {
-      const encontrados = await zetaCoreTtSearch(intento, 5)
+      const encontrados = await buscarTt(intento, 5)
       if (encontrados && encontrados.length) {
         results = encontrados
         break
@@ -182,7 +183,7 @@ try {
       // mismo tema) para seguir intentando llegar a los 5.
       if (!pendientes.length) {
         try {
-          const extra = await zetaCoreTtSearch(`${query} ${pasada === 2 ? "tiktok" : "video"}`, 5)
+          const extra = await buscarTt(`${query} ${pasada === 2 ? "tiktok" : "video"}`, 5)
           pendientes = (extra || []).filter((r) => {
             if (!r || !/^https?:\/\//.test(String(r.url || ""))) return false
             if (r.type && r.type !== "video") return false
