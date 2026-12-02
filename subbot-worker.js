@@ -22,6 +22,8 @@ process.on("unhandledRejection", (reason) => console.error("[PROMESA RECHAZADA]"
 function apagarLimpio() {
   if (heartbeatTimer) clearInterval(heartbeatTimer)
   heartbeatTimer = null
+  if (pairingTimer) clearTimeout(pairingTimer)
+  pairingTimer = null
   try {
     sock?.end(undefined)
   } catch {}
@@ -39,6 +41,8 @@ const SILENCIOSO = process.env.SILENCIOSO === "1"
 const RESPUESTA_JID = process.env.RESPUESTA_JID || `${NUMERO}@s.whatsapp.net`
 const CARPETA_SESION = path.join(RAIZ, "sessions", "subbots", NUMERO)
 const BACKOFF = [3, 6, 12, 25, 45]
+// Si nadie ingresa el código, el worker se cierra solo y borra la sesión.
+const TTL_PAIRING_MS = Number(process.env.SUBBOT_PAIRING_TTL_MS || 120000)
 
 let sock = null
 let token = `t${Date.now()}${Math.random().toString(36).slice(2, 8)}`
@@ -46,6 +50,7 @@ let intentos = 0
 let conectando = false
 let reconectando = false
 let heartbeatTimer = null
+let pairingTimer = null
 const metaGrupos = new Map()
 const mensajes = new Map()
 const rpcPendientes = new Map()
@@ -267,7 +272,7 @@ async function conectar(reconexion = false) {
         if (mensaje?.key?.id && mensaje?.message) {
           mensajes.set(mensaje.key.id, mensaje.message)
         }
-        procesarMensaje(newSock, mensaje, { instancia: `SUB-BOT +${NUMERO}`, subbotManager: subbotGestor }).catch((error) =>
+        procesarMensaje(newSock, mensaje, { instancia: `SUB-BOT +${NUMERO}`, subbotManager: subbotGestor, numeroBot: NUMERO }).catch((error) =>
           logError(`SUB-BOT +${NUMERO}`, error, "messages.upsert")
         )
       }
@@ -275,14 +280,19 @@ async function conectar(reconexion = false) {
 
     newSock.ev.on("connection.update", async (actualizacion) => {
       if (actualizacion?.qr) {
-        // En modo código NO se avisa el QR: el manager resolvería la creación
-        // con el QR antes del pairing y .code se quedaría sin código.
+        // En modo código NO se avisa el QR: si se manda, el manager resuelve la
+        // creación con el QR antes de que se pida el pairing y .code termina
+        // mostrando un falso "SUB-BOT YA VINCULADO".
         if (MODO_QR) enviarIPC({ type: "qr", qr: actualizacion.qr })
         return
       }
       const { connection, lastDisconnect } = actualizacion || {}
       if (connection === "open") {
         intentos = 0
+        if (pairingTimer) {
+          clearTimeout(pairingTimer)
+          pairingTimer = null
+        }
         if (heartbeatTimer) clearInterval(heartbeatTimer)
         let fallosLatido = 0
         heartbeatTimer = setInterval(async () => {
@@ -326,9 +336,6 @@ async function conectar(reconexion = false) {
         await esperar(500)
       }
 
-      // Solo es definitivo si la sesión YA estaba vinculada. Durante el
-      // emparejamiento WhatsApp devuelve 401/403 también en fallos de red:
-      // en ese caso se reintenta en vez de borrar la sesión.
       const sesionRegistrada = Boolean(newSock.authState?.creds?.registered) || credsRegistradoEnDisco()
       const desvinculacion =
         codigo === DisconnectReason.loggedOut ||
@@ -336,24 +343,23 @@ async function conectar(reconexion = false) {
         codigo === DisconnectReason.forbidden ||
         codigo === 403 ||
         codigo === DisconnectReason.badSession
-      // EMPAREJAMIENTO SIN TERMINAR: si el socket se cae antes de que los
-      // creds queden registrados, no se reconecta ni se pide otro código.
-      // Antes reconectaba solo y generaba un código NUEVO en cada vuelta: el
-      // código que el usuario tenía en pantalla dejaba de servir y el
-      // teléfono se quedaba cargando para siempre. Se borra la sesión (así
-      // el manager no revive nada) y el worker se detiene.
+      // SESIÓN NUNCA VINCULADA: detener inmediatamente, sin bucle de
+      // reconexión, y borrar la carpeta para que el usuario pueda pedir un
+      // .code limpio cuando quiera. Esto cubre 408 (QR refs ended), 401
+      // Connection Failure y timeouts de código.
       if (!sesionRegistrada) {
-        logSubbot(
-          `+${NUMERO}`,
-          `sin vincular (${codigo ?? "sin código"}): se detiene sin pedir otro código`
-        )
+        logSubbot(`+${NUMERO}`, `sesión no vinculada (${codigo ?? "sin código"}): deteniendo sin reintentar`)
         try {
           fs.rmSync(CARPETA_SESION, { recursive: true, force: true })
         } catch {}
+        enviarIPC({ type: "expired" })
         process.exit(0)
         return
       }
 
+      // SESIÓN YA VINCULADA: solo es mortal si el usuario cerró sesión
+      // desde Dispositivos vinculados (loggedOut/forbidden). En ese caso se
+      // borra la carpeta y se detiene.
       if (desvinculacion) {
         try {
           fs.rmSync(CARPETA_SESION, { recursive: true, force: true })
@@ -407,6 +413,18 @@ async function conectar(reconexion = false) {
         const formateado = formatearCodigo(codigo)
         logCodigo(NUMERO, formateado)
         enviarIPC({ type: "pairing", code: formateado, vence: Date.now() + 60000 })
+        // Sin vinculación no se queda colgado: borra la sesión y avisa al
+        // manager, que la saca de la lista sin reintentar.
+        if (pairingTimer) clearTimeout(pairingTimer)
+        pairingTimer = setTimeout(() => {
+          if (newSock.authState?.creds?.registered || credsRegistradoEnDisco()) return
+          logSubbot(`+${NUMERO}`, "código vencido sin vincular: cerrando y borrando la sesión")
+          try {
+            fs.rmSync(CARPETA_SESION, { recursive: true, force: true })
+          } catch {}
+          enviarIPC({ type: "expired" })
+          process.exit(0)
+        }, TTL_PAIRING_MS)
         return
       } catch (error) {
         ultimoError = error
