@@ -2,7 +2,7 @@
 // ErzaBot - MENU SECRETO DE PRUEBAS (solo owner)
 // Comando: .erzabot  (NO aparece en .menu ni en .help)
 // Flow interactivo de WhatsApp (interactiveMessage + native flow)
-// Tema Erza: rojo #E53935
+// Tema Erza: rojo #E53935 + edición navideña ❄️
 // ============================================================
 import fs from "fs"
 import path from "path"
@@ -22,6 +22,24 @@ const CORAZON = "❤️‍🔥"
 const ROJO = "🔴"
 
 // ============================================================
+// TEMA NAVIDEÑO: símbolos, adornos y letras de otro tipo
+// (versalitas ᴀʙᴄ, script 𝓔𝓻𝔃𝓪, fullwidth, etc.)
+// ============================================================
+const ARBOL = "🎄"
+const COPO = "❄️"
+const REGALO = "🎁"
+const SANTA = "🎅"
+const MUNECO = "⛄"
+const CAMPANA = "🔔"
+const ESTRELLA = "✦"
+const DESTELLO = "✧"
+const LUZ = "❅"
+const FELIZ = "Fᴇʟɪᴢ Nᴀᴠɪᴅᴀᴅ"
+const DECOR = [ARBOL, COPO, REGALO, MUNECO, CAMPANA, SANTA]
+const TITULO = `${ARBOL} ${ESTRELLA} *EʀᴢᴀBᴏᴛ* ${ESTRELLA} ${ARBOL}`
+const VOLVER = `${ARBOL} Vᴏʟᴠᴇʀ`
+
+// ============================================================
 // MODO FLOW FULL-SCREEN (experimental, estilo WaBot de las capturas)
 // La pantalla completa nativa (pestañas + buscador de WhatsApp Flows)
 // renderiza un Flow publicado en una cuenta WhatsApp Business (WABA):
@@ -36,19 +54,19 @@ const ERZA_FLOW_ID = ""
 
 // Pestañas del Flow (cada una abre una tarjeta aparte con sus comandos)
 const TABS = [
-  { key: "subbots", label: "⚔️ Subbots" },
-  { key: "descargas", label: "📀 Descargas" },
-  { key: "admin", label: "🛡️ Admin" },
-  { key: "gacha", label: "🎠 Gacha" },
-  { key: "utilidades", label: "🧷 Utilidades" }
+  { key: "subbots", label: `${ARBOL} Sᴜʙʙᴏᴛs` },
+  { key: "descargas", label: `${REGALO} Dᴇsᴄᴀʀɢᴀs` },
+  { key: "admin", label: `🛡️ Aᴅᴍɪɴ` },
+  { key: "gacha", label: `${MUNECO} Gᴀᴄʜᴀ` },
+  { key: "utilidades", label: `${CAMPANA} Uᴛɪʟɪᴅᴀᴅᴇs` }
 ]
 
 // Acciones directas: cada botón ejecuta su comando normal
 const ACCIONES = [
-  { id: ".code", display_text: "🔗 Vincular SubBot" },
-  { id: ".setprefix", display_text: "⚙️ Cambiar prefijo" },
-  { id: ".bot", display_text: "🤖 Activar bot" },
-  { id: ".play", display_text: "🎵 Descargar música" }
+  { id: ".code", display_text: `🔗 Vɪɴᴄᴜʟᴀʀ SᴜʙBᴏᴛ` },
+  { id: ".setprefix", display_text: `⚙️ Cᴀᴍʙɪᴀʀ ᴘʀᴇғɪᴊᴏ` },
+  { id: ".bot", display_text: `${SANTA} Aᴄᴛɪᴠᴀʀ ʙᴏᴛ` },
+  { id: ".play", display_text: `🎵 Pᴇᴅɪʀ ᴍᴜ́sɪᴄᴀ` }
 ]
 
 function bannerResuelto() {
@@ -70,51 +88,64 @@ function lineasCategoria(key) {
   const cat = menuCategories[key]
   const out = []
   for (const seccion of cat.sections || []) {
-    out.push(`├「 ${seccion.title} 」`)
+    out.push(`│  ${ESTRELLA} *${seccion.title}*`)
     for (const item of seccion.items || []) {
-      out.push(`├ ${ROJO} ▸ *.${item.cmd}* ─ ${item.desc || ""}`)
+      out.push(`│  ${REGALO} ▸ *.${item.cmd}* ─ ${item.desc || ""}`)
     }
+    out.push("│")
   }
   return out
 }
 
 function textoMenu() {
   const L = []
-  L.push(`╭──「 ${PIEZO} *EʀᴢᴀBᴏᴛ* ‣ menú secreto 」──╮`)
+  L.push(`╭━━━━「 ${TITULO} 」━━━━╮`)
   L.push("│")
-  L.push(`│ ${CORAZON} *PANEL PRIVADO DE PRUEBAS*`)
-  L.push(`│ ${ROJO} Solo el owner puede abrirlo`)
+  L.push(`│  ${COPO} *Mᴇɴᴜ́ Sᴇᴄʀᴇᴛᴏ ᴅᴇ Pʀᴜᴇʙᴀs* ${COPO}`)
+  L.push(`│  ${SANTA} Sᴏʟᴏ ᴇʟ ᴏᴡɴᴇʀ ᴘᴜᴇᴅᴇ ᴀʙʀɪʀʟᴏ`)
+  L.push(`│  ${REGALO} Eᴅɪᴄɪᴏ́ɴ ᴇsᴘᴇᴄɪᴀʟ ᴅᴇ Nᴀᴠɪᴅᴀᴅ ${MUNECO}`)
   L.push("│")
-  L.push("│ Elige una categoría, busca o toca un comando...")
+  L.push(`├━━「 ${DESTELLO} ᴘᴀɴᴇʟ ${DESTELLO} 」━━`)
+  L.push(`│  🔍 *Bᴜsᴄᴀᴅᴏʀ* ➜ tocá “Buscar comando...”`)
+  L.push(`│  ${LUZ} ${ELEGIR()}`)
   L.push("│")
-  L.push(`├ 🔍 *BUSCADOR* ─ tocá “Buscar comando...”`)
+  L.push(`├━━「 ${ARBOL} ᴄᴀᴛᴇɢᴏʀɪ́ᴀs ${ARBOL} 」━━`)
   L.push("│")
+  let i = 0
   for (const key of menuOrder) {
     const cat = menuCategories[key]
-    const cmds = (cat.sections || []).flatMap((s) => (s.items || []).map((i) => `.${i.cmd}`)).join(" ")
-    L.push(`├「 ${cat.emoji} *${cat.title}* 」`)
-    L.push(`│ ${cmds}`)
+    const cmds = (cat.sections || []).flatMap((s) => (s.items || []).map((c) => `.${c.cmd}`)).join(" ")
+    L.push(`│  ${DECOR[i++ % DECOR.length]}「 ${cat.emoji} *${cat.title}* 」`)
+    L.push(`│  ┊ ${cmds}`)
     L.push("│")
   }
-  L.push(`├ ${ROJO} ▸ *.erzabot <categoría>* ─ abrir una pestaña`)
-  L.push(`╰──「 ${PIEZO} ErzaBot-MD/OFC ${ROJO} 」──╯`)
+  L.push(`├━━「 ${CAMPANA} ᴀᴛᴀᴊᴏs ${CAMPANA} 」━━`)
+  L.push(`│  ${ESTRELLA} *.erzabot <categoría>* ➜ ᴀʙʀɪʀ ᴜɴᴀ ᴘᴇsᴛᴀɴ̃ᴀ`)
+  L.push(`│  ${ESTRELLA} *.erzabot flow* ➜ ᴘᴀɴᴛᴀʟʟᴀ ᴄᴏᴍᴘʟᴇᴛᴀ 🧪`)
+  L.push("│")
+  L.push(`╰━━「 ${ARBOL} *${FELIZ}* ${ARBOL} 」━━╯`)
   return L.join("\n")
+}
+
+function ELEGIR() {
+  return "*Eʟɪɢᴇ ᴜɴᴀ ᴄᴀᴛᴇɢᴏʀɪ́ᴀ, ʙᴜsᴄᴀ ᴏ ᴛᴏᴄᴀ ᴜɴ ᴄᴏᴍᴀɴᴅᴏ...*"
 }
 
 function textoCategoria(key) {
   const cat = menuCategories[key]
   const L = []
-  L.push(`╭──「 ${cat.emoji} *${cat.title}* ─ ${PIEZO} 」╮`)
+  L.push(`╭━━「 ${ARBOL} ${cat.emoji} *${cat.title}* ${COPO} 」━━╮`)
   L.push("│")
   L.push(...lineasCategoria(key))
-  L.push("│")
-  L.push(`├ ${ROJO} ▸ *.erzabot* ─ volver al inicio`)
-  L.push(`╰──「 ${CODA()} 」──╯`)
+  L.push(`├━━「 ${SANTA} ᴀᴛᴀᴊᴏs ${SANTA} 」━━`)
+  L.push(`│  ${COPO} *.erzabot* ─ ᴠᴏʟᴠᴇʀ ᴀʟ ɪɴɪᴄɪᴏ`)
+  L.push(`│  ${DESTELLO} *.erzabot flow* ─ ᴘᴀɴᴛᴀʟʟᴀ ᴄᴏᴍᴘʟᴇᴛᴀ 🧪`)
+  L.push(`╰━━「 ${ARBOL} *${FELIZ}* ${ARBOL} 」━━╯`)
   return L.join("\n")
 }
 
 function CODA() {
-  return `${CORAZON} ErzaBot-MD/OFC`
+  return `${ARBOL} ${FELIZ} ${COPO} ${CORAZON} EʀᴢᴀBᴏᴛ-MD/OFC`
 }
 
 // Secciones del buscador: cada categoría actúa como pestaña, cada fila ejecuta su comando
@@ -122,11 +153,11 @@ function seccionesBuscador() {
   return menuOrder.map((key) => {
     const cat = menuCategories[key]
     return {
-      title: `${cat.emoji} ${cat.title}`,
+      title: `${ARBOL} ${cat.emoji} ${cat.title}`,
       rows: (cat.sections || []).flatMap((seccion) =>
         (seccion.items || []).map((item) => ({
           id: `.${item.cmd}`,
-          title: `.${item.cmd}`,
+          title: `${REGALO} .${item.cmd}`,
           description: item.desc || (seccion.title || "")
         }))
       )
@@ -142,14 +173,14 @@ function seccionesBuscador() {
 function datosGalaxy(key) {
   const cat = key && menuCategories[key] ? menuCategories[key] : null
   return {
-    titulo: `${PIEZO} ErzaBot`,
+    titulo: `${ARBOL} EʀᴢᴀBᴏᴛ ${COPO}`,
     subtitulo: "Elige una categoría, busca o toca un comando para ver los detalles",
     color: "#E53935",
     activos: [".code", ".setprefix", ".bot", ".play"],
-    categoria_actual: cat ? cat.title : "",
+    categoria_actual: cat ? `${cat.emoji} ${cat.title}` : "",
     pestañas: menuOrder.map((k) => ({
       id: `.erzabot ${k}`,
-      label: `${menuCategories[k].emoji} ${menuCategories[k].title}`
+      label: `${DECOR[menuOrder.indexOf(k) % DECOR.length]} ${menuCategories[k].emoji} ${menuCategories[k].title}`
     })),
     categorías: menuOrder.map((k) => ({
       key: k,
@@ -169,7 +200,7 @@ function botonesGalaxy(key) {
     flow_message_version: "3",
     flow_token: `erza-test-${Date.now()}`,
     flow_id: ERZA_FLOW_ID || "1",
-    flow_cta: `${PIEZO} Abrir menú ErzaBot`,
+    flow_cta: `${ARBOL} Aʙʀɪʀ ᴍᴇɴᴜ́ EʀᴢᴀBᴏᴛ ${COPO}`,
     flow_action: "navigate",
     flow_action_payload: {
       screen: key && menuCategories[key] ? `ERZA_${String(key).toUpperCase()}` : "ERZA_MENU",
@@ -180,7 +211,7 @@ function botonesGalaxy(key) {
   return [
     { name: "galaxy_message", buttonParamsJson: JSON.stringify(galaxy) },
     ...ACCIONES.map((a) => ({ name: "quick_reply", buttonParamsJson: JSON.stringify(a) })),
-    { name: "quick_reply", buttonParamsJson: JSON.stringify({ id: ".erzabot", display_text: `${ROJO} ← Volver al inicio` }) }
+    { name: "quick_reply", buttonParamsJson: JSON.stringify({ id: ".erzabot", display_text: `${ARBOL} ← Vᴏʟᴠᴇʀ ᴀʟ ɪɴɪᴄɪᴏ` }) }
   ]
 }
 async function mandarFlowGalaxy(ctx, key) {
@@ -195,8 +226,8 @@ async function mandarFlowGalaxy(ctx, key) {
   }
   const cat = key && menuCategories[key] ? menuCategories[key] : null
   const texto = cat
-    ? `${PIEZO} *EᴢᴀBᴏᴛ* \u0020• ${cat.emoji} ${cat.title}\n\nElige un comando, busca o volvé al inicio 👇`
-    : `${PIEZO} *EᴢᴀBᴏᴛ*\n\nElige una categoría, busca o toca un comando...`
+    ? `${TITULO}\n\n${ARBOL} *${cat.title}* ${COPO}\n${MUNECO} Eʟɪɢᴇ ᴜɴ ᴄᴏᴍᴀɴᴅᴏ, ʙᴜsᴄᴀ ᴏ ᴠᴏʟᴠᴇ́ ᴀʟ ɪɴɪᴄɪᴏ 👇`
+    : `${TITULO}\n\n${SANTA} *${FELIZ}* ${REGALO}\n${COPO} Eʟɪɢᴇ ᴜɴᴀ ᴄᴀᴛᴇɢᴏʀɪ́ᴀ, ʙᴜsᴄᴀ ᴏ ᴛᴏᴄᴀ ᴜɴ ᴄᴏᴍᴀɴᴅᴏ...`
   const message = generateWAMessageFromContent(
     from,
     {
@@ -205,12 +236,12 @@ async function mandarFlowGalaxy(ctx, key) {
           messageContextInfo: { deviceListMetadata: {}, deviceListMetadataVersion: 2 },
           interactiveMessage: proto.Message.InteractiveMessage.create({
             header: proto.Message.InteractiveMessage.Header.create({
-              title: `${PIEZO} ErzaBot`,
+              title: `${ARBOL} EʀᴢᴀBᴏᴛ ${COPO}`,
               ...(media?.imageMessage ? { imageMessage: media.imageMessage } : {}),
               hasMediaAttachment: Boolean(media?.imageMessage)
             }),
             body: proto.Message.InteractiveMessage.Body.create({ text: texto }),
-            footer: proto.Message.InteractiveMessage.Footer.create({ text: `${CORAZON} flow full-screen 🧪 ${ROJO} #E53935` }),
+            footer: proto.Message.InteractiveMessage.Footer.create({ text: `${ARBOL} ${FELIZ} ${DESTELLO} flow full-screen 🧪 ${ROJO} #E53935` }),
             nativeFlowMessage: proto.Message.InteractiveMessage.NativeFlowMessage.create({
               buttons: botonesGalaxy(key),
               messageParamsJson: "{}"
@@ -243,7 +274,7 @@ function botonesMain() {
     {
       name: "single_select",
       buttonParamsJson: JSON.stringify({
-        title: "🔍 Buscar comando...",
+        title: `${COPO} Bᴜsᴄᴀʀ ᴄᴏᴍᴀɴᴅᴏ...`,
         sections: seccionesBuscador()
       })
     },
@@ -253,13 +284,13 @@ function botonesMain() {
     })),
     {
       name: "quick_reply",
-      buttonParamsJson: JSON.stringify({ id: ".erzabot flow", display_text: "🧪 Probar Flow full-screen" })
+      buttonParamsJson: JSON.stringify({ id: ".erzabot flow", display_text: `${ESTRELLA} Pʀᴏʙᴀʀ Fʟᴏᴡ 🧪` })
     }
   ]
   if (URL_EXTRA && /^https?:\/\//i.test(URL_EXTRA)) {
     botones.push({
       name: "cta_url",
-      buttonParamsJson: JSON.stringify({ display_text: `${ROJO} Abre el Flow`, url: URL_EXTRA, merchant_url: URL_EXTRA })
+      buttonParamsJson: JSON.stringify({ display_text: `${ROJO} Aʙʀᴇ ᴇʟ Fʟᴏᴡ`, url: URL_EXTRA, merchant_url: URL_EXTRA })
     })
   }
   return botones
@@ -270,16 +301,16 @@ function botonesCategoria() {
     {
       name: "single_select",
       buttonParamsJson: JSON.stringify({
-        title: "🔍 Buscar comando...",
+        title: `${COPO} Bᴜsᴄᴀʀ ᴄᴏᴍᴀɴᴅᴏ...`,
         sections: seccionesBuscador()
       })
     },
     ...ACCIONES.map((a) => ({ name: "quick_reply", buttonParamsJson: JSON.stringify(a) })),
     {
       name: "quick_reply",
-      buttonParamsJson: JSON.stringify({ id: ".erzabot flow", display_text: "🧪 Probar Flow full-screen" })
+      buttonParamsJson: JSON.stringify({ id: ".erzabot flow", display_text: `${ESTRELLA} Pʀᴏʙᴀʀ Fʟᴏᴡ 🧪` })
     },
-    { name: "quick_reply", buttonParamsJson: JSON.stringify({ id: ".erzabot", display_text: `${ROJO} ← Volver al inicio` }) }
+    { name: "quick_reply", buttonParamsJson: JSON.stringify({ id: ".erzabot", display_text: VOLVER }) }
   ]
 }
 
@@ -301,12 +332,12 @@ async function mandarFlow(ctx, texto, botones) {
           messageContextInfo: { deviceListMetadata: {}, deviceListMetadataVersion: 2 },
           interactiveMessage: proto.Message.InteractiveMessage.create({
             header: proto.Message.InteractiveMessage.Header.create({
-              title: `${PIEZO} ErzaBot`,
+              title: `${ARBOL} EʀᴢᴀBᴏᴛ ${COPO}`,
               ...(media?.imageMessage ? { imageMessage: media.imageMessage } : {}),
               hasMediaAttachment: Boolean(media?.imageMessage)
             }),
             body: proto.Message.InteractiveMessage.Body.create({ text: texto }),
-            footer: proto.Message.InteractiveMessage.Footer.create({ text: `${CORAZON} erza-menu privado ${CORAZON} ${ROJO} #E53935` }),
+            footer: proto.Message.InteractiveMessage.Footer.create({ text: `${ARBOL} ${FELIZ} ${COPO} ${CORAZON} ${ROJO} #E53935` }),
             nativeFlowMessage: proto.Message.InteractiveMessage.NativeFlowMessage.create({ buttons: botones })
           })
         }
@@ -406,8 +437,8 @@ export default {
       } catch {}
     }
     const pedido = String(ctx.text || "").trim()
-    const pedidoFlow = /^(flow|pantalla|fullscreen|full\\s?screen|test)$/i.test(pedido)
-    const pedidoFlowCat = /^(flow|pantalla|fullscreen|full\\s?screen|test)\s+(.+)$/i.exec(pedido)
+    const pedidoFlow = /^(flow|pantalla|fullscreen|full\s?screen|test)$/i.test(pedido)
+    const pedidoFlowCat = /^(flow|pantalla|fullscreen|full\s?screen|test)\s+(.+)$/i.exec(pedido)
     const filtro = pedidoFlowCat ? catDe(pedidoFlowCat[2]) : catDe(ctx.text)
     try {
       if (pedidoFlow || (filtro && pedidoFlowCat)) {
@@ -418,14 +449,15 @@ export default {
       } else {
         // Mensaje de invitación antes del Flow
         const banner = bannerResuelto()
+        const invitacion = `${TITULO}\n\n${REGALO} *Mᴇɴᴜ́ ɴᴀᴠɪᴅᴇɴ̃ᴏ ᴅᴇʟ ᴏᴡɴᴇʀ* ${SANTA}\n${COPO} Toca aquí para abrirlo 👇`
         if (banner) {
           await ctx.sock.sendMessage(
             ctx.from,
-            { image: { url: banner }, caption: `${PIEZO} *ErzaBot* ${ROJO}\n\nClick aquí para abrir el menú secreto 👇` },
+            { image: { url: banner }, caption: invitacion },
             { quoted: ctx.msg }
           ).catch(() => {})
         } else {
-          await ctx.reply(`${PIEZO} *ErzaBot* ${ROJO}\n\nClick aquí para abrir el menú secreto 👇`)
+          await ctx.reply(invitacion)
         }
         await mandarFlow(ctx, textoMenu(), botonesMain())
       }
