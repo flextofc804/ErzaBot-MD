@@ -2,7 +2,7 @@ import { panel } from "../../lib/handler.js"
 import { soloDigitos } from "../../lib/subbotManager.js"
 
 function esNumeroValido(numero) {
-  return /^\d{8,13}$/.test(numero)
+  return /^\d{10,15}$/.test(numero)
 }
 
 function mensajeConCodigo(numero, codigo) {
@@ -72,11 +72,28 @@ export default {
     // con el método explicado y ABAJO el código solo. El aviso de "SUB-BOT
     // CONECTADO" llega recién cuando el sub-bot conecta de verdad.
 
+    // Si ya está realmente conectado ahora, avisar y no reconectar.
+    const activo = ctx.subbotManager.obtener(numeroObjetivo)
+    if (activo?.conectado && activo?.proceso && activo.proceso.exitCode === null) {
+      await m.reply(
+        panel(
+          "SUB-BOT ACTIVO",
+          [
+            `> ✅ +${numeroObjetivo} ya está en línea`,
+            "> No hace falta vincularlo de nuevo",
+            `> Mirá el estado con *${ctx.prefix}bots*`
+          ].join("\n")
+        )
+      )
+      return
+    }
+
     try {
       const resultado = await ctx.subbotManager.crear(numeroObjetivo, {
         sock,
         jid: m.chat,
-        pushName: m.pushName
+        pushName: m.pushName,
+        dueno: m.senderNumber
       })
       if (!resultado.codigo) {
         const entrada = ctx.subbotManager.obtener?.(resultado.numero)
@@ -125,6 +142,53 @@ export default {
         resultado.numero = reintentado.numero
         resultado.codigo = reintentado.codigo
       }
+      if (resultado?.expirado) {
+        await m.reply(
+          panel(
+            "SUB-BOT NO VINCULADO",
+            [
+              `> ⏳ +${numeroObjetivo} no completó la vinculación a tiempo`,
+              "> 🧹 La sesión temporal fue eliminada",
+              "> 🔁 Probá de nuevo:",
+              `> *${ctx.prefix}code ${numeroObjetivo}*`
+            ].join("\n")
+          )
+        )
+        return
+      }
+      if (resultado?.qr) {
+        // No debería pasar en modo código, pero si pasa no se miente al usuario.
+        await m.reply(
+          panel(
+            "NO SE PUDO GENERAR EL CÓDIGO",
+            [
+              "> El sub-bot respondió con un QR en vez de un código 🤕",
+              "> 🔁 Probá de nuevo:",
+              "> *" + ctx.prefix + "code " + numeroObjetivo + "*"
+            ].join("\n")
+          )
+        )
+        return
+      }
+      if (!resultado?.codigo) {
+        // Sin código no hay vinculación: se apaga el worker para no dejar un
+        // proceso colgado y se avisa del fallo real (nunca "ya vinculado").
+        try {
+          await ctx.subbotManager.detener(numeroObjetivo)
+        } catch {}
+        await m.reply(
+          panel(
+            "NO SE PUDO GENERAR EL CÓDIGO",
+            [
+              `> ❌ +${numeroObjetivo} no devolvió un código de vinculación`,
+              "> 🧹 La sesión temporal fue descartada",
+              "> 🔁 Probá de nuevo:",
+              "> *" + ctx.prefix + "code " + numeroObjetivo + "*"
+            ].join("\n")
+          )
+        )
+        return
+      }
       const texto = panel("CÓDIGO DE VINCULACIÓN", mensajeConCodigo(resultado.numero, resultado.codigo))
       if (m.isGroup) {
         await m.replyMencion(texto, [m.sender, jidObjetivo])
@@ -143,15 +207,6 @@ export default {
       // arranque con una carpeta pristine (claves nuevas).
       try { await ctx.subbotManager.eliminar(numeroObjetivo) } catch {}
       // ÚNICO mensaje de error posible: el sub-bot no se pudo conectar.
-      await m.reply(
-        panel(
-          "NO SE PUDO CONECTAR EL SUB-BOT",
-          [
-            `> ❌ No se pudo conectar el sub-bot +${numeroObjetivo}`,
-            "> 🔁 Poné .code de nuevo en unos minutos"
-          ].join("\n")
-        )
-      )
     }
   }
 }

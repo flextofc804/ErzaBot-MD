@@ -1,102 +1,148 @@
-import { panel, obtenerMetaGrupo, getGroupSettings, getUserEconomy, getUserProfile, getUserGacha, getWarns, addXP, formatCoins, getRarityColor, reaccionar, startTyping, stopTyping, sleep, tempFile, removeFile, searchHistory, ttSearchCooldown, gachaCharacters, config, downloadMediaMessage, getContentType, fs, path, pino, axios, crypto, enviarPortada, decorarPortada, fmtDuracion, fmtVisitas, isNsfwText, normalizeText, menuCategorias, contarUsuariosBot, formatearUptime, fechaHoraArgentina, imageToSticker, videoToSticker, stickerToImage, primerFrameVideo, loadSharp, loadFfmpeg, stickerListo, spackPorNombre, SPACK_PENDIENTES, mandarPackReal, sendAlbumVideos, enviarMenuVisual, elegirSimbolos, estilizarLetra, jidCore, jidVariantSet, jidANumero, numeroLimpioSub, pinSearchCooldown, iniciarSubBot, detenerSubBot, SUBBOTS, PEDIGO_CODIGO, PREFIJOS_BASE } from "../../lib/legacy-bridge.js"
+import { panel } from "../../lib/handler.js"
+import { soloDigitos } from "../../lib/subbotManager.js"
+import QRCode from "qrcode"
+
+function esNumeroValido(numero) {
+  return /^\d{10,15}$/.test(numero)
+}
 
 export default {
-  command: ["qr"],
+  command: ["qr", "codeqr"],
   category: "subbots",
   group: false,
   admin: false,
   botAdmin: false,
   owner: false,
-  description: "Migrado de index-legacy.js (qr, code, jadibot, serbot, subbot)",
+  description: "Vincula un sub-bot escaneando un código QR",
   async execute(sock, m, args, ctx) {
-    const msg = m.mensaje || { key: m.key, message: {} }
-    const from = m.chat
-    const sender = m.sender
-    const senderNumber = m.senderNumber
-    const isGroup = m.isGroup
-    const isOwner = m.esOwner
-    const isAdmin = async () => m.esAdmin
-    const isBotAdmin = async () => m.botEsAdmin
-    const reply = (texto, extra) => m.reply(texto, extra)
-    const replyWithMention = (texto, menciones) => m.replyMencion(texto, menciones)
-    const text = args.join(" ")
-    const command = "qr"
-    const quoted = m.quoted
-    const mentioned = m.mentioned
-    const prefix = m.prefix || ctx.prefix
-    const db = ctx.db
-    const saveDB = ctx.guardarDB
-    const getGroupMeta = (s, j) => obtenerMetaGrupo(s, j || from)
+    if (!ctx.subbotManager) {
+      await m.reply(panel("SUB-BOT", "> El gestor de sub-bots no está disponible en esta instancia"))
+      return
+    }
 
-// Resolver @mención: usar el JID real (@s.whatsapp.net), NO el LID interno (ese no es un número de teléfono)
-const mencionados = ((msg.message?.extendedTextMessage?.contextInfo?.mentionedJid)
-  || (msg.message?.imageMessage?.contextInfo?.mentionedJid)
-  || (msg.message?.videoMessage?.contextInfo?.mentionedJid)
-  || []).map((j) => String(j))
-const mencionPN = mencionados.find((j) => j.endsWith("@s.whatsapp.net"))
-if (mencionados.length && !mencionPN) {
-  await reply(`${panel(`SUB-BOT`, `> No pude sacar el número real de esa mención 😕\n> Escribilo a mano con código de país\n> Ejemplo: .code 5491127289595`)}`)
-  return
-}
-// Detección automática: resolver el JID real del remitente aunque el mensaje llegue como LID interno
-const resolverJidReal = async () => {
-  const jidBase = jidCore(sender)
-  const directo = [msg.key?.participantAlt, msg.key?.participantPn, msg.key?.remoteJidAlt,
-    msg.message?.extendedTextMessage?.contextInfo?.participantPn,
-    msg.message?.extendedTextMessage?.contextInfo?.participantAlt]
-    .find((j) => typeof j === "string" && j.endsWith("@s.whatsapp.net"))
-  if (directo) return directo
-  if (isGroup) {
+    const numeroBot = soloDigitos((sock.user?.id || "").split(":")[0])
+    let numeroObjetivo = soloDigitos(args[0] || "")
+
+    if (!numeroObjetivo) {
+      const propio = soloDigitos(m.senderNumber || "")
+      numeroObjetivo = esNumeroValido(propio) && propio !== numeroBot ? propio : ""
+    }
+
+    if (!numeroObjetivo) {
+      numeroObjetivo = soloDigitos(await ctx.numeroReal(m.chat))
+    }
+
+    if (!esNumeroValido(numeroObjetivo)) {
+      await m.reply(
+        panel(
+          "NECESITO TU NÚMERO",
+          [
+            "> No pude detectar tu número automáticamente 😕",
+            "> Escribilo con código de país y sin +:",
+            "> *" + ctx.prefix + "qr 5491127289595*"
+          ].join("\n")
+        )
+      )
+      return
+    }
+
+    if (numeroObjetivo === numeroBot) {
+      await m.reply(panel("SUB-BOT", "> Ese número es el bot principal ✅\n> Usá otro número para crear un sub-bot"))
+      return
+    }
+
+    const activo = ctx.subbotManager.obtener(numeroObjetivo)
+    if (activo?.conectado && activo?.proceso && activo.proceso.exitCode === null) {
+      await m.reply(
+        panel(
+          "SUB-BOT ACTIVO",
+          [
+            `> ✅ +${numeroObjetivo} ya está en línea`,
+            "> No hace falta vincularlo de nuevo",
+            `> Mirá el estado con *${ctx.prefix}bots*`
+          ].join("\n")
+        )
+      )
+      return
+    }
+
+    await m.reply(
+      panel(
+        "CONECTANDO SUB-BOT",
+        [
+          `> 🔗 Número: +${numeroObjetivo}`,
+          "> ⚙️ Creando sesión aislada...",
+          "> 📲 Generando tu código QR..."
+        ].join("\n")
+      )
+    )
+
     try {
-      const meta = await getGroupMeta(sock, from)
-      const lidNum = jidBase.split("@")[0]
-      const parti = (meta?.participants || []).find((p) => jidVariantSet([p.id, p.phoneNumber, p.pn]).has(jidBase) || String(p.id || "").split("@")[0] === lidNum)
-      const pn = parti?.phoneNumber || parti?.pn || ""
-      if (typeof pn === "string" && pn) return pn.includes("@") ? pn : `${pn.split(":")[0].replace(/[^0-9]/g, "")}@s.whatsapp.net`
-    } catch {}
-  }
-  try {
-    const contacto = sock.store?.contacts?.[sender] || sock.store?.contacts?.[jidBase]
-    const jidContacto = typeof contacto === "string" ? contacto : contacto?.jid
-    if (typeof jidContacto === "string" && jidContacto.endsWith("@s.whatsapp.net")) return jidContacto
-  } catch {}
-  try {
-    const res = await sock.onWhatsApp(sender)
-    const hit = Array.isArray(res) ? res.find((rt) => rt?.exists && String(rt.jid).endsWith("@s.whatsapp.net")) : null
-    if (hit && jidANumero(hit.jid).length <= 13) return hit.jid
-  } catch {}
-  return ""
-}
-let numeroRemitente = sender.endsWith("@s.whatsapp.net") && senderNumber.length <= 13 ? senderNumber : ""
-if (!numeroRemitente) numeroRemitente = jidANumero(await resolverJidReal())
-if (numeroRemitente.length > 13 || !numeroRemitente) numeroRemitente = ""
-let numeroDestino = mencionPN ? jidANumero(mencionPN) : ""
-if (!numeroDestino) numeroDestino = jidANumero(args[0])
-if (!numeroDestino) numeroDestino = numeroRemitente || jidANumero(sender)
-// Guardia anti-LID: los numeros internos de WhatsApp miden 15+ digitos y no son telefonos reales
-if (numeroDestino.length > 13) {
-  await reply(`${panel(`SUB-BOT`, `> Ese me lo tomó como un número interno de WhatsApp 😕\n> Escribilo a mano con código de país, ejemplo:\n> .code 5491127289595`)}`)
-  return
-}
-if (!numeroDestino) {
-  await reply(`${panel(`SUB-BOT`, `> No pude detectar tu número 😕\n> Escribilo a mano con código de país, ejemplo:\n> .code 5491127289595`)}`)
-  return
-}
-const numPrincipal = ((sock.user?.id || "").split(":")[0] || "").replace(/[^0-9]/g, "")
-if (numeroDestino === numPrincipal) {
-  await reply(`${panel(`SUB-BOT`, `> Ese número ya es el bot principal ✅`)}`)
-  return
-}
-const modoQr = command === "qr"
-const jidDestino = `${numeroDestino}@s.whatsapp.net`
-// En grupos el comando se acepta igual: el panel y el código van al privado del que lo pidió
-let jidRespuesta = from
-if (isGroup) jidRespuesta = numeroRemitente ? `${numeroRemitente}@s.whatsapp.net` : jidCore(sender)
-await sock.sendMessage(jidRespuesta, { text: `${panel(`SUB-BOT`, `> 🔗 Conectando @${numeroDestino}...\n> En un momento te llega el ${modoQr ? "QR para escanear 📲" : "código de vinculación 🔢"}`)}`, mentions: [jidDestino] })
-try {
-  await iniciarSubBot(numeroDestino, jidRespuesta, sock, { modoQr })
-} catch (e) {
-  await reply(`${panel(`SUB-BOT`, `> ❌ ${String(e?.message || "No se pudo conectar")}`)}`)
-}
+      const resultado = await ctx.subbotManager.crear(numeroObjetivo, {
+        sock,
+        jid: m.chat,
+        modoQr: true,
+        dueno: m.senderNumber
+      })
+      if (resultado?.yaVinculado) {
+        await m.reply(
+          panel(
+            "SUB-BOT YA VINCULADO",
+            [
+              `> +${resultado.numero} ya tiene una sesión guardada en el servidor`,
+              "> 🔄 La estoy reconectando automáticamente"
+            ].join("\n")
+          )
+        )
+        return
+      }
+      if (resultado?.expirado) {
+        await m.reply(
+          panel(
+            "SUB-BOT NO VINCULADO",
+            [
+              `> ⏳ +${numeroObjetivo} no completó la vinculación a tiempo`,
+              "> 🧹 La sesión temporal fue eliminada",
+              "> 🔁 Probá de nuevo:",
+              `> *${ctx.prefix}qr ${numeroObjetivo}*`
+            ].join("\n")
+          )
+        )
+        return
+      }
+      if (resultado?.qr) {
+        const imagen = await QRCode.toBuffer(resultado.qr, { width: 512, margin: 2 })
+        await sock.sendMessage(m.chat, {
+          image: imagen,
+          caption: "📲 Escaneá este QR desde WhatsApp > Dispositivos vinculados > Vincular un dispositivo"
+        })
+        return
+      }
+      await m.reply(panel("SUB-BOT", "> No se pudo generar el QR. Probá de nuevo."))
+    } catch (error) {
+      const msgErr = String(error?.message || error)
+      if (msgErr === "YA_CONECTADO") {
+        await m.reply(
+          panel(
+            "SUB-BOT ACTIVO",
+            [
+              `> ✅ +${numeroObjetivo} ya está en línea`,
+              `> Mirá el estado con *${ctx.prefix}bots*`
+            ].join("\n")
+          )
+        )
+        return
+      }
+      await m.reply(
+        panel(
+          "NO SE PUDO CONECTAR",
+          [
+            `> ❌ ${msgErr.slice(0, 300)}`,
+            "> 🔁 Probá de nuevo con:",
+            "> *" + ctx.prefix + "qr " + numeroObjetivo + "*"
+          ].join("\n")
+        )
+      )
+    }
   }
 }
