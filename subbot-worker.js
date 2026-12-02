@@ -32,6 +32,12 @@ function apagarLimpio() {
 
 process.on("SIGTERM", apagarLimpio)
 process.on("SIGINT", apagarLimpio)
+// Si el proceso maestro muere (reinicio del host, deploy, kill -9), el canal
+// IPC se corta. Sin esto el worker queda VIVO y huérfano con la sesión abierta,
+// y cuando el maestro arranca de nuevo lanza otro worker con los mismos creds:
+// WhatsApp cierra uno de los dos por conflicto (440) y el sub-bot "se cae de la
+// nada" hasta quedar desvinculado. Al cortarse el IPC, el worker se apaga solo.
+process.on("disconnect", apagarLimpio)
 
 const RAIZ = path.dirname(fileURLToPath(import.meta.url))
 const CARPETA_COMANDOS = path.join(RAIZ, "comandos")
