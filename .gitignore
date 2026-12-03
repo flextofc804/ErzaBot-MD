@@ -10,16 +10,12 @@ cookies.txt
 *.session
 session/
 plugins/gacha/tiradas.json
-
 # dueños autorizados del menú secreto (se genera en el host)
 plugins/secreto/erzabot-owners.json
-
 # backups automaticos de la db (generados en el host)
 backups/
-
 # imágenes de menú subidas por cada bot (se generan en el host)
 /assets/menus/
-
 # CREDENCIALES: nunca subir sesiones de WhatsApp ni claves de API
 .env
 .env.local
@@ -30,6 +26,8 @@ access_token.txt
 /database.json.tmp
 /database.json.corrupto-*
 /tmp_*
+# fotos/videos de "una sola vez" descargados (se borran solos a los 30 min)
+/temp_viewonce/
 /reels-procesados.json
 /reels-procesados.json.tmp
 /reels-procesados.json.lock
