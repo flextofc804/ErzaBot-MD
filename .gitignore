@@ -30,6 +30,9 @@ access_token.txt
 /database.json.tmp
 /database.json.corrupto-*
 /tmp_*
+
+# fotos/videos de "una sola vez" descargados (se borran solos a los 30 min)
+/temp_viewonce/
 /reels-procesados.json
 /reels-procesados.json.tmp
 /reels-procesados.json.lock
