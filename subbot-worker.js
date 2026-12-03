@@ -55,6 +55,7 @@ let token = `t${Date.now()}${Math.random().toString(36).slice(2, 8)}`
 let intentos = 0
 let conectando = false
 let reconectando = false
+let fallosSesion = 0
 let heartbeatTimer = null
 let pairingTimer = null
 const metaGrupos = new Map()
@@ -115,7 +116,7 @@ function existeSesionLocal(numero) {
 function credsRegistradoEnDisco() {
   try {
     const datos = JSON.parse(fs.readFileSync(path.join(CARPETA_SESION, "creds.json"), "utf8"))
-    return Boolean(datos?.registered)
+    return Boolean(datos?.registered || datos?.me?.id || datos?.me?.lid)
   } catch {
     return false
   }
@@ -200,7 +201,12 @@ async function sincronizarGrupos() {
 }
 
 async function conectar(reconexion = false) {
-  if (conectando) return
+  if (conectando) {
+    // Ya hay una conexión en curso: este "close" era del socket viejo.
+    // Se libera la marca para que un próximo cierre sí pueda reconectar.
+    reconectando = false
+    return
+  }
   reconectando = false
   conectando = true
   const thisToken = token
@@ -215,11 +221,13 @@ async function conectar(reconexion = false) {
     // consigue código nuevo. Se limpia y se arranca pristine SIEMPRE.
     try {
       const actuales = JSON.parse(fs.readFileSync(path.join(CARPETA_SESION, "creds.json"), "utf8"))
-      if (!actuales?.registered) fs.rmSync(CARPETA_SESION, { recursive: true, force: true })
+      // `registered` solo es true en el flujo de código. Una sesión vinculada
+      // por QR guarda `me.id`, así que también se considera ya vinculada.
+      if (!(actuales?.registered || actuales?.me?.id || actuales?.me?.lid)) fs.rmSync(CARPETA_SESION, { recursive: true, force: true })
     } catch {}
     fs.mkdirSync(CARPETA_SESION, { recursive: true })
     const { state, saveCreds } = await useMultiFileAuthState(CARPETA_SESION)
-    const yaRegistrada = Boolean(state.creds?.registered)
+    const yaRegistrada = Boolean(state.creds?.registered || state.creds?.me?.id || state.creds?.me?.lid)
     const version = await obtenerVersion()
 
     const newSock = makeWASocket({
@@ -285,6 +293,11 @@ async function conectar(reconexion = false) {
     })
 
     newSock.ev.on("connection.update", async (actualizacion) => {
+      // Socket ya reemplazado por una reconexión más nueva: sus eventos no
+      // cuentan. Sin esto, al cerrar el socket viejo su "close" disparaba
+      // OTRA conexión con las mismas credenciales y WhatsApp cerraba una de
+      // las dos por conflicto (440), con la sesión cayéndose sola.
+      if (newSock !== sock) return
       if (actualizacion?.qr) {
         // En modo código NO se avisa el QR: si se manda, el manager resuelve la
         // creación con el QR antes de que se pida el pairing y .code termina
@@ -295,6 +308,7 @@ async function conectar(reconexion = false) {
       const { connection, lastDisconnect } = actualizacion || {}
       if (connection === "open") {
         intentos = 0
+        fallosSesion = 0
         if (pairingTimer) {
           clearTimeout(pairingTimer)
           pairingTimer = null
@@ -342,13 +356,19 @@ async function conectar(reconexion = false) {
         await esperar(500)
       }
 
-      const sesionRegistrada = Boolean(newSock.authState?.creds?.registered) || credsRegistradoEnDisco()
-      const desvinculacion =
+      const sesionRegistrada = Boolean(newSock.authState?.creds?.registered || newSock.authState?.creds?.me?.id || newSock.authState?.creds?.me?.lid) || credsRegistradoEnDisco()
+      // Un 401/403 real es el usuario cerrando la sesión desde el celular.
+      // `badSession` (500) muchas veces es transitorio (claves escritas tarde):
+      // solo se toma como cierre definitivo si se repite 3 veces seguidas, así
+      // una sesión buena no se borra "de la nada" por un corte momentáneo.
+      const cierreReal =
         codigo === DisconnectReason.loggedOut ||
         codigo === 401 ||
         codigo === DisconnectReason.forbidden ||
-        codigo === 403 ||
-        codigo === DisconnectReason.badSession
+        codigo === 403
+      if (codigo === DisconnectReason.badSession || codigo === 500) fallosSesion += 1
+      else if (codigo) fallosSesion = 0
+      const desvinculacion = cierreReal || (codigo === DisconnectReason.badSession && fallosSesion >= 3)
       // SESIÓN NUNCA VINCULADA: detener inmediatamente, sin bucle de
       // reconexión, y borrar la carpeta para que el usuario pueda pedir un
       // .code limpio cuando quiera. Esto cubre 408 (QR refs ended), 401
@@ -383,6 +403,10 @@ async function conectar(reconexion = false) {
       logSubbot(`+${NUMERO}`, `reconectando en ${espera / 1000}s (intento ${intentos})`)
       await esperar(espera)
       if (token !== thisToken) return
+      if (newSock !== sock) {
+        reconectando = false
+        return
+      }
       // Latido durante la reconexion: el master sabe que seguimos trabajando
       enviarIPC({ type: "latido" })
       conectar(true).catch((error) => {
