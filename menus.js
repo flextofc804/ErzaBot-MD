@@ -49,7 +49,9 @@ const menuCategories = {
           { cmd: "reload", desc: "recargar la base de datos" },
           { cmd: "backup", desc: "crear un backup de la db" },
           { cmd: "modo", desc: "privado o público" },
-          { cmd: "setprefix", desc: "cambiar el prefijo" }
+          { cmd: "setprefix add <caracter>", desc: "agregar un prefijo extra" },
+          { cmd: "setprefix del <caracter>", desc: "quitar un prefijo extra" },
+          { cmd: "setprefix off", desc: "volver a los prefijos originales" }
         ]
       },
       {
@@ -113,7 +115,6 @@ const menuCategories = {
       {
         title: "🎲 APUESTAS",
         items: [
-          { cmd: "coinflip", desc: "apostar cara o cruz" },
           { cmd: "roulette", desc: "ruleta rojo / negro / verde" }
         ]
       },
