@@ -48,10 +48,7 @@ const menuCategories = {
           { cmd: "update", desc: "actualizar el bot con git pull" },
           { cmd: "reload", desc: "recargar la base de datos" },
           { cmd: "backup", desc: "crear un backup de la db" },
-          { cmd: "modo", desc: "privado o público" },
-          { cmd: "setprefix add <caracter>", desc: "agregar un prefijo extra" },
-          { cmd: "setprefix del <caracter>", desc: "quitar un prefijo extra" },
-          { cmd: "setprefix off", desc: "volver a los prefijos originales" }
+          { cmd: "modo", desc: "privado o público" }
         ]
       },
       {
@@ -115,6 +112,7 @@ const menuCategories = {
       {
         title: "🎲 APUESTAS",
         items: [
+          { cmd: "coinflip", desc: "apostar cara o cruz" },
           { cmd: "roulette", desc: "ruleta rojo / negro / verde" }
         ]
       },
@@ -313,6 +311,14 @@ const menuCategories = {
         items: [
           { cmd: "leave", desc: "salir del grupo" },
           { cmd: "autojoin", desc: "auto unirse" }
+        ]
+      },
+      {
+        title: "⚙️ PREFIJOS",
+        items: [
+          { cmd: "setprefix add <caracter>", desc: "agregar un prefijo extra" },
+          { cmd: "setprefix del <caracter>", desc: "quitar un prefijo extra" },
+          { cmd: "setprefix off", desc: "volver a los prefijos originales" }
         ]
       }
     ]
