@@ -316,8 +316,8 @@ const menuCategories = {
       {
         title: "⚙️ PREFIJOS",
         items: [
-          { cmd: "setprefix add <caracter>", desc: "agregar un prefijo extra" },
-          { cmd: "setprefix del <caracter>", desc: "quitar un prefijo extra" },
+          { cmd: "setprefix add", desc: "agregar un prefijo extra (ej: #setprefix add >)" },
+          { cmd: "setprefix del", desc: "quitar un prefijo extra (ej: #setprefix del >)" },
           { cmd: "setprefix off", desc: "volver a los prefijos originales" }
         ]
       }
