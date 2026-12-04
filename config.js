@@ -15,7 +15,7 @@ export const PREFIJO = "#"
 export const ERZA_CLAVE_MENU = "erza-2026"
 
 // Canal oficial de WhatsApp del bot
-export const CANAL_JID = "120363425776979620@newsletter"
+export const CANAL_JID = "120363433868379666@newsletter"
 export const CANAL_NOMBRE = "꒰ᐢ. .ᐢ꒱ ᴇʀᴢᴀʙᴏᴛ-ᴍᴅ/ᴄʜᴀɴᴇᴇʟ/ᴏꜰᴄ 💖"
 
 export default { OWNER_NUMERO, OWNER_NUMERO_JID, PREFIJO, ERZA_CLAVE_MENU, CANAL_JID, CANAL_NOMBRE }
