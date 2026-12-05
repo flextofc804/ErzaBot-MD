@@ -267,10 +267,10 @@ function request(url, { method = "GET", headers = {}, body = null, redirects = 0
       },
       (res) => {
         const status = res.statusCode || 0
-        if (status >= 300 && status < 400 && response.headers.location) {
-          response.resume()
+        if (status >= 300 && status < 400 && res.headers.location) {
+          res.resume()
           resolve(
-            request(new URL(response.headers.location, url).toString(), { method, headers, body, redirects: redirects + 1 })
+            request(new URL(res.headers.location, url).toString(), { method, headers, body, redirects: redirects + 1 })
           )
           return
         }
@@ -870,6 +870,209 @@ function cleanPrefix(prefix) {
   for (const name of fs.readdirSync(root)) {
     if (name.startsWith(prefix)) removeFile(path.join(root, name))
   }
+}
+
+// ============ DESCARGA LOCAL (yt-dlp) PARA VIDEOS LARGOS ============
+// La API de Vercel no puede entregar peliculas completas: la lambda vive
+// 60 segundos y los hosts de descarga que usa para archivos grandes
+// devuelven paginas de publicidad en vez del archivo. Para videos largos
+// (.play2 >= 10 min) el bot baja el video DIRECTO en su propio servidor
+// con yt-dlp (binario administrado por ensureYtDlp/ensureFfmpeg) y lo manda
+// como documento. Sin limites de tiempo ni calidad recortada.
+
+const YT_TMP_DIR = path.join(root, "yt-tmp")
+const ALTURA_MAXIMA_LOCAL = 1080
+const TAMANO_MAXIMO_LOCAL = "1900M"
+const TIMEOUT_DESCARGA_LOCAL = 35 * 60 * 1000
+
+function limpiarYtTmp(prefijo) {
+  try {
+    if (!fs.existsSync(YT_TMP_DIR)) return
+    for (const nombre of fs.readdirSync(YT_TMP_DIR)) {
+      const esBasura = nombre.endsWith(".part") || nombre.endsWith(".ytdl")
+      if (prefijo ? nombre.startsWith(prefijo) || esBasura : esBasura) {
+        removeFile(path.join(YT_TMP_DIR, nombre))
+      }
+    }
+  } catch {}
+}
+
+let jsRuntimeLocalOk = null
+async function soportaJsRuntimeLocal(binary) {
+  if (jsRuntimeLocalOk !== null) return jsRuntimeLocalOk
+  try {
+    await execAsync(`"${binary}" --js-runtimes "node:${process.execPath}" --version`, { timeout: 30000 })
+    jsRuntimeLocalOk = true
+  } catch {
+    jsRuntimeLocalOk = false
+  }
+  return jsRuntimeLocalOk
+}
+
+function urlLocalDe(consulta, videoId) {
+  if (videoId) return `https://www.youtube.com/watch?v=${videoId}`
+  const texto = String(consulta || "").trim()
+  return /^https?:\/\//i.test(texto) ? texto : `ytsearch1:${texto}`
+}
+
+async function intentoLocal(binary, url, destino, extras) {
+  const altura = ALTURA_MAXIMA_LOCAL
+  const args = [
+    "-f", `bv*[height<=${altura}][vcodec^=avc1]+ba[ext=m4a]/bv*[height<=${altura}]+ba/b[height<=${altura}]/b`,
+    "--merge-output-format", "mp4",
+    "--max-filesize", TAMANO_MAXIMO_LOCAL,
+    "--no-playlist", "--no-warnings", "--geo-bypass", "--no-mtime", "--no-simulate",
+    "--retries", "5", "--fragment-retries", "5", "--socket-timeout", "20",
+    "--concurrent-fragments", "4",
+    "--newline", "--progress",
+    "--print", "after_move:filepath",
+    "--print", "json",
+    "-o", destino,
+    url
+  ]
+  if (await soportaJsRuntimeLocal(binary)) args.splice(args.length - 1, 0, "--js-runtimes", `node:${process.execPath}`)
+  if (extras?.cliente) args.splice(args.length - 1, 0, "--extractor-args", `youtube:player_client=${extras.cliente}`)
+  if (extras?.cookies) args.splice(args.length - 1, 0, "--cookies", extras.cookies)
+  const ffmpeg = await ensureFfmpeg()
+  if (ffmpeg && ffmpeg !== "ffmpeg") args.splice(args.length - 1, 0, "--ffmpeg-location", ffmpeg)
+
+  return await new Promise((resolve, reject) => {
+    const child = spawn(binary, args, { cwd: root, stdio: ["ignore", "pipe", "pipe"] })
+    let restante = ""
+    let stderrTodo = ""
+    let titulo = null
+    let rutaImpresa = null
+    let excedeTamano = false
+    const timer = setTimeout(() => {
+      try { child.kill("SIGKILL") } catch {}
+    }, TIMEOUT_DESCARGA_LOCAL)
+    const tratarLinea = (linea) => {
+      const l = linea.trim()
+      if (!l) return
+      if (l.startsWith("{")) {
+        try {
+          const j = JSON.parse(l)
+          titulo = j?.title || titulo
+        } catch {}
+        return
+      }
+      if (l.includes("larger than max-filesize") || l.includes("File is larger than")) {
+        excedeTamano = true
+        return
+      }
+      if (/^\[download\]\s+[\d.]+%/.test(l)) {
+        const mPct = l.match(/^\[download\]\s+([\d.]+)%/)
+        if (mPct && extras?.onProgreso) {
+          try { extras.onProgreso(Number(mPct[1])) } catch {}
+        }
+        return
+      }
+      if (!l.startsWith("[")) {
+        // linea de --print after_move:filepath (la ruta final del archivo)
+        rutaImpresa = l
+      }
+    }
+    child.stdout.on("data", (d) => {
+      restante += d.toString()
+      let idx
+      while ((idx = restante.indexOf("\n")) >= 0) {
+        const linea = restante.slice(0, idx)
+        restante = restante.slice(idx + 1)
+        tratarLinea(linea)
+      }
+    })
+    child.stderr.on("data", (d) => {
+      stderrTodo = (stderrTodo + d.toString()).slice(-4000)
+    })
+    child.on("error", (e) => {
+      clearTimeout(timer)
+      reject(e)
+    })
+    child.on("exit", (code) => {
+      clearTimeout(timer)
+      if (restante.trim()) tratarLinea(restante)
+      if (code === 0 && !excedeTamano) {
+        resolve({ ruta: rutaImpresa, titulo })
+        return
+      }
+      const cola = stderrTodo.split("\n").filter((l) => l.trim() && !l.startsWith("WARNING")).slice(-2).join(" ").trim()
+      if (excedeTamano) reject(new Error("el video pesa mas de 1.9 GB y WhatsApp no acepta archivos tan grandes"))
+      else reject(new Error(cola || `yt-dlp salio con codigo ${code}`))
+    })
+  })
+}
+
+function resolverArchivoLocal(rutaImpresa, prefijo) {
+  let ruta = rutaImpresa
+  try {
+    if (!ruta || !fs.existsSync(ruta)) {
+      const candidatos = fs
+        .readdirSync(YT_TMP_DIR)
+        .filter((n) => n.startsWith(prefijo) && !n.endsWith(".part") && !n.endsWith(".ytdl"))
+        .map((n) => path.join(YT_TMP_DIR, n))
+        .sort((a, b) => fs.statSync(b).mtimeMs - fs.statSync(a).mtimeMs)
+      ruta = candidatos[0] || null
+    }
+  } catch {
+    ruta = null
+  }
+  if (!ruta || !fs.existsSync(ruta)) throw new Error("yt-dlp termino pero no dejo el archivo en disco")
+  const tamano = fs.statSync(ruta).size
+  if (tamano < 1024) throw new Error("el archivo bajado es demasiado chico para ser un video")
+  return { archivo: ruta, tamano }
+}
+
+// Descarga un video de YouTube en el propio servidor con yt-dlp (max 1080p,
+// h264 para que WhatsApp lo reproduzca). Devuelve { archivo, titulo, tamano }.
+// opciones: { videoId, onProgreso(pct) }
+export async function descargarVideoLocal(consulta, opciones = {}) {
+  const binary = await ensureYtDlp()
+  if (!binary) throw new Error("yt-dlp no esta disponible en el servidor")
+  fs.mkdirSync(YT_TMP_DIR, { recursive: true })
+  const videoId = extractVideoId(String(consulta || "")) || opciones?.videoId || null
+  const url = urlLocalDe(consulta, videoId)
+  const prefijo = `erza_${Date.now().toString(36)}_`
+  const destino = path.join(YT_TMP_DIR, `${prefijo}.%(ext)s`)
+  limpiarYtTmp(null)
+  const cookiesPath = path.join(root, "cookies.txt")
+  const extras = {
+    cookies: fs.existsSync(cookiesPath) ? cookiesPath : "",
+    onProgreso: typeof opciones?.onProgreso === "function" ? opciones.onProgreso : null
+  }
+  let ultimoError = null
+  for (const cliente of ["android_vr", "ios", "tv"]) {
+    try {
+      const r = await intentoLocal(binary, url, destino, { ...extras, cliente })
+      const fin = resolverArchivoLocal(r.ruta, prefijo)
+      limpiarYtTmp(prefijo + ".tmp")
+      return { ...fin, titulo: r.titulo || "" }
+    } catch (e) {
+      ultimoError = e
+      limpiarYtTmp(prefijo)
+    }
+  }
+  const pot = await setupPotProvider()
+  if (pot) {
+    for (const cliente of ["web", "mweb"]) {
+      try {
+        const r = await intentoLocal(binary, url, destino, { ...extras, cliente })
+        const fin = resolverArchivoLocal(r.ruta, prefijo)
+        return { ...fin, titulo: r.titulo || "" }
+      } catch (e) {
+        ultimoError = e
+        limpiarYtTmp(prefijo)
+      }
+    }
+  }
+  try {
+    const r = await intentoLocal(binary, url, destino, extras)
+    const fin = resolverArchivoLocal(r.ruta, prefijo)
+    return { ...fin, titulo: r.titulo || "" }
+  } catch (e) {
+    ultimoError = e
+    limpiarYtTmp(prefijo)
+  }
+  throw ultimoError || new Error("no se pudo descargar el video en el servidor")
 }
 
 function extensionFromType(type, kind) {

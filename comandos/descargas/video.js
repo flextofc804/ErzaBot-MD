@@ -1,7 +1,12 @@
+import fs from "fs"
 import { panel } from "../../lib/handler.js"
 import { enviarPortada, captionFicha, searchHistory } from "../../lib/legacy-bridge.js"
 
 const LIMITE_VIDEO = 50 * 1024 * 1024
+
+// A partir de esta duracion (en segundos) el video se baja con yt-dlp en el
+// propio servidor: la API de Vercel no puede entregar peliculas (lambda de 60s).
+const DURACION_LARGA = 600
 
 // Nombre del documento con el titulo real del video (en vez de "erzabot_video.mp4").
 // Se sacan los caracteres que Windows/WhatsApp no aceptan en nombres de archivo.
@@ -32,6 +37,24 @@ function explicarError(mensaje) {
   return "❌ No pude descargar ese video, probá con otro"
 }
 
+// Baja el video con yt-dlp en el propio servidor y avisa el progreso al chat.
+async function bajarLocal(descargarVideoLocal, consulta, meta, sock, m) {
+  const umbrales = [25, 50, 75]
+  let aviso = 0
+  const { archivo, titulo } = await descargarVideoLocal(consulta, {
+    videoId: meta?.videoId,
+    onProgreso: (pct) => {
+      const proximo = umbrales[aviso]
+      if (proximo !== undefined && pct >= proximo) {
+        aviso++
+        sock.sendMessage(m.chat, { text: `⏳ Bajando... ${Math.floor(pct)}% (es pesado, siga esperando)` }, { quoted: m.mensaje || undefined }).catch(() => {})
+      }
+    }
+  })
+  if (titulo && meta && !meta.titulo) meta.titulo = titulo
+  return archivo
+}
+
 export default {
   command: ["playvideo", "play2", "video"],
   category: "descargas",
@@ -56,51 +79,104 @@ export default {
         if (elegido) consulta = `https://www.youtube.com/watch?v=${elegido.id}`
       }
 
-      const { zetaCorePlayMeta, zetaCorePlayDl } = await import("../../youtube.js")
-      const meta = await zetaCorePlayMeta(consulta, "video")
-      if (!meta?.videoId && !meta?.link) {
+      const { zetaCorePlayMeta, zetaCorePlayDl, descargarVideoLocal } = await import("../../youtube.js")
+      let meta = null
+      let errorApi = null
+      try {
+        meta = await zetaCorePlayMeta(consulta, "video")
+      } catch (e) {
+        errorApi = e
+      }
+      if (meta && !meta.videoId && !meta.link) {
         await m.reply(panel("SIN RESULTADOS", "> No encontré ese video, probá con otro nombre"))
         return
       }
+
       // La ficha (canal, titulo, link, likes, visitas, duracion) va SOLO en la portada.
-      const ficha = captionFicha(meta, "video")
+      const ficha = meta ? captionFicha(meta, "video") : ""
       let portadaEnviada = null
-      if (meta.videoId || meta.miniatura) {
+      if (meta && (meta.videoId || meta.miniatura)) {
         portadaEnviada = await enviarPortada(sock, m.chat, m.mensaje, meta, "video", ficha)
       }
 
-      const video = await zetaCorePlayDl(meta, "video")
-      if (!video || !video.length) {
-        await m.reply(panel("ERROR", "> La descarga vino vacía, probá de nuevo"))
-        return
+      // Videos largos (peliculas): la API de Vercel no puede entregarlos
+      // (lambda de 60s + hosts con publicidad). Se bajan directo en el
+      // servidor con yt-dlp, en 1080p maximo con audio h264/m4a.
+      const duracionSeg = Number(meta?.duracion) || 0
+      const esLargo = duracionSeg >= DURACION_LARGA
+      let video = null
+      let archivoLocal = null
+
+      if (esLargo) {
+        await m.reply(
+          panel(
+            "DESCARGA EN MODO PELÍCULA",
+            `> *${String(meta?.titulo || consulta).slice(0, 60)}* (${Math.round(duracionSeg / 60)} min)\n> La API no alcanza para videos tan largos: lo bajo directo en 1080p.\n> Puede tardar varios minutos, quédate tranquilo`
+          )
+        )
+        archivoLocal = await bajarLocal(descargarVideoLocal, consulta, meta, sock, m)
+      } else {
+        try {
+          video = await zetaCorePlayDl(meta, "video")
+        } catch (e) {
+          errorApi = e
+        }
+        if (!video || !video.length) {
+          // La API fallo (o devolvio basura): ultimo intento con yt-dlp local.
+          try {
+            archivoLocal = await bajarLocal(descargarVideoLocal, consulta, meta, sock, m)
+          } catch {}
+        }
+      }
+      if (!video?.length && !archivoLocal) {
+        throw errorApi || new Error("no se pudo descargar el video")
       }
 
       // Si no se pudo mandar la portada, la info se manda como texto y el video va sin caption.
       if (!portadaEnviada && ficha) await m.reply(ficha)
 
-      const nombreArchivo = nombreDeArchivo(meta, "erzabot_video.mp4")
-      const enviarComoDocumento = () =>
-        sock.sendMessage(
-          m.chat,
-          {
-            document: video,
-            mimetype: "video/mp4",
-            fileName: nombreArchivo
-          },
-          { quoted: m.mensaje || undefined }
-        )
+      const nombreArchivo = nombreDeArchivo(meta, archivoLocal ? "erzabot_pelicula.mp4" : "erzabot_video.mp4")
 
-      if (video.length > LIMITE_VIDEO) {
-        await enviarComoDocumento()
-      } else {
+      if (archivoLocal) {
+        // Archivo grande en disco: se manda como documento streameando desde
+        // la ruta (sin cargar la pelicula entera en RAM) y se borra al salir.
         try {
           await sock.sendMessage(
             m.chat,
-            { video, mimetype: "video/mp4" },
+            {
+              document: { url: archivoLocal },
+              mimetype: "video/mp4",
+              fileName: nombreArchivo
+            },
             { quoted: m.mensaje || undefined }
           )
-        } catch {
+        } finally {
+          try { fs.rmSync(archivoLocal, { force: true }) } catch {}
+        }
+      } else {
+        const enviarComoDocumento = () =>
+          sock.sendMessage(
+            m.chat,
+            {
+              document: video,
+              mimetype: "video/mp4",
+              fileName: nombreArchivo
+            },
+            { quoted: m.mensaje || undefined }
+          )
+
+        if (video.length > LIMITE_VIDEO) {
           await enviarComoDocumento()
+        } else {
+          try {
+            await sock.sendMessage(
+              m.chat,
+              { video, mimetype: "video/mp4" },
+              { quoted: m.mensaje || undefined }
+            )
+          } catch {
+            await enviarComoDocumento()
+          }
         }
       }
       m.reaccionar(["✅"]).catch(() => {})
