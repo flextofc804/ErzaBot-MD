@@ -65,6 +65,19 @@ export default {
       )
       return
     }
+    if (typeof ctx.subbotManager.sesionRegistrada === "function" && ctx.subbotManager.sesionRegistrada(numeroObjetivo)) {
+      await m.reply(
+        panel(
+          "SUB-BOT VINCULADO",
+          [
+            `> +${numeroObjetivo} ya tiene una sesión guardada`,
+            "> 🔄 Se está reconectando automáticamente",
+            `> Mirá el estado con *${ctx.prefix}bots*`
+          ].join("\n")
+        )
+      )
+      return
+    }
 
     await m.reply(
       panel(
