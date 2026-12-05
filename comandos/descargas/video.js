@@ -24,6 +24,9 @@ function nombreDeArchivo(meta, porDefecto) {
 
 function explicarError(mensaje) {
   const texto = String(mensaje || "")
+  if (/subida a WhatsApp fallo/i.test(texto)) {
+    return "✅ La película se descargó bien en el servidor, pero WhatsApp cortó la subida.\n> Probá de nuevo: si sigue fallando, es la conexión del servidor con WhatsApp"
+  }
   if (texto === "AGE_RESTRICTED") return "Ese video tiene restricción de edad, probá con otro video"
   if (texto.includes("Vercel bloqueó") || texto.includes("respondió HTML") || /HTTP 40[13]/.test(texto)) {
     return "⚠️ La API de descargas está bloqueando al bot.\n> Revisá en Vercel: Settings > Deployment Protection > Disabled > Redeploy"
@@ -140,18 +143,37 @@ export default {
       if (archivoLocal) {
         // Archivo grande en disco: se manda como documento streameando desde
         // la ruta (sin cargar la pelicula entera en RAM) y se borra al salir.
+        // La subida a WhatsApp de archivos gigantes a veces se corta: se
+        // reintenta hasta 3 veces antes de rendirse.
+        const tamanoMB = Math.round((fs.statSync(archivoLocal).size || 0) / 1024 / 1024)
+        let errorSubida = null
         try {
-          await sock.sendMessage(
-            m.chat,
-            {
-              document: { url: archivoLocal },
-              mimetype: "video/mp4",
-              fileName: nombreArchivo
-            },
-            { quoted: m.mensaje || undefined }
-          )
+          for (let intento = 1; intento <= 3; intento++) {
+            try {
+              await sock.sendMessage(
+                m.chat,
+                {
+                  document: { url: archivoLocal },
+                  mimetype: "video/mp4",
+                  fileName: nombreArchivo
+                },
+                { quoted: m.mensaje || undefined }
+              )
+              errorSubida = null
+              break
+            } catch (e) {
+              errorSubida = e
+              if (!fs.existsSync(archivoLocal)) break
+              if (intento < 3) await new Promise((r) => setTimeout(r, 4000 * intento))
+            }
+          }
         } finally {
           try { fs.rmSync(archivoLocal, { force: true }) } catch {}
+        }
+        if (errorSubida) {
+          const e = new Error(`la subida a WhatsApp fallo (${tamanoMB} MB): ${errorSubida?.message || errorSubida}`)
+          e.subidaFallida = true
+          throw e
         }
       } else {
         const enviarComoDocumento = () =>
