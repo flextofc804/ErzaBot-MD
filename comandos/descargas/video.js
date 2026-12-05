@@ -4,9 +4,10 @@ import { enviarPortada, captionFicha, searchHistory } from "../../lib/legacy-bri
 
 const LIMITE_VIDEO = 50 * 1024 * 1024
 
-// A partir de esta duracion (en segundos) el video se baja con yt-dlp en el
-// propio servidor: la API de Vercel no puede entregar peliculas (lambda de 60s).
-const DURACION_LARGA = 600
+// La API entrega videos de hasta ~45 min (~250MB). Solo para peliculas mas
+// largas que eso se salta la API y se baja directo con yt-dlp en el servidor.
+// Para todo lo demas la API va primero (es rapida) y yt-dlp queda de rescate.
+const DURACION_SIN_API = 2700
 
 // Nombre del documento con el titulo real del video (en vez de "erzabot_video.mp4").
 // Se sacan los caracteres que Windows/WhatsApp no aceptan en nombres de archivo.
@@ -24,6 +25,12 @@ function nombreDeArchivo(meta, porDefecto) {
 
 function explicarError(mensaje) {
   const texto = String(mensaje || "")
+  if (/not made this video available in your country|available in your country/i.test(texto)) {
+    return "🌍 Ese video está bloqueado por región: el que lo subió solo lo habilitó para Latinoamérica y el servidor no está ahí.\n> Probá con otra película"
+  }
+  if (/sign in to confirm|confirm you.?re not a bot/i.test(texto)) {
+    return "🤖 YouTube le está pidiendo verificación al servidor.\n> Subí un archivo cookies.txt a la raíz del bot (panel de archivos) y probá de nuevo"
+  }
   if (/subida a WhatsApp fallo/i.test(texto)) {
     return "✅ La película se descargó bien en el servidor, pero WhatsApp cortó la subida.\n> Probá de nuevo: si sigue fallando, es la conexión del servidor con WhatsApp"
   }
@@ -42,13 +49,12 @@ function explicarError(mensaje) {
 
 // Baja el video con yt-dlp en el propio servidor y avisa el progreso al chat.
 async function bajarLocal(descargarVideoLocal, consulta, meta, sock, m) {
-  const umbrales = [25, 50, 75]
+  const umbrales = [5, 25, 50, 75]
   let aviso = 0
   const { archivo, titulo } = await descargarVideoLocal(consulta, {
     videoId: meta?.videoId,
     onProgreso: (pct) => {
-      const proximo = umbrales[aviso]
-      if (proximo !== undefined && pct >= proximo) {
+      while (umbrales[aviso] !== undefined && pct >= umbrales[aviso]) {
         aviso++
         sock.sendMessage(m.chat, { text: `⏳ Bajando... ${Math.floor(pct)}% (es pesado, siga esperando)` }, { quoted: m.mensaje || undefined }).catch(() => {})
       }
@@ -102,37 +108,34 @@ export default {
         portadaEnviada = await enviarPortada(sock, m.chat, m.mensaje, meta, "video", ficha)
       }
 
-      // Videos largos (peliculas): la API de Vercel no puede entregarlos
-      // (lambda de 60s + hosts con publicidad). Se bajan directo en el
-      // servidor con yt-dlp, en 1080p maximo con audio h264/m4a.
+      // La API va primero para TODO (es rapida y es la que funciona).
+      // Solo para peliculas muy largas (+45 min, que la API no puede
+      // entregar) se va directo a yt-dlp local en el servidor.
       const duracionSeg = Number(meta?.duracion) || 0
-      const esLargo = duracionSeg >= DURACION_LARGA
       let video = null
       let archivoLocal = null
+      let errorLocal = null
 
-      if (esLargo) {
-        await m.reply(
-          panel(
-            "DESCARGA EN MODO PELÍCULA",
-            `> *${String(meta?.titulo || consulta).slice(0, 60)}* (${Math.round(duracionSeg / 60)} min)\n> La API no alcanza para videos tan largos: lo bajo directo en 1080p.\n> Puede tardar varios minutos, quédate tranquilo`
-          )
-        )
-        archivoLocal = await bajarLocal(descargarVideoLocal, consulta, meta, sock, m)
-      } else {
+      if (duracionSeg < DURACION_SIN_API) {
         try {
           video = await zetaCorePlayDl(meta, "video")
         } catch (e) {
           errorApi = e
         }
-        if (!video || !video.length) {
-          // La API fallo (o devolvio basura): ultimo intento con yt-dlp local.
-          try {
-            archivoLocal = await bajarLocal(descargarVideoLocal, consulta, meta, sock, m)
-          } catch {}
+      }
+      if (!video || !video.length) {
+        // Rescate con yt-dlp local: la API fallo, devolvio basura o el video
+        // es demasiado largo para ella.
+        try {
+          archivoLocal = await bajarLocal(descargarVideoLocal, consulta, meta, sock, m)
+        } catch (e) {
+          errorLocal = e
         }
       }
       if (!video?.length && !archivoLocal) {
-        throw errorApi || new Error("no se pudo descargar el video")
+        // El error de yt-dlp suele decir el motivo real (region, verificacion):
+        // se prefiere por encima del error generico de la API.
+        throw errorLocal || errorApi || new Error("no se pudo descargar el video")
       }
 
       // Si no se pudo mandar la portada, la info se manda como texto y el video va sin caption.
