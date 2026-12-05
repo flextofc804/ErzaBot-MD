@@ -24,6 +24,12 @@ function nombreDeArchivo(meta, porDefecto) {
 
 function explicarError(mensaje) {
   const texto = String(mensaje || "")
+  if (/not made this video available in your country|available in your country/i.test(texto)) {
+    return "🌍 Ese video est\u00e1 bloqueado por regi\u00f3n: el que lo subi\u00f3 solo lo habilit\u00f3 para Latinoam\u00e9rica y el servidor no est\u00e1 ah\u00ed.\n> Prob\u00e1 con otra pel\u00edcula"
+  }
+  if (/sign in to confirm|confirm you.?re not a bot/i.test(texto)) {
+    return "🤖 YouTube le est\u00e1 pidiendo verificaci\u00f3n al servidor.\n> Sub\u00ed un archivo cookies.txt a la ra\u00edz del bot (panel de archivos) y prob\u00e1 de nuevo"
+  }
   if (/subida a WhatsApp fallo/i.test(texto)) {
     return "✅ La película se descargó bien en el servidor, pero WhatsApp cortó la subida.\n> Probá de nuevo: si sigue fallando, es la conexión del servidor con WhatsApp"
   }
@@ -109,6 +115,7 @@ export default {
       const esLargo = duracionSeg >= DURACION_LARGA
       let video = null
       let archivoLocal = null
+      let errorLocal = null
 
       if (esLargo) {
         await m.reply(
@@ -128,11 +135,15 @@ export default {
           // La API fallo (o devolvio basura): ultimo intento con yt-dlp local.
           try {
             archivoLocal = await bajarLocal(descargarVideoLocal, consulta, meta, sock, m)
-          } catch {}
+          } catch (e) {
+            errorLocal = e
+          }
         }
       }
       if (!video?.length && !archivoLocal) {
-        throw errorApi || new Error("no se pudo descargar el video")
+        // El error de yt-dlp suele decir el motivo real (region, verificacion):
+        // se prefiere por encima del error genérico de la API.
+        throw errorLocal || errorApi || new Error("no se pudo descargar el video")
       }
 
       // Si no se pudo mandar la portada, la info se manda como texto y el video va sin caption.
