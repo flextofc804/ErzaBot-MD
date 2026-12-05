@@ -21,21 +21,25 @@ function esDuenoDelBot(m) {
     .some((jid) => duenos.has(jid))
 }
 
-// Sub-bots que están ahora mismo en este grupo, para avisar si activás el modo
-// y no hay ninguno (así no te quedás sin respuestas por error).
+// Sub-bots activos en el bot y cuáles de ellos están en este grupo, para avisar
+// si activás el modo y no hay ninguno (así no te quedás sin respuestas).
 function subbotsEnGrupo(ctx, meta) {
   try {
     const gestor = ctx?.subbotManager
     const lista = typeof gestor?.listar === "function" ? gestor.listar() : []
+    const activos = lista
+      .map((s) => ({ numero: digitos(s?.numero), conectado: Boolean(s?.conectado) }))
+      .filter((s) => s.numero)
     const participantes = (meta?.participants || [])
       .flatMap((p) => [p?.id, p?.phoneNumber, p?.lid])
       .map(digitos)
       .filter(Boolean)
-    return lista
-      .map((s) => ({ numero: digitos(s?.numero), conectado: Boolean(s?.conectado) }))
-      .filter((s) => s.numero && participantes.includes(s.numero))
+    return {
+      activos,
+      enGrupo: activos.filter((s) => participantes.includes(s.numero))
+    }
   } catch {
-    return []
+    return { activos: [], enGrupo: [] }
   }
 }
 
@@ -67,10 +71,14 @@ export default {
     const ajustes = ajustesGrupo(m.chat)
     const accion = String(args[0] || "").toLowerCase().trim()
     const meta = await ctx.obtenerMeta(m.chat).catch(() => null)
-    const presentes = subbotsEnGrupo(ctx, meta)
-    const listaTexto = presentes.length
-      ? presentes.map((s) => `> 🤖 +${s.numero} ${s.conectado ? "✅ en línea" : "⚠️ sin conexión"}`).join("\n")
-      : "> ⚠️ No detecté ningún sub-bot en este grupo"
+    const { activos, enGrupo } = subbotsEnGrupo(ctx, meta)
+    const describir = (lista) =>
+      lista.map((s) => `> 🤖 +${s.numero} ${s.conectado ? "✅ en línea" : "⚠️ sin conexión"}`).join("\n")
+    const listaTexto = enGrupo.length
+      ? describir(enGrupo)
+      : activos.length
+        ? `${describir(activos)}\n> ⚠️ Activos en el bot, pero no los pude confirmar en este grupo`
+        : "> ⚠️ No hay ningún sub-bot activo ahora mismo"
 
     if (["on", "activar", "prender", "1"].includes(accion)) {
       ajustes.subbots = "on"
