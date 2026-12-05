@@ -1,11 +1,24 @@
-import { panel } from "../../lib/handler.js"
-import { ajustesGrupo } from "../../lib/db.js"
+import { panel, variantesJid, digitosJid } from "../../lib/handler.js"
+import { ajustesGrupo, numerosOwner } from "../../lib/db.js"
 
 function digitos(valor) {
   return String(valor ?? "")
     .split("@")[0]
     .split(":")[0]
     .replace(/[^0-9]/g, "")
+}
+
+// Solo el dueño real del bot (config.js + settings.owners) puede prender o
+// apagar los sub-bots del grupo: ni los admins del grupo ni quien vinculó un
+// sub-bot cuentan acá, aunque el handler los trate como dueños del sub-bot.
+function esDuenoDelBot(m) {
+  const duenos = numerosOwner()
+  if (!duenos.size) return false
+  if (duenos.has(digitosJid(m.senderNumber))) return true
+  const clave = m.mensaje?.key || {}
+  return [...variantesJid([m.sender, clave.participant, clave.participantPn, clave.senderPn, clave.participantAlt])]
+    .map(digitosJid)
+    .some((jid) => duenos.has(jid))
 }
 
 // Sub-bots que están ahora mismo en este grupo, para avisar si activás el modo
@@ -35,6 +48,22 @@ export default {
   owner: true,
   description: "Deja responder a los sub-bots del grupo o solo al bot oficial",
   async execute(sock, m, args, ctx) {
+    if (!esDuenoDelBot(m)) {
+      await m.reply(
+        panel(
+          "SOLO EL DUEÑO",
+          [
+            "> Prender y apagar los sub-bots del grupo",
+            "> lo maneja únicamente el dueño del bot 🔒",
+            "> Ni los admins ni quien vinculó un sub-bot",
+            "> pueden cambiarlo.",
+            "",
+            `> Ver el modo actual: *${ctx.prefix}subbots*`
+          ].join("\n")
+        )
+      )
+      return
+    }
     const ajustes = ajustesGrupo(m.chat)
     const accion = String(args[0] || "").toLowerCase().trim()
     const meta = await ctx.obtenerMeta(m.chat).catch(() => null)
