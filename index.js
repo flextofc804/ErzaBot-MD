@@ -4719,6 +4719,11 @@ case "video":
             const stickerBuffer = await downloadMediaMessage({ message: quoted }, "buffer", {}, { logger: pino({ level: "silent" }) })
             const imageBuffer = await stickerToImage(stickerBuffer)
             await sock.sendMessage(from, { image: imageBuffer }, { quoted: msg })
+            // envio en HD (calidad original, sin recompresion de WhatsApp)
+            const tmpHd = path.join(process.cwd(), `erzabot_toimg_${Date.now()}.png`)
+            fs.writeFileSync(tmpHd, imageBuffer)
+            await sock.sendMessage(from, { document: { url: tmpHd }, mimetype: "image/png", fileName: `erzabot_toimg_${Date.now()}.png` }, { quoted: msg })
+            try { fs.unlinkSync(tmpHd) } catch {}
           } catch (e) {
             await reply("Error al convertir sticker")
           }
