@@ -29,8 +29,8 @@ function extraerEnlaceTiktok(texto) {
 // que sigue sirviendo el archivo cuando el CDN de ZETA-CORE responde 403.
 // Si el proveedor no responde, se sigue con la descarga y la leyenda normal.
 async function metaTiktok(enlace) {
-  try {
-    const { default: axios } = await import("axios")
+  const { default: axios } = await import("axios")
+  const pedir = async () => {
     const respuesta = await axios.get("https://www.tikwm.com/api/", {
       params: { url: enlace, hd: 1 },
       timeout: 15000,
@@ -40,24 +40,31 @@ async function metaTiktok(enlace) {
         referer: "https://www.tikwm.com/"
       }
     })
-    const datos = respuesta?.data?.data
-    if (!datos || typeof datos !== "object") return null
-    const autor = datos.author || {}
-    const creador = autor.unique_id ? `@${String(autor.unique_id).replace(/^@/, "")}` : String(autor.nickname || "")
-    const esUrl = (url) => typeof url === "string" && /^https?:\/\//.test(url)
-    return {
-      creador,
-      titulo: String(datos.title || "").trim(),
-      likes: Number(datos.digg_count) || 0,
-      visitas: Number(datos.play_count) || 0,
-      duracion: Number(datos.duration) || 0,
-      link: String(datos.url || enlace),
-      videos: [datos.hdplay, datos.play, datos.wmplay].filter(esUrl),
-      imagenes: (Array.isArray(datos.images) ? datos.images : []).filter(esUrl)
-    }
-  } catch {
-    return null
+    return respuesta?.data?.data
   }
+  // tikwm a veces responde "Url parsing is failed" o vacio para links validos
+  // (rate limit de su lado). Con 2 reintentos cortos se evitan los falsos
+  // "SIN CONTENIDO" que solo fueron un tirón de tikwm.
+  for (let intento = 1; intento <= 3; intento++) {
+    try {
+      const datos = await pedir()
+      if (!datos || typeof datos !== "object") continue
+      const autor = datos.author || {}
+      const esUrl = (url) => typeof url === "string" && /^https?:\/\//.test(url)
+      return {
+        creador: autor.unique_id ? `@${String(autor.unique_id).replace(/^@/, "")}` : String(autor.nickname || ""),
+        titulo: String(datos.title || "").trim(),
+        likes: Number(datos.digg_count) || 0,
+        visitas: Number(datos.play_count) || 0,
+        duracion: Number(datos.duration) || 0,
+        link: String(datos.url || enlace),
+        videos: [datos.hdplay, datos.play, datos.wmplay].filter(esUrl),
+        imagenes: (Array.isArray(datos.images) ? datos.images : []).filter(esUrl)
+      }
+    } catch {}
+    if (intento < 3) await new Promise((r) => setTimeout(r, 1500))
+  }
+  return null
 }
 
 // Baja un enlace de TikTok (video o foto) y devuelve la ruta del archivo.
