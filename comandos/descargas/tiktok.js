@@ -11,6 +11,19 @@ function esEnlaceTiktok(texto) {
   return /(tiktok\.com|vm\.tiktok\.com|vt\.tiktok\.com)/i.test(String(texto || ""))
 }
 
+// Los mensajes compartidos llegan con texto de mas ("Esta publicacion se ha
+// compartido a traves de TikTok Lite...") y hasta con una SEGUNDA URL. Se extrae
+// la primera URL real de TikTok y se ignora la de tiktoklite/explore.
+function extraerEnlaceTiktok(texto) {
+  const coincidencias = String(texto || "").match(/https?:\/\/(?:vm|vt|www)?\.?tiktok\.com\/[^\s"'<>()]+/gi) || []
+  for (const cruda of coincidencias) {
+    const limpia = cruda.replace(/[.,;:)\]}'"\u00bb]+$/, "")
+    if (/tiktoklite|\/explore\//i.test(limpia)) continue
+    return limpia
+  }
+  return ""
+}
+
 // Datos del video (creador, titulo, likes, visitas y duracion) para la ficha,
 // mas los enlaces hd/sd del video o las fotos del post. tikwm es el respaldo
 // que sigue sirviendo el archivo cuando el CDN de ZETA-CORE responde 403.
@@ -60,6 +73,10 @@ async function descargarTiktok(url, extension, minimo) {
   if (contenido.length < minimo) throw new Error("archivo vacío")
   // 0x3c es "<" y 0x7b es "{": pagina de error o JSON, no media
   if (contenido[0] === 0x3c || contenido[0] === 0x7b) throw new Error("la respuesta no es media válida")
+  // Firma magica: un MP3 (ID3) o un JPEG disfrazado pasaban este punto y WhatsApp
+  // no puede reproducirlos. MP4 real = "ftyp" en bytes 4..8. JPEG real = FF D8.
+  if (extension === "mp4" && contenido.slice(4, 8).toString("latin1") !== "ftyp") throw new Error("la respuesta no es un video MP4 válido")
+  if (extension === "jpg" && !(contenido[0] === 0xff && contenido[1] === 0xd8)) throw new Error("la respuesta no es una imagen válida")
   const destino = path.join(process.cwd(), `erzabot_tiktok_${Date.now()}_${Math.random().toString(36).slice(2, 8)}.${extension}`)
   fs.writeFileSync(destino, contenido)
   return destino
@@ -74,12 +91,13 @@ export default {
   owner: false,
   description: "Descarga videos o fotos de TikTok",
   async execute(sock, m, args, ctx) {
-    const enlace = String(args.join(" ") || "").trim()
-    if (!enlace) {
+    const texto = String(args.join(" ") || "").trim()
+    if (!texto) {
       await m.reply(panel("USO DEL COMANDO", `> Pasame el link del video:\n> *${ctx.prefix}tiktok https://vm.tiktok.com/xxxx*`))
       return
     }
-    if (!esEnlaceTiktok(enlace)) {
+    const enlace = extraerEnlaceTiktok(texto)
+    if (!enlace || !esEnlaceTiktok(enlace)) {
       await m.reply(panel("ENLACE INVÁLIDO", "> Ese link no es de TikTok, mandame uno que empiece con tiktok.com"))
       return
     }
@@ -98,33 +116,13 @@ export default {
       let archivo = null
       const fotos = []
 
-      for (const directo of meta?.videos || []) {
-        try {
-          archivo = await descargarTiktok(directo, "mp4", 10240)
-          break
-        } catch {
-          archivo = null
-        }
-      }
+      // Posts de FOTOS con música: tikwm devuelve en play/hdplay el MP3 de la
+      // música del post, no un video. Si hay imágenes, las fotos van PRIMERO;
+      // los "videos" quedan como último respaldo (con la firma mágica, un MP3
+      // se descarta solo y no llega jamás al usuario como video).
+      const esPostDeFotos = (meta?.imagenes?.length || 0) > 0
 
-      if (!archivo) {
-        try {
-          archivo = await zetaCoreTiktok(enlace, `zenith_tiktok_${Date.now()}`)
-        } catch (error) {
-          archivo = null
-        }
-      }
-
-      if (!archivo && customApiInfo()) {
-        try {
-          archivo = await customApiDownloadUrl(enlace, "video", `zenith_tiktok_${Date.now()}`)
-        } catch {
-          archivo = null
-        }
-      }
-
-      // Posts de fotos (sin video): manda todas las imágenes
-      if (!archivo) {
+      if (esPostDeFotos) {
         for (const directo of (meta?.imagenes || []).slice(0, 10)) {
           try {
             fotos.push(await descargarTiktok(directo, "jpg", 2000))
@@ -132,12 +130,51 @@ export default {
         }
       }
 
+      if (!fotos.length) {
+        for (const directo of meta?.videos || []) {
+          try {
+            archivo = await descargarTiktok(directo, "mp4", 10240)
+            break
+          } catch {
+            archivo = null
+          }
+        }
+
+        if (!archivo) {
+          try {
+            archivo = await zetaCoreTiktok(enlace, `zenith_tiktok_${Date.now()}`)
+          } catch (error) {
+            archivo = null
+          }
+        }
+
+        if (!archivo && customApiInfo()) {
+          try {
+            archivo = await customApiDownloadUrl(enlace, "video", `zenith_tiktok_${Date.now()}`)
+          } catch {
+            archivo = null
+          }
+        }
+      }
+
       if (fotos.length > 0) {
         archivosTemporales.push(...fotos)
         for (const [i, foto] of fotos.entries()) {
+          // Vista previa en el chat (WhatsApp la re-comprime siempre)
           await sock.sendMessage(
             m.chat,
             { image: fs.readFileSync(foto), caption: i === 0 ? ficha : undefined },
+            { quoted: m.mensaje || undefined }
+          )
+          // Calidad ORIGINAL sin compresion: la misma foto como documento
+          await sock.sendMessage(
+            m.chat,
+            {
+              document: { url: foto },
+              mimetype: "image/jpeg",
+              fileName: `erzabot_tiktok_${i + 1}.jpg`,
+              caption: undefined
+            },
             { quoted: m.mensaje || undefined }
           )
         }
