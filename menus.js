@@ -347,6 +347,7 @@ const menuCategories = {
       {
         title: "📮 OTROS",
         items: [
+          { cmd: "owner", desc: "contacto del dueño" },
           { cmd: "setlang", desc: "cambiar idioma" },
           { cmd: "suggest", desc: "mandar una sugerencia" }
         ]
