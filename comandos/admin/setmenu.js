@@ -91,7 +91,7 @@ export default {
         fs.mkdirSync(carpeta, { recursive: true })
         const archivo = path.join(carpeta, `${esSubBot ? "sub" : "principal"}-${numero || "bot"}.jpg`)
         fs.writeFileSync(archivo, jpeg)
-        valor = path.relative(process.cwd(), archivo)
+        valor = archivo
       } catch (error) {
         await m.reply(panel("IMAGEN DEL MENÚ", `> No pude guardar esa imagen 😕\n> ${String(error?.message || error).slice(0, 160)}`))
         return
