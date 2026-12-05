@@ -1019,13 +1019,56 @@ function resolverArchivoLocal(rutaImpresa, prefijo) {
   if (!ruta || !fs.existsSync(ruta)) throw new Error("yt-dlp termino pero no dejo el archivo en disco")
   const tamano = fs.statSync(ruta).size
   if (tamano < 1024) throw new Error("el archivo bajado es demasiado chico para ser un video")
+  if (tamano > 1900 * 1024 * 1024) {
+    removeFile(ruta)
+    throw new Error("el video pesa mas de 1.9 GB y WhatsApp no acepta archivos tan grandes")
+  }
   return { archivo: ruta, tamano }
+}
+
+// Un solo archivo pesado por vez: dos peliculas a la vez llenan el disco.
+let descargaLocalActiva = false
+
+// Archivos abandonados por reinicios/crashes (completos, no .part) son los que
+// llenan el disco: se borran si llevan mas de 1 hora en yt-tmp.
+function limpiarViejosYtTmp() {
+  try {
+    if (!fs.existsSync(YT_TMP_DIR)) return
+    const corte = Date.now() - 60 * 60 * 1000
+    for (const nombre of fs.readdirSync(YT_TMP_DIR)) {
+      try {
+        const ruta = path.join(YT_TMP_DIR, nombre)
+        if (fs.statSync(ruta).mtimeMs < corte) removeFile(ruta)
+      } catch {}
+    }
+  } catch {}
+}
+
+// Espacio libre (en bytes) en el disco donde vive yt-tmp; null si el SO no lo informa.
+function espacioLibreYtTmp() {
+  try {
+    if (typeof fs.statfsSync !== "function") return null
+    const st = fs.statfsSync(YT_TMP_DIR)
+    return Number(st.bavail) * Number(st.bsize)
+  } catch {
+    return null
+  }
 }
 
 // Descarga un video de YouTube en el propio servidor con yt-dlp (max 1080p,
 // h264 para que WhatsApp lo reproduzca). Devuelve { archivo, titulo, tamano }.
 // opciones: { videoId, onProgreso(pct) }
 export async function descargarVideoLocal(consulta, opciones = {}) {
+  if (descargaLocalActiva) throw new Error("ya hay una descarga pesada en curso, espera que termine")
+  descargaLocalActiva = true
+  try {
+    return await descargarVideoLocalInterno(consulta, opciones)
+  } finally {
+    descargaLocalActiva = false
+  }
+}
+
+async function descargarVideoLocalInterno(consulta, opciones = {}) {
   const binary = await ensureYtDlp()
   if (!binary) throw new Error("yt-dlp no esta disponible en el servidor")
   fs.mkdirSync(YT_TMP_DIR, { recursive: true })
@@ -1033,7 +1076,12 @@ export async function descargarVideoLocal(consulta, opciones = {}) {
   const url = urlLocalDe(consulta, videoId)
   const prefijo = `erza_${Date.now().toString(36)}_`
   const destino = path.join(YT_TMP_DIR, `${prefijo}.%(ext)s`)
+  limpiarViejosYtTmp()
   limpiarYtTmp(null)
+  const libre = espacioLibreYtTmp()
+  if (libre !== null && libre < 3 * 1024 * 1024 * 1024) {
+    throw new Error(`no hay espacio en disco para descargar (libres ${(libre / 1024 / 1024 / 1024).toFixed(1)} GB)`)
+  }
   const cookiesPath = path.join(root, "cookies.txt")
   const extras = {
     cookies: fs.existsSync(cookiesPath) ? cookiesPath : "",

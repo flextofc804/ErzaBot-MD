@@ -28,6 +28,12 @@ function explicarError(mensaje) {
   if (/not made this video available in your country|available in your country/i.test(texto)) {
     return "🌍 Ese video está bloqueado por región: el que lo subió solo lo habilitó para Latinoamérica y el servidor no está ahí.\n> Probá con otra película"
   }
+  if (/no hay espacio en disco/i.test(texto)) {
+    return "💾 El servidor no tiene espacio libre para bajar ese video.\n> Hay que limpiar la carpeta yt-tmp en el panel de archivos"
+  }
+  if (/descarga pesada en curso/i.test(texto)) {
+    return "⏳ Ya hay una descarga pesada en curso en el servidor.\n> Espera que termine y proba de nuevo"
+  }
   if (/sign in to confirm|confirm you.?re not a bot/i.test(texto)) {
     return "🤖 YouTube le está pidiendo verificación al servidor.\n> Subí un archivo cookies.txt a la raíz del bot (panel de archivos) y probá de nuevo"
   }
