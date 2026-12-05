@@ -88,13 +88,13 @@ export default {
           "SUB-BOTS ACTIVADOS",
           [
             "> Desde ahora responden los sub-bots 🤖",
-            "> El bot oficial se queda callado en este",
-            "> grupo para que no contesten los dos.",
+            "> y el bot oficial también sigue contestando 👑",
+            "> O sea: los dos responden en este grupo.",
             "",
             "> 📋 Sub-bots en el grupo:",
             listaTexto,
             "",
-            `> Volver al oficial: *${ctx.prefix}subbots off*`
+            `> Que conteste solo el oficial: *${ctx.prefix}subbots off*`
           ].join("\n")
         )
       )
@@ -145,7 +145,7 @@ export default {
 
     const estado =
       ajustes.subbots === "on"
-        ? "Solo sub-bots 🤖"
+        ? "Sub-bots + oficial 🤖👑"
         : ajustes.subbots === "off"
           ? "Solo bot oficial 👑"
           : "Automático ⚙️"
