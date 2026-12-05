@@ -310,7 +310,9 @@ const menuCategories = {
         title: "🚪 GRUPOS",
         items: [
           { cmd: "leave", desc: "salir del grupo" },
-          { cmd: "autojoin", desc: "auto unirse" }
+          { cmd: "autojoin", desc: "auto unirse" },
+          { cmd: "subbots on", desc: "que respondan los sub-bots del grupo" },
+          { cmd: "subbots off", desc: "que responda solo el bot oficial" }
         ]
       },
       {
