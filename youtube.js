@@ -1781,7 +1781,8 @@ async function metaVistaYoutube(videoId) {
 export async function zetaCorePlayMeta(query, kind) {
   const texto = String(query || "").trim()
   const params = new URLSearchParams(/^https?:\/\//i.test(texto) ? { url: texto } : { query: texto })
-  if (kind !== "audio") params.set("quality", "720p")
+  // 1080p: la API degrada sola a 720p/360p si el video es muy largo para el mux
+  if (kind !== "audio") params.set("quality", "1080p")
   const data = await zetaCoreJsonReintentado(kind === "audio" ? "/ytmp3" : "/ytmp4", params)
   if (data?.aviso) log(`ZETA-CORE aviso: ${String(data.aviso).slice(0, 120)}`)
   const videoId = extractVideoId(String(data?.videoId || "")) || extractVideoId(String(data?.link || "")) || extractVideoId(texto) || null
@@ -1943,8 +1944,11 @@ export async function zetaCorePlayDl(meta, kind) {
   if (!meta || typeof meta !== "object") meta = { descargaDirecta: meta, videoId: meta }
   const config = zetaCoreConfig()
   const claves = zetaCoreDlClaves()
-  const wrapperDe = (id) =>
-    `${config.base}/dl?${new URLSearchParams({ query: String(id), kind: kind === "audio" ? "audio" : "video" }).toString()}`
+  const wrapperDe = (id) => {
+    const params = new URLSearchParams({ query: String(id), kind: kind === "audio" ? "audio" : "video" })
+    if (kind !== "audio") params.set("quality", "1080p")
+    return `${config.base}/dl?${params.toString()}`
+  }
   let directo = String(meta.descargaDirecta || "").trim() || (meta.videoId ? wrapperDe(meta.videoId) : "")
   if (!/^https?:\/\//i.test(directo)) throw new Error("la API no devolvio enlace de descarga")
   let wrapperProbado = Boolean(meta.videoId) && directo === wrapperDe(meta.videoId)
