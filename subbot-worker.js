@@ -13,7 +13,6 @@ import path from "path"
 import { fileURLToPath } from "url"
 import { envolverEnvioCanal } from "./lib/canal.js"
 import { cargarComandos, procesarMensaje } from "./lib/handler.js"
-import { aplicarFotoDelBot } from "./lib/foto-bot.js"
 import { logSubbot, logEvento, logError, logCodigo } from "./lib/logger.js"
 import { registrarEventosGrupo } from "./lib/eventos-grupo.js"
 
@@ -337,8 +336,6 @@ async function conectar(reconexion = false) {
         enviarIPC({ type: "status", conectado: true })
         logSubbot(`+${NUMERO}`, "conectado correctamente ✅")
         sincronizarGrupos()
-        // Misma foto de perfil que el bot oficial (la de Navidad) en este sub-bot.
-        aplicarFotoDelBot(newSock, NUMERO).catch(() => {})
         if (yaRegistrada) enviarIPC({ type: "ready", registered: true })
         return
       }
