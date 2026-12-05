@@ -40,18 +40,25 @@ async function metaTiktok(enlace) {
         referer: "https://www.tikwm.com/"
       }
     })
-    return respuesta?.data?.data
+    return { datos: respuesta?.data?.data, msg: String(respuesta?.data?.msg || "") }
   }
   // tikwm a veces responde "Url parsing is failed" o vacio para links validos
   // (rate limit de su lado). Con 2 reintentos cortos se evitan los falsos
   // "SIN CONTENIDO" que solo fueron un tirón de tikwm.
+  let linkMuerto = false
   for (let intento = 1; intento <= 3; intento++) {
     try {
-      const datos = await pedir()
-      if (!datos || typeof datos !== "object") continue
+      const { datos, msg: msgTikwm } = await pedir()
+      if (!datos || typeof datos !== "object") {
+        // "Url parsing is failed" con un link bien formado = la publicacion
+        // no existe mas (borrada/expirada): TikTok redirige el link a su
+        // portada y tikwm no puede parsearla.
+        if (/url parsing/i.test(msgTikwm)) linkMuerto = true
+        continue
+      }
       const autor = datos.author || {}
       const esUrl = (url) => typeof url === "string" && /^https?:\/\//.test(url)
-      return {
+      const ficha = {
         creador: autor.unique_id ? `@${String(autor.unique_id).replace(/^@/, "")}` : String(autor.nickname || ""),
         titulo: String(datos.title || "").trim(),
         likes: Number(datos.digg_count) || 0,
@@ -61,10 +68,11 @@ async function metaTiktok(enlace) {
         videos: [datos.hdplay, datos.play, datos.wmplay].filter(esUrl),
         imagenes: (Array.isArray(datos.images) ? datos.images : []).filter(esUrl)
       }
+      return { meta: ficha, linkMuerto: false }
     } catch {}
     if (intento < 3) await new Promise((r) => setTimeout(r, 1500))
   }
-  return null
+  return { meta: null, linkMuerto }
 }
 
 // Baja un enlace de TikTok (video o foto) y devuelve la ruta del archivo.
@@ -116,7 +124,7 @@ export default {
     try {
       await m.reply(panel("DESCARGANDO", "> ⏳ Bajando el contenido de TikTok..."))
 
-      const meta = await metaTiktok(enlace)
+      const { meta, linkMuerto } = await metaTiktok(enlace)
       const ficha = (meta && captionFicha(meta, "tiktok")) || LEYENDA_TIKTOK
 
       const { zetaCoreTiktok, customApiInfo, customApiDownloadUrl } = await import("../../youtube.js")
@@ -214,7 +222,16 @@ export default {
         return
       }
 
-      await m.reply(panel("SIN CONTENIDO", "> No pude descargar el video de TikTok (probá con otro link)"))
+      if (linkMuerto) {
+        await m.reply(
+          panel(
+            "EL LINK ESTÁ CAÍDO O EXPIRÓ",
+            "> Ese link ya no apunta a ninguna publicación (la borraron o el enlace expiró).\n> Compartí el post de nuevo desde la app y mandame el link nuevo"
+          )
+        )
+      } else {
+        await m.reply(panel("SIN CONTENIDO", "> No pude descargar el video de TikTok (probá con otro link)"))
+      }
       m.reaccionar(["❌"]).catch(() => {})
       return
     } catch (error) {

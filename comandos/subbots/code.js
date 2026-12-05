@@ -8,7 +8,7 @@ function esNumeroValido(numero) {
 function mensajeConCodigo(numero, codigo) {
   return [
     "> 🔗 Sub-bot: +" + numero,
-    "> ⏳ El código vence en 60 segundos",
+    "> ⏳ El código vence en 2 minutos (120 segundos)",
     "",
     "> 📲 Cómo vincularlo paso a paso:",
     "> 1. Abrí WhatsApp en el teléfono del sub-bot",
