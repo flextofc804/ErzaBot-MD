@@ -3,6 +3,20 @@ import { enviarPortada, captionFicha, searchHistory } from "../../lib/legacy-bri
 
 const LIMITE_VIDEO = 50 * 1024 * 1024
 
+// Nombre del documento con el titulo real del video (en vez de "erzabot_video.mp4").
+// Se sacan los caracteres que Windows/WhatsApp no aceptan en nombres de archivo.
+function nombreDeArchivo(meta, porDefecto) {
+  const crudo = String(meta?.titulo || meta?.title || "").replace(/\s+/g, " ").trim()
+  if (!crudo) return porDefecto
+  const limpio = crudo
+    .replace(/[\\/:*?"<>|\u0000-\u001f]/g, "")
+    .replace(/^[.\s]+|[.\s]+$/g, "")
+    .slice(0, 80)
+    .trim()
+  if (!limpio) return porDefecto
+  return (/\.mp4$/i.test(limpio) ? limpio : `${limpio}.mp4`)
+}
+
 function explicarError(mensaje) {
   const texto = String(mensaje || "")
   if (texto === "AGE_RESTRICTED") return "Ese video tiene restricción de edad, probá con otro video"
@@ -64,13 +78,14 @@ export default {
       // Si no se pudo mandar la portada, la info se manda como texto y el video va sin caption.
       if (!portadaEnviada && ficha) await m.reply(ficha)
 
+      const nombreArchivo = nombreDeArchivo(meta, "erzabot_video.mp4")
       const enviarComoDocumento = () =>
         sock.sendMessage(
           m.chat,
           {
             document: video,
             mimetype: "video/mp4",
-            fileName: "erzabot_video.mp4"
+            fileName: nombreArchivo
           },
           { quoted: m.mensaje || undefined }
         )
