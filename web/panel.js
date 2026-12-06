@@ -36,6 +36,32 @@ let getComandosFn = () => []
 let servidor = null
 const inicioMs = Date.now()
 
+// ---------- avatar ----------
+// Imagen real: web/avatar.jpg (guardala ahí en el repositorio).
+// Si todavía no existe, se devuelve este SVG carmesí con las iniciales "EB"
+// para que el panel nunca muestre una imagen rota.
+const AVATAR_FALLBACK = `<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256" role="img" aria-label="ErzaBotOFC"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#9B2235"/><stop offset="1" stop-color="#3A0B14"/></linearGradient></defs><rect width="256" height="256" fill="url(#g)"/><circle cx="128" cy="128" r="104" fill="none" stroke="#E0A899" stroke-opacity="0.35" stroke-width="3"/><text x="128" y="153" font-family="monospace" font-size="86" font-weight="700" fill="#F8DAD3" text-anchor="middle">EB</text></svg>`
+
+function servirAvatar(res) {
+  const ruta = path.join(WEB_DIR, "avatar.jpg")
+  fs.readFile(ruta, (error, data) => {
+    if (error || !data || !data.length) {
+      res.writeHead(200, {
+        "Content-Type": "image/svg+xml; charset=utf-8",
+        "Cache-Control": "no-store"
+      })
+      res.end(AVATAR_FALLBACK)
+      return
+    }
+    res.writeHead(200, {
+      "Content-Type": "image/jpeg",
+      "Content-Length": data.length,
+      "Cache-Control": "public, max-age=300"
+    })
+    res.end(data)
+  })
+}
+
 // ---------- utilidades ----------
 function normalizarNumero(valor) {
   return String(valor ?? "").replace(/[^0-9]/g, "")
@@ -681,6 +707,7 @@ async function manejarRequest(req, res) {
   const urlObj = new URL(req.url, "http://" + (req.headers.host || "localhost"))
   const pathname = urlObj.pathname
 
+  if (pathname === "/avatar.jpg" && req.method === "GET") return servirAvatar(res)
   if (pathname === "/api/status" && req.method === "GET") return apiStatus(req, res)
   if (pathname === "/api/me" && req.method === "GET") return apiMe(req, res)
   if (pathname === "/api/pair" && req.method === "POST") return apiPair(req, res)
@@ -705,61 +732,123 @@ const HTML_PAGINA = `<!DOCTYPE html>
 <html lang="es">
 <head>
 <meta charset="utf-8" />
-<meta name="viewport" content="width=device-width, initial-scale=1" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=5.0" />
 <title>ErzaBot-MD Control Panel</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600;700&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
 <style>
-:root { --bg:#07080A; --card:rgba(17,20,26,0.8); --border:rgba(255,255,255,0.08); --red:#FF1E42; --violet:#7C3AED; --green:#00FFA3; --text:#E6E8EC; --muted:#8A8F98; }
-*{box-sizing:border-box} html,body{margin:0;padding:0;background:var(--bg);color:var(--text);font-family:'Inter',system-ui,sans-serif;min-height:100vh}
-body{background-image:linear-gradient(rgba(255,255,255,0.03) 1px,transparent 1px),linear-gradient(90deg,rgba(255,255,255,0.03) 1px,transparent 1px);background-size:40px 40px}
-a{color:var(--red);text-decoration:none}
-.container{max-width:1180px;margin:0 auto;padding:24px 20px 60px}
-.topbar{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:14px 18px;border:1px solid var(--border);border-radius:14px;background:var(--card);backdrop-filter:blur(12px);margin-bottom:22px;flex-wrap:wrap}
-.brand{font-family:'JetBrains Mono',monospace;font-weight:700;font-size:16px;letter-spacing:.5px}
-.brand span{color:var(--red)}
-.nav{display:flex;gap:6px;flex-wrap:wrap}
-.nav a{padding:8px 12px;border-radius:8px;font-size:13px;color:var(--muted);border:1px solid transparent;transition:all .15s}
-.nav a:hover{color:var(--text);border-color:var(--border)}
-.nav a.active{color:var(--text);background:rgba(255,30,66,0.12);border-color:rgba(255,30,66,0.4)}
+:root {
+  --bg:#050406;
+  --card:rgba(18,13,16,0.82);
+  --border:rgba(196,85,102,0.22);
+  --border-strong:rgba(224,168,153,0.42);
+  --crimson:#9B2235;
+  --crimson-dark:#6E1423;
+  --rose:#E0A899;
+  --green:#00E599;
+  --amber:#F59E0B;
+  --danger:#E11D48;
+  --text:#F4EAE8;
+  --muted:#AC9394;
+  --shadow:0 18px 44px rgba(0,0,0,0.42);
+}
+*{box-sizing:border-box}
+html{-webkit-text-size-adjust:100%}
+html,body{margin:0;padding:0;min-height:100%;overflow-x:hidden}
+body{
+  background-color:var(--bg);
+  background-image:radial-gradient(circle at 15% 10%, rgba(122,24,42,0.28) 0%, #090709 45%, #050406 100%);
+  background-attachment:fixed;
+  color:var(--text);
+  font-family:'Inter',system-ui,-apple-system,sans-serif;
+  font-size:15px;
+  line-height:1.5;
+}
+/* Cuadrícula muy sutil sobre el degradado vino. */
+body::before{
+  content:"";position:fixed;inset:0;z-index:0;pointer-events:none;
+  background-image:linear-gradient(rgba(214,154,148,0.04) 1px,transparent 1px),linear-gradient(90deg,rgba(214,154,148,0.04) 1px,transparent 1px);
+  background-size:44px 44px;
+}
+/* Marca de agua difuminada del avatar (misma foto de la cabecera). */
+body::after{
+  content:"";position:fixed;inset:-30px;z-index:0;pointer-events:none;
+  background:url("/avatar.jpg") center/cover no-repeat;
+  opacity:0.06;filter:blur(2px) saturate(1.15);
+}
+a{color:var(--rose);text-decoration:none}
+a:hover{color:#F3CFC5}
+.mono{font-family:'JetBrains Mono',monospace}
+.container{position:relative;z-index:1;max-width:1180px;margin:0 auto;padding:26px 20px 64px}
+
+/* ---------- Barra superior ---------- */
+.topbar{display:flex;align-items:center;gap:16px;padding:14px 18px;border:1px solid var(--border);border-radius:16px;background:var(--card);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);box-shadow:var(--shadow);margin-bottom:22px}
+.brand{display:flex;align-items:center;gap:12px;min-width:0;flex:1 1 auto}
+.avatar-wrap{position:relative;flex:0 0 44px;width:44px;height:44px;border-radius:12px;overflow:hidden;display:grid;place-items:center;border:2px solid var(--crimson);box-shadow:0 0 15px rgba(155,34,53,0.55);background:linear-gradient(135deg,#9B2235,#2A0A10)}
+.avatar-fallback{position:absolute;inset:0;display:grid;place-items:center;font-family:'JetBrains Mono',monospace;font-size:15px;font-weight:700;letter-spacing:.5px;color:#F8DAD3;background:linear-gradient(135deg,#9B2235 0%,#4A0D18 100%)}
+.avatar{position:relative;z-index:1;width:100%;height:100%;object-fit:cover;display:block}
+.brand-title{font-family:'JetBrains Mono',monospace;font-weight:700;font-size:15px;line-height:1.35;letter-spacing:.2px;color:var(--text);overflow-wrap:anywhere}
+.nav{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.nav a{display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:40px;padding:9px 14px;border-radius:10px;font-size:13px;color:var(--muted);border:1px solid transparent;transition:color .15s,border-color .15s,background .15s}
+.nav a:hover{color:var(--text);border-color:var(--border);background:rgba(155,34,53,0.10)}
+.nav a.active{color:#fff;background:linear-gradient(135deg,#9B2235 0%,#6E1423 100%);border-color:rgba(224,168,153,0.5);box-shadow:inset 0 0 0 1px rgba(224,168,153,0.22),0 6px 18px rgba(110,20,35,0.35)}
 .nav a .lock{display:none;font-size:11px}
 body.locked .nav a[data-lock] .lock{display:inline}
 body.locked .nav a[data-lock]{opacity:.7}
+.admin-row{margin-left:auto;flex:0 0 auto}
+
+/* ---------- Grillas ---------- */
 .grid{display:grid;gap:16px}
 .grid-4{grid-template-columns:repeat(4,1fr)}
 .grid-2{grid-template-columns:repeat(2,1fr)}
-@media(max-width:860px){.grid-4{grid-template-columns:repeat(2,1fr)}.grid-2{grid-template-columns:1fr}}
-.card{background:var(--card);border:1px solid var(--border);border-radius:14px;padding:18px;backdrop-filter:blur(12px)}
+.card{background:var(--card);border:1px solid var(--border);border-radius:16px;padding:18px;backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);box-shadow:0 10px 28px rgba(0,0,0,0.26);transition:border-color .2s,box-shadow .2s}
+.card:hover{border-color:var(--border-strong);box-shadow:0 14px 38px rgba(0,0,0,0.38),0 0 22px rgba(155,34,53,0.16)}
 .card h3{margin:0 0 10px;font-size:13px;color:var(--muted);text-transform:uppercase;letter-spacing:1px;font-family:'JetBrains Mono',monospace}
 .metric{font-size:26px;font-weight:700;font-family:'JetBrains Mono',monospace}
-.badge{display:inline-flex;align-items:center;gap:6px;padding:4px 10px;border-radius:999px;font-size:12px;font-family:'JetBrains Mono',monospace;border:1px solid var(--border)}
-.badge.green{color:var(--green);border-color:rgba(0,255,163,0.4);background:rgba(0,255,163,0.08)}
-.badge.yellow{color:#FFD166;border-color:rgba(255,209,102,0.4);background:rgba(255,209,102,0.08)}
-.badge.red{color:var(--red);border-color:rgba(255,30,66,0.4);background:rgba(255,30,66,0.08)}
-.input{width:100%;padding:12px 14px;border-radius:10px;border:1px solid var(--border);background:rgba(0,0,0,0.3);color:var(--text);font-family:'JetBrains Mono',monospace;font-size:14px}
+
+/* ---------- Badges ---------- */
+.badge{display:inline-flex;align-items:center;gap:6px;padding:4px 10px;border-radius:999px;font-size:12px;font-family:'JetBrains Mono',monospace;border:1px solid var(--border);white-space:nowrap}
+.badge.green{color:var(--green);border-color:rgba(0,229,153,0.42);background:rgba(0,229,153,0.10)}
+.badge.yellow{color:var(--amber);border-color:rgba(245,158,11,0.45);background:rgba(245,158,11,0.10)}
+.badge.red{color:var(--danger);border-color:rgba(225,29,72,0.45);background:rgba(225,29,72,0.10)}
+
+/* ---------- Formularios y botones ---------- */
+.input{width:100%;padding:12px 14px;border-radius:10px;border:1px solid var(--border);background:rgba(8,5,7,0.55);color:var(--text);font-family:'JetBrains Mono',monospace;font-size:14px;transition:border-color .15s,box-shadow .15s}
+.input::placeholder{color:#8C7376}
+.input:focus{outline:none;border-color:var(--rose);box-shadow:0 0 0 3px rgba(155,34,53,0.22)}
 select.input{max-width:340px}
-.btn{padding:10px 16px;border-radius:10px;border:1px solid var(--border);background:rgba(255,255,255,0.04);color:var(--text);cursor:pointer;font-family:'Inter',sans-serif;font-size:14px;transition:all .15s}
-.btn:hover{border-color:var(--red)}
+.btn{padding:10px 16px;min-height:42px;border-radius:10px;border:1px solid rgba(196,85,102,0.28);background:rgba(255,255,255,0.04);color:var(--text);cursor:pointer;font-family:'Inter',sans-serif;font-size:14px;font-weight:500;transition:border-color .15s,background .15s,filter .15s,transform .1s}
+.btn:hover{border-color:var(--border-strong);background:rgba(155,34,53,0.12)}
+.btn:active{transform:translateY(1px)}
 .btn:disabled{opacity:.45;cursor:not-allowed}
-.btn.primary{background:var(--red);border-color:var(--red);color:#fff;font-weight:600}
-.btn.primary:hover{filter:brightness(1.1)}
-.btn.danger{border-color:rgba(255,30,66,0.5);color:var(--red)}
+.btn.primary{background:linear-gradient(135deg,#9B2235 0%,#6E1423 100%);border-color:rgba(224,168,153,0.55);box-shadow:inset 0 0 0 1px rgba(224,168,153,0.22),0 8px 20px rgba(110,20,35,0.35);color:#fff;font-weight:600}
+.btn.primary:hover{filter:brightness(1.08)}
+.btn.danger{border-color:rgba(225,29,72,0.5);color:#FF6B85;background:rgba(225,29,72,0.07)}
+.btn.danger:hover{border-color:var(--danger);background:rgba(225,29,72,0.16)}
 .btn.ghost{background:transparent}
-.codebox{font-family:'JetBrains Mono',monospace;font-size:34px;letter-spacing:6px;text-align:center;padding:18px;border-radius:12px;border:1px dashed rgba(255,30,66,0.5);background:rgba(255,30,66,0.05);margin:12px 0;user-select:all;cursor:pointer}
-.table{width:100%;border-collapse:collapse}
-.table th,.table td{padding:10px 12px;border-bottom:1px solid var(--border);text-align:left;font-size:13px}
-.table th{color:var(--muted);font-family:'JetBrains Mono',monospace;font-size:11px;text-transform:uppercase;letter-spacing:1px}
-.switch{position:relative;display:inline-block;width:40px;height:22px}
+.codebox{font-family:'JetBrains Mono',monospace;font-size:34px;letter-spacing:6px;text-align:center;padding:18px;border-radius:12px;border:1px dashed rgba(196,85,102,0.55);background:linear-gradient(135deg,rgba(155,34,53,0.14),rgba(110,20,35,0.05));margin:12px 0;user-select:all;cursor:pointer;color:#FBE7E1;overflow-wrap:anywhere}
+
+/* ---------- Tablas ---------- */
+.table-wrap{width:100%;overflow-x:auto;-webkit-overflow-scrolling:touch;border-radius:10px}
+.table{width:100%;min-width:560px;border-collapse:collapse}
+.table th,.table td{padding:10px 12px;border-bottom:1px solid var(--border);text-align:left;font-size:13px;vertical-align:middle}
+.table th{color:var(--muted);font-family:'JetBrains Mono',monospace;font-size:11px;text-transform:uppercase;letter-spacing:1px;white-space:nowrap}
+.table td{color:var(--text)}
+
+/* ---------- Switch ---------- */
+.switch{position:relative;display:inline-block;width:40px;height:22px;flex:0 0 auto}
 .switch input{opacity:0;width:0;height:0}
 .slider{position:absolute;cursor:pointer;inset:0;background:rgba(255,255,255,0.1);border-radius:22px;transition:.2s;border:1px solid var(--border)}
 .slider:before{content:"";position:absolute;height:16px;width:16px;left:2px;top:2px;background:#fff;border-radius:50%;transition:.2s}
 .switch input:checked + .slider{background:var(--green);border-color:var(--green)}
 .switch input:checked + .slider:before{transform:translateX(18px)}
 .switch input:disabled + .slider{opacity:.4;cursor:not-allowed}
+
+/* ---------- Varios ---------- */
 .footer-note{color:var(--muted);font-size:12px;margin-top:12px}
-.modal-backdrop{position:fixed;inset:0;background:rgba(0,0,0,0.6);display:none;align-items:center;justify-content:center;z-index:50}
-.modal{background:var(--card);border:1px solid var(--border);border-radius:14px;padding:22px;width:90%;max-width:420px;backdrop-filter:blur(12px)}
+.modal-backdrop{position:fixed;inset:0;background:rgba(5,4,6,0.72);backdrop-filter:blur(6px);display:none;align-items:center;justify-content:center;z-index:50;padding:16px}
+.modal{background:var(--card);border:1px solid var(--border);border-radius:16px;padding:22px;width:90%;max-width:420px;backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);box-shadow:var(--shadow)}
 .modal h2{margin:0 0 12px;font-size:16px}
 .row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
 .spacer{height:14px}
@@ -769,27 +858,84 @@ body.admin .admin-only{display:inline-flex}
 .admin-block{display:none}
 body.admin .admin-block{display:block}
 .search{margin-bottom:12px}
-.lockbanner{display:flex;gap:14px;align-items:center;border-color:rgba(255,209,102,0.35);background:rgba(255,209,102,0.06)}
+.lockbanner{display:flex;gap:14px;align-items:center;border-color:rgba(245,158,11,0.35);background:rgba(245,158,11,0.07)}
 .lockicon{font-size:26px;line-height:1}
 .lockbanner strong{display:block;margin-bottom:4px}
 .lockbanner .footer-note{margin-top:0}
-.lockoverlay{display:flex;gap:12px;align-items:center;border:1px dashed rgba(255,209,102,0.4);border-radius:12px;padding:16px;background:rgba(255,209,102,0.05);color:#FFD166;font-size:14px}
-.toast{position:fixed;left:50%;transform:translateX(-50%);bottom:26px;background:#111319;border:1px solid var(--border);padding:11px 16px;border-radius:10px;font-size:13px;z-index:200;opacity:0;pointer-events:none;transition:opacity .2s}
+.lockoverlay{display:flex;gap:12px;align-items:center;border:1px dashed rgba(245,158,11,0.4);border-radius:12px;padding:16px;background:rgba(245,158,11,0.06);color:var(--amber);font-size:14px}
+.toast{position:fixed;left:50%;transform:translateX(-50%);bottom:26px;background:rgba(18,13,16,0.96);border:1px solid var(--border-strong);box-shadow:var(--shadow);padding:11px 16px;border-radius:10px;font-size:13px;z-index:200;opacity:0;pointer-events:none;transition:opacity .2s;max-width:calc(100vw - 24px)}
 .toast.show{opacity:1}
 .mi-estado{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}
+
+/* ---------- Tablets ---------- */
+@media(max-width:1024px){
+  .grid-4{grid-template-columns:repeat(2,1fr)}
+  .grid-2{grid-template-columns:1fr}
+  .topbar{flex-wrap:wrap;row-gap:12px}
+  .brand{order:1}
+  .admin-row{order:2}
+  .nav{order:3;flex:1 1 100%;flex-wrap:nowrap;justify-content:flex-start;overflow-x:auto;padding-bottom:2px;scrollbar-width:none;-ms-overflow-style:none}
+  .nav::-webkit-scrollbar{display:none}
+}
+
+/* ---------- Celulares ---------- */
+@media(max-width:640px){
+  .container{padding:14px 12px 46px}
+  .topbar{padding:12px;gap:10px;border-radius:14px;margin-bottom:16px}
+  .brand{gap:10px}
+  .avatar-wrap{flex:0 0 36px;width:36px;height:36px;border-radius:10px}
+  .avatar-fallback{font-size:12px}
+  .brand-title{font-size:11.5px;letter-spacing:0;line-height:1.3}
+  .nav a{flex:1 0 auto;min-height:42px;padding:10px 12px;font-size:12.5px}
+  .grid-4{grid-template-columns:repeat(2,1fr);gap:10px}
+  .grid-2{gap:10px}
+  .card{padding:15px;border-radius:14px}
+  .metric{font-size:20px}
+  .row{flex-direction:column;align-items:stretch}
+  .row > *{min-width:0}
+  .row > .input,.row > select,.row > .btn{width:100%}
+  .topbar > .admin-row{flex-direction:row;align-items:center;width:auto;margin-left:auto}
+  .topbar > .admin-row > .btn{width:auto}
+  .mi-estado{flex-direction:column;align-items:flex-start}
+  .codebox{font-size:26px;letter-spacing:4px;padding:16px 10px}
+  .table .btn{width:auto}
+  .table th,.table td{padding:9px 10px}
+  .toast{left:12px;right:12px;bottom:16px;transform:none;text-align:center}
+  .modal{width:100%;max-width:100%}
+  .lockbanner,.lockoverlay{align-items:flex-start}
+  .spacer{height:10px}
+}
+
+@media(max-width:360px){
+  .brand-title{font-size:10.5px}
+  .metric{font-size:18px}
+  .card{padding:13px}
+  .nav a{padding:9px 10px;font-size:12px}
+}
 </style>
 </head>
 <body>
 <div class="container">
   <div class="topbar">
-    <div class="brand">「 ✦ 𝐄𝐫𝐳𝐚𝐁𝐨𝐭-𝐌𝐃 // 𝐂𝐨𝐧𝐭𝐫𝐨𝐥 𝐏𝐚𝐧𝐞𝐥 ✦ 」</div>
+    <div class="brand">
+      <!--
+        AVATAR: guardá tu imagen como web/avatar.jpg en el repositorio.
+        GET /avatar.jpg la sirve; si el archivo todavía no existe, el panel
+        muestra automáticamente el fallback SVG carmesí con las iniciales "EB".
+      -->
+      <div class="avatar-wrap">
+        <span class="avatar-fallback" aria-hidden="true">EB</span>
+        <img class="avatar" src="/avatar.jpg" alt="Avatar de ErzaBotOFC" onerror="this.style.display='none'" />
+      </div>
+      <div class="brand-title">「 ✦ 𝐄𝐫𝐳𝐚𝐁𝐨𝐭𝐎𝐅𝐂 // 𝐂𝐨𝐧𝐭𝐫𝐨𝐥 𝐏𝐚𝐧𝐞𝐥 ✦ 」</div>
+    </div>
     <div class="nav">
       <a href="/" data-route="/">Inicio</a>
       <a href="/comandos" data-route="/comandos" data-lock="1"><span class="lock">🔒</span> Comandos</a>
       <a href="/grupos" data-route="/grupos" data-lock="1"><span class="lock">🔒</span> Grupos</a>
       <a href="/soporte" data-route="/soporte">Soporte</a>
     </div>
-    <div class="row"><button class="btn ghost" id="adminBtn">Admin ⚡</button></div>
+    <div class="row admin-row"><button class="btn ghost" id="adminBtn">Admin ⚡</button></div>
   </div>
 
   <div id="view-home" class="view">
@@ -813,10 +959,12 @@ body.admin .admin-block{display:block}
 
     <div class="card admin-block hidden" id="adminSubsCard">
       <h3>▸ Control de Sub-Bots (Pausar / Encender)</h3>
-      <table class="table">
-        <thead><tr><th>Sub-Bot</th><th>Estado</th><th>Acciones</th></tr></thead>
-        <tbody id="adminSubsBody"><tr><td colspan="3" style="color:var(--muted)">Sin sub-bots registrados</td></tr></tbody>
-      </table>
+      <div class="table-wrap">
+        <table class="table">
+          <thead><tr><th>Sub-Bot</th><th>Estado</th><th>Acciones</th></tr></thead>
+          <tbody id="adminSubsBody"><tr><td colspan="3" style="color:var(--muted)">Sin sub-bots registrados</td></tr></tbody>
+        </table>
+      </div>
       <div class="footer-note">Pausar conserva la sesión: al encenderlo vuelve a responder sin vincular de nuevo. Solo "Eliminar" borra la carpeta de la sesión.</div>
     </div>
     <div class="spacer"></div>
@@ -882,10 +1030,12 @@ body.admin .admin-block{display:block}
 
     <div class="card">
       <h3>Sub-Bots Activos en Vivo (<span id="subsCount">0</span> / 30)</h3>
-      <table class="table" id="subsTable">
-        <thead><tr><th>Número</th><th>Estado</th><th>Conexión</th><th>Uptime</th><th class="admin-only">Acciones</th></tr></thead>
-        <tbody id="subsBody"><tr><td colspan="5" style="color:var(--muted)">Cargando...</td></tr></tbody>
-      </table>
+      <div class="table-wrap">
+        <table class="table" id="subsTable">
+          <thead><tr><th>Número</th><th>Estado</th><th>Conexión</th><th>Uptime</th><th class="admin-only">Acciones</th></tr></thead>
+          <tbody id="subsBody"><tr><td colspan="5" style="color:var(--muted)">Cargando...</td></tr></tbody>
+        </table>
+      </div>
       <div class="footer-note">Los números se muestran censurados. Las acciones sobre sesiones requieren la clave de administrador global.</div>
     </div>
   </div>
@@ -917,10 +1067,12 @@ body.admin .admin-block{display:block}
       <div id="grpLock" class="lockoverlay hidden">🔒 Vinculá y conectá tu Sub-Bot para desbloquear el control de tus comandos, grupos y sesión.</div>
       <div id="grpCard">
         <input id="groupSearch" class="input search" placeholder="Buscar por nombre o ID..." />
-        <table class="table">
-          <thead><tr><th>Grupo</th><th>ID</th><th>Miembros</th><th>Bot</th><th>Acción</th></tr></thead>
-          <tbody id="groupsBody"><tr><td colspan="5" style="color:var(--muted)">Cargando...</td></tr></tbody>
-        </table>
+        <div class="table-wrap">
+          <table class="table">
+            <thead><tr><th>Grupo</th><th>ID</th><th>Miembros</th><th>Bot</th><th>Acción</th></tr></thead>
+            <tbody id="groupsBody"><tr><td colspan="5" style="color:var(--muted)">Cargando...</td></tr></tbody>
+          </table>
+        </div>
       </div>
     </div>
   </div>
