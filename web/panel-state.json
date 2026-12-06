@@ -1,4 +1,10 @@
 {
-  "comandosOff": [],
-  "gruposOff": {}
+  "botPrincipalPausado": false,
+  "subbotsPausados": {},
+  "gruposOff": {
+    "principal": {}
+  },
+  "comandosOff": {
+    "principal": []
+  }
 }
