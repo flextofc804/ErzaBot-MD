@@ -24,6 +24,12 @@ import {
   guardarInterruptores
 } from "../lib/panelState.js"
 import subbots from "../lib/subbotManager.js"
+import { registrarComandoSubbot, logsSubbots } from "../lib/subbotLogs.js"
+
+// Consola pública de comandos de sub-bots: la lógica del buffer (circular, en
+// memoria, ya censurado) vive en lib/subbotLogs.js y se reexporta acá para que
+// lib/handler.js pueda registrar cada comando ejecutado por un sub-bot.
+export { registrarComandoSubbot }
 
 const __filename = fileURLToPath(import.meta.url)
 const RAIZ = path.dirname(path.dirname(__filename))
@@ -213,6 +219,12 @@ function migrarEstadoPanel() {
 }
 
 // ---------- API ----------
+// Consola pública: solo comandos de sub-bots, números censurados, sin
+// argumentos ni nombres/IDs de grupos. Sin autenticación a propósito.
+async function apiLogsSubbots(req, res) {
+  responder(res, 200, { ok: true, logs: logsSubbots() })
+}
+
 async function apiStatus(req, res) {
   const sock = getSock()
   const botPrincipalOnline = Boolean(sock && sock.user)
@@ -708,6 +720,7 @@ async function manejarRequest(req, res) {
   const pathname = urlObj.pathname
 
   if (pathname === "/avatar.jpg" && req.method === "GET") return servirAvatar(res)
+  if (pathname === "/api/subbots/logs" && req.method === "GET") return apiLogsSubbots(req, res)
   if (pathname === "/api/status" && req.method === "GET") return apiStatus(req, res)
   if (pathname === "/api/me" && req.method === "GET") return apiMe(req, res)
   if (pathname === "/api/pair" && req.method === "POST") return apiPair(req, res)
@@ -866,6 +879,22 @@ body.admin .admin-block{display:block}
 .toast{position:fixed;left:50%;transform:translateX(-50%);bottom:26px;background:rgba(18,13,16,0.96);border:1px solid var(--border-strong);box-shadow:var(--shadow);padding:11px 16px;border-radius:10px;font-size:13px;z-index:200;opacity:0;pointer-events:none;transition:opacity .2s;max-width:calc(100vw - 24px)}
 .toast.show{opacity:1}
 .mi-estado{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}
+
+/* ---------- Consola en vivo de sub-bots ---------- */
+.live-badge{display:inline-flex;align-items:center;gap:6px;margin-left:8px;padding:2px 9px;border-radius:999px;font-size:10px;font-weight:700;letter-spacing:1px;color:var(--green);border:1px solid rgba(0,229,153,0.45);background:rgba(0,229,153,0.09);vertical-align:middle;white-space:nowrap}
+.live-dot{width:6px;height:6px;border-radius:50%;background:var(--green);box-shadow:0 0 8px var(--green);animation:livePulse 1.8s ease-in-out infinite}
+@keyframes livePulse{0%,100%{opacity:1;transform:scale(1)}50%{opacity:.35;transform:scale(.72)}}
+.console{height:240px;overflow-y:auto;overflow-x:hidden;background:#060507;border:1px solid rgba(196,85,102,0.25);border-radius:12px;padding:12px 14px;font-family:'JetBrains Mono',monospace;font-size:12.5px;line-height:1.85;scroll-behavior:smooth;overscroll-behavior:contain}
+.console-line{color:var(--muted);overflow-wrap:anywhere;border-bottom:1px solid rgba(196,85,102,0.07);padding:2px 0}
+.console-line:last-child{border-bottom:none}
+.console-empty{color:var(--muted);font-style:italic}
+.log-time{color:#7E6668}
+.log-bot{color:var(--rose);margin-left:8px}
+.log-arrow{color:rgba(224,168,153,0.55);margin:0 8px}
+.log-user{color:#D8BEBA}
+.log-cmd{color:#FF6B85;font-weight:700}
+.log-tipo{color:var(--amber);margin-left:10px}
+.log-tipo.privado{color:var(--green)}
 
 /* ---------- Tablets ---------- */
 @media(max-width:1024px){
@@ -1037,6 +1066,13 @@ body.admin .admin-block{display:block}
         </table>
       </div>
       <div class="footer-note">Los números se muestran censurados. Las acciones sobre sesiones requieren la clave de administrador global.</div>
+    </div>
+    <div class="spacer"></div>
+
+    <div class="card">
+      <h3>▸ CONSOLA GLOBAL DE SUB-BOTS (COMANDOS EN VIVO) <span class="live-badge"><span class="live-dot"></span>● LIVE</span></h3>
+      <div class="console" id="subsLogs"><div class="console-empty">Esperando comandos de sub-bots…</div></div>
+      <div class="footer-note">Solo comandos ejecutados por sub-bots. Números censurados; nunca se muestran argumentos, textos ni nombres o IDs de grupos.</div>
     </div>
   </div>
 
@@ -1321,6 +1357,40 @@ function formatearUptimeSeg(s) {
   var m = Math.floor((s % 3600) / 60);
   if (h > 0) return h + 'h ' + m + 'm';
   return m + 'm';
+}
+
+// Consola en vivo: consulta el endpoint público cada 3 s y hace auto-scroll
+// suave solo cuando llega un comando nuevo.
+var ultimaFirmaLogs = '';
+function firmaLogs(logs) {
+  if (!logs.length) return 'vacio';
+  var ultimo = logs[logs.length - 1];
+  return logs.length + '|' + ultimo.hora + '|' + ultimo.numeroBot + '|' + ultimo.usuario + '|' + ultimo.comando;
+}
+async function cargarLogsSubbots() {
+  try {
+    var d = await fetch('/api/subbots/logs', { cache: 'no-store' }).then(function (r) { return r.json(); });
+    var logs = d && Array.isArray(d.logs) ? d.logs : [];
+    var cont = document.getElementById('subsLogs');
+    if (!cont) return;
+    var firma = firmaLogs(logs);
+    if (firma === ultimaFirmaLogs) return;
+    ultimaFirmaLogs = firma;
+    if (!logs.length) {
+      cont.innerHTML = '<div class="console-empty">Esperando comandos de sub-bots…</div>';
+      return;
+    }
+    cont.innerHTML = logs.map(function (l) {
+      var tipo = l.tipo === 'Grupo' ? 'Grupo' : 'Privado';
+      return '<div class="console-line"><span class="log-time">[' + esc(l.hora) + ']</span>' +
+        '<span class="log-bot">Sub-Bot ' + esc(l.numeroBot) + '</span>' +
+        '<span class="log-arrow">▸</span>' +
+        '<span class="log-user">Usuario ' + esc(l.usuario) + '</span> ejecutó ' +
+        '<span class="log-cmd">' + esc(l.comando) + '</span>' +
+        '<span class="log-tipo ' + (tipo === 'Grupo' ? 'grupo' : 'privado') + '">(' + tipo + ')</span></div>';
+    }).join('');
+    cont.scrollTo({ top: cont.scrollHeight, behavior: 'smooth' });
+  } catch (e) {}
 }
 
 async function cargarStatus() {
@@ -1747,6 +1817,8 @@ setInterval(function () {
   await refreshMe();
   route();
   await cargarStatus();
+  await cargarLogsSubbots();
+  setInterval(cargarLogsSubbots, 3000);
   setInterval(async function () {
     await refreshMe();
     await cargarStatus();
