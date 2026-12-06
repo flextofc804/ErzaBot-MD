@@ -1,8 +1,19 @@
 import http from "http"
 import fs from "fs"
 import path from "path"
+import crypto from "crypto"
 import { fileURLToPath } from "url"
-import { obtenerDB, guardarDB, ajustesGrupo } from "../lib/db.js"
+import {
+  obtenerDB,
+  guardarDB,
+  ajustesGrupo,
+  ajustesSubbot,
+  asegurarTokenWeb,
+  subbotPorTokenWeb,
+  guardarCodigoRecuperacion,
+  validarCodigoRecuperacion,
+  gruposCacheSubbot
+} from "../lib/db.js"
 import subbots from "../lib/subbotManager.js"
 
 const __filename = fileURLToPath(import.meta.url)
@@ -11,11 +22,139 @@ const WEB_DIR = path.join(RAIZ, "web")
 const STATE_FILE = path.join(WEB_DIR, "panel-state.json")
 const PANEL_PASS = "erza-2026"
 const MAX_SUBBOTS = 30
+const TTL_RECUPERACION_MS = 5 * 60 * 1000
 let getSockFn = () => null
 let getComandosFn = () => []
 let servidor = null
-let inicioMs = Date.now()
+const inicioMs = Date.now()
 
+// ---------- utilidades ----------
+function normalizarNumero(valor) {
+  return String(valor ?? "").replace(/[^0-9]/g, "")
+}
+
+function esNumeroValido(numero) {
+  return /^\d{10,15}$/.test(String(numero || ""))
+}
+
+function mascararNumero(num) {
+  const n = normalizarNumero(num)
+  if (n.length <= 8) return n
+  return n.slice(0, 5) + "****" + n.slice(-3)
+}
+
+function leerBody(req) {
+  return new Promise((resolve) => {
+    let data = ""
+    req.on("data", (c) => {
+      data += c
+      if (data.length > 1e6) req.destroy()
+    })
+    req.on("end", () => {
+      try {
+        resolve(JSON.parse(data || "{}"))
+      } catch {
+        resolve({})
+      }
+    })
+    req.on("error", () => resolve({}))
+  })
+}
+
+function responder(res, status, obj) {
+  const body = JSON.stringify(obj)
+  res.writeHead(status, {
+    "Content-Type": "application/json; charset=utf-8",
+    "Access-Control-Allow-Origin": "*",
+    "Access-Control-Allow-Methods": "GET,POST,OPTIONS",
+    "Access-Control-Allow-Headers": "Content-Type,x-panel-pass,x-subbot-token",
+    "Cache-Control": "no-store"
+  })
+  res.end(body)
+}
+
+function esAdmin(req, body) {
+  const clave = (body && body.pass) || req.headers["x-panel-pass"] || ""
+  return String(clave) === PANEL_PASS
+}
+
+function getSock() {
+  try {
+    return typeof getSockFn === "function" ? getSockFn() : getSockFn
+  } catch {
+    return null
+  }
+}
+
+const rateLimitMap = new Map()
+function rateLimitOk(ip, maximo = 3) {
+  const ahora = Date.now()
+  const ventana = 2 * 60 * 1000
+  let lista = rateLimitMap.get(ip) || []
+  lista = lista.filter((t) => ahora - t < ventana)
+  if (lista.length >= maximo) {
+    rateLimitMap.set(ip, lista)
+    return false
+  }
+  lista.push(ahora)
+  rateLimitMap.set(ip, lista)
+  return true
+}
+
+// ---------- estado del sub-bot en vivo ----------
+function estadoEnVivo(numero) {
+  const num = normalizarNumero(numero)
+  if (!esNumeroValido(num)) return { existe: false, conectado: false }
+  let entrada = null
+  try {
+    entrada = subbots.listar().find((e) => normalizarNumero(e.numero) === num) || null
+  } catch {
+    entrada = null
+  }
+  return { existe: Boolean(entrada), conectado: Boolean(entrada?.conectado) }
+}
+
+// Devuelve el número dueño del token x-subbot-token (o "" si no es válido).
+function numeroDeToken(req, body) {
+  const token = String((body && body.token) || req.headers["x-subbot-token"] || "").trim()
+  if (!token) return ""
+  try {
+    return normalizarNumero(subbotPorTokenWeb(token))
+  } catch {
+    return ""
+  }
+}
+
+// Resuelve sobre quién opera la petición:
+//   { tipo: "principal" }  -> bot principal (solo admin global)
+//   { tipo: "subbot", numero, conectado, admin }
+//   { tipo: null }         -> sin acceso (panel bloqueado)
+function resolverScope(req, body = {}, urlObj = null) {
+  const admin = esAdmin(req, body)
+  const pedido = normalizarNumero(urlObj ? urlObj.searchParams.get("scope") || "" : (body && (body.scope || body.numero)) || "")
+  if (admin) {
+    if (esNumeroValido(pedido)) {
+      const vivo = estadoEnVivo(pedido)
+      const registrado = Boolean(obtenerDB().subbots?.[pedido]) || vivo.existe
+      if (registrado) return { tipo: "subbot", numero: pedido, admin: true, conectado: vivo.conectado, existe: vivo.existe }
+    }
+    return { tipo: "principal", admin: true }
+  }
+  const numero = numeroDeToken(req, body)
+  if (!numero) return { tipo: null, admin: false }
+  const vivo = estadoEnVivo(numero)
+  return {
+    tipo: "subbot",
+    numero,
+    admin: false,
+    conectado: Boolean(vivo.existe && vivo.conectado),
+    existe: vivo.existe
+  }
+}
+
+const MENSAJE_BLOQUEO = "🔒 Vinculá y conectá tu Sub-Bot para desbloquear el control de tus comandos, grupos y sesión."
+
+// ---------- persistencia legacy del panel (solo bot principal) ----------
 function cargarEstado() {
   try {
     if (!fs.existsSync(STATE_FILE)) return { comandosOff: [], gruposOff: {} }
@@ -52,72 +191,16 @@ function sincronizarEstadoADb() {
   } catch {}
 }
 
-function mascararNumero(num) {
-  const n = String(num || "").replace(/[^0-9]/g, "")
-  if (n.length <= 8) return n
-  return n.slice(0, 5) + "****" + n.slice(-3)
-}
-
-function formatearUptime(seg) {
-  if (seg < 60) return seg + "s"
-  const h = Math.floor(seg / 3600)
-  const m = Math.floor((seg % 3600) / 60)
-  if (h > 0) return h + "h " + m + "m"
-  return m + "m"
-}
-
-function leerBody(req) {
-  return new Promise((resolve) => {
-    let data = ""
-    req.on("data", (c) => { data += c; if (data.length > 1e6) req.destroy() })
-    req.on("end", () => {
-      try { resolve(JSON.parse(data || "{}")) } catch { resolve({}) }
-    })
-    req.on("error", () => resolve({}))
-  })
-}
-
-function responder(res, status, obj, extraHeaders = {}) {
-  const body = JSON.stringify(obj)
-  res.writeHead(status, {
-    "Content-Type": "application/json; charset=utf-8",
-    "Access-Control-Allow-Origin": "*",
-    "Access-Control-Allow-Methods": "GET,POST,OPTIONS",
-    "Access-Control-Allow-Headers": "Content-Type,x-panel-pass",
-    ...extraHeaders
-  })
-  res.end(body)
-}
-
-function esAdmin(req, body) {
-  const clave = (body && body.pass) || req.headers["x-panel-pass"] || ""
-  return String(clave) === PANEL_PASS
-}
-
-const rateLimitMap = new Map()
-function rateLimitOk(ip) {
-  const ahora = Date.now()
-  const ventana = 2 * 60 * 1000
-  let lista = rateLimitMap.get(ip) || []
-  lista = lista.filter((t) => ahora - t < ventana)
-  if (lista.length >= 3) {
-    rateLimitMap.set(ip, lista)
-    return false
-  }
-  lista.push(ahora)
-  rateLimitMap.set(ip, lista)
-  return true
-}
-
-function getSock() {
-  try { return typeof getSockFn === "function" ? getSockFn() : getSockFn } catch { return null }
-}
-
+// ---------- API ----------
 async function apiStatus(req, res) {
   const sock = getSock()
   const botPrincipalOnline = Boolean(sock && sock.user)
-  const lista = subbots.listar()
-  const conectados = subbots.conectados()
+  let lista = []
+  let conectados = 0
+  try {
+    lista = subbots.listar()
+    conectados = subbots.conectados()
+  } catch {}
   const ahora = Date.now()
   const subbotsPublicos = lista.map((e, idx) => {
     const desde = e.desde || ahora
@@ -133,11 +216,41 @@ async function apiStatus(req, res) {
   responder(res, 200, {
     botPrincipal: botPrincipalOnline ? "Online" : "Offline",
     totalSubbots: conectados,
+    totalSesiones: lista.length,
     maxSubbots: MAX_SUBBOTS,
     uptimeSeg: Math.floor((Date.now() - inicioMs) / 1000),
     ramMB: Math.round(process.memoryUsage().rss / 1024 / 1024),
     subbots: subbotsPublicos
   })
+}
+
+async function apiMe(req, res) {
+  const admin = esAdmin(req, {})
+  const numero = numeroDeToken(req, {})
+  const vivo = numero ? estadoEnVivo(numero) : { existe: false, conectado: false }
+  // autenticado = el token pertenece a un sub-bot registrado.
+  // conectado   = ese sub-bot está en línea ahora (lo que desbloquea el panel).
+  const autenticado = Boolean(numero)
+  const respuesta = {
+    autenticado,
+    conectado: Boolean(autenticado && vivo.conectado),
+    numeroCensurado: numero ? mascararNumero(numero) : "",
+    isAdminGlobal: admin
+  }
+  // El dueño global necesita los números reales para elegir qué sub-bot
+  // administra. Sin la clave, el panel nunca los recibe (solo censurados).
+  if (admin) {
+    try {
+      respuesta.subbots = subbots.listar().map((e, idx) => ({
+        index: idx,
+        numero: normalizarNumero(e.numero),
+        conectado: Boolean(e.conectado)
+      }))
+    } catch {
+      respuesta.subbots = []
+    }
+  }
+  responder(res, 200, respuesta)
 }
 
 async function apiPair(req, res) {
@@ -147,8 +260,8 @@ async function apiPair(req, res) {
     return
   }
   const body = await leerBody(req)
-  const numero = String(body.number || body.numero || "").replace(/[^0-9]/g, "")
-  if (!/^\d{10,15}$/.test(numero)) {
+  const numero = normalizarNumero(body.number || body.numero)
+  if (!esNumeroValido(numero)) {
     responder(res, 400, { ok: false, error: "Número inválido (usá código de país, sin +)" })
     return
   }
@@ -164,45 +277,150 @@ async function apiPair(req, res) {
       modoQr: false,
       dueno: ""
     })
+    // Token web exclusivo de este número: el navegador lo guarda en
+    // localStorage y con él se desbloquean comandos, grupos y su sesión.
+    const webToken = asegurarTokenWeb(numero)
     if (resultado?.codigo) {
-      responder(res, 200, { ok: true, code: resultado.codigo, vence: resultado.vence })
+      responder(res, 200, { ok: true, code: resultado.codigo, vence: resultado.vence, webToken })
     } else if (resultado?.yaVinculado) {
-      responder(res, 200, { ok: true, code: null, yaVinculado: true, mensaje: "El sub-bot ya estaba vinculado" })
+      responder(res, 200, { ok: true, code: null, yaVinculado: true, webToken, mensaje: "El sub-bot ya estaba vinculado" })
     } else if (resultado?.qr) {
-      responder(res, 200, { ok: true, qr: resultado.qr })
+      responder(res, 200, { ok: true, qr: resultado.qr, webToken })
     } else {
-      responder(res, 200, { ok: true, resultado })
+      responder(res, 200, { ok: true, resultado, webToken })
     }
   } catch (error) {
-    responder(res, 400, { ok: false, error: String(error?.message || error) })
+    const mensaje = String(error?.message || error)
+    // Ya está vinculado y conectado: igual le damos su token web para que el
+    // panel se desbloquee en este navegador.
+    if (mensaje.includes("YA_CONECTADO")) {
+      const webToken = asegurarTokenWeb(numero)
+      responder(res, 200, { ok: true, code: null, yaVinculado: true, webToken, mensaje: "El sub-bot ya estaba vinculado" })
+      return
+    }
+    responder(res, 400, { ok: false, error: mensaje })
+  }
+}
+
+// Recuperar acceso en otro navegador: el PROPIO sub-bot manda un código de 6
+// dígitos por WhatsApp (chat con uno mismo).
+async function apiRecoverRequest(req, res) {
+  const ip = req.socket?.remoteAddress || "unknown"
+  if (!rateLimitOk(ip, 5)) {
+    responder(res, 429, { ok: false, error: "Demasiadas solicitudes. Esperá 2 minutos." })
+    return
+  }
+  const body = await leerBody(req)
+  const numero = normalizarNumero(body.number || body.numero)
+  if (!esNumeroValido(numero)) {
+    responder(res, 400, { ok: false, error: "Número inválido (usá código de país, sin +)" })
+    return
+  }
+  const vivo = estadoEnVivo(numero)
+  if (!vivo.existe) {
+    responder(res, 404, { ok: false, error: "Ese número no tiene un sub-bot vinculado" })
+    return
+  }
+  if (!vivo.conectado) {
+    responder(res, 409, { ok: false, error: "Tu sub-bot no está conectado ahora mismo" })
+    return
+  }
+  try {
+    const codigo = String(crypto.randomInt(0, 1000000)).padStart(6, "0")
+    guardarCodigoRecuperacion(numero, codigo, TTL_RECUPERACION_MS)
+    const texto = [
+      "╭" + "─".repeat(26) + "╮",
+      "  ⋆ ୲୳ ⋆ EʀᴢᴀBᴏᴛ-MD/OFC ⋆ ୲୳ ⋆",
+      "╰" + "─".repeat(26) + "╯",
+      "",
+      "🔐 CÓDIGO DE ACCESO AL PANEL",
+      "",
+      `> Código: *${codigo}*`,
+      "> Vence en 5 minutos",
+      "> Si no lo pediste, ignoralo.",
+      "└" + "─".repeat(15) + "┘"
+    ].join("\n")
+    await subbots.enviarTexto(numero, numero + "@s.whatsapp.net", texto)
+    responder(res, 200, { ok: true, enviado: true, vence: Date.now() + TTL_RECUPERACION_MS })
+  } catch (error) {
+    responder(res, 500, { ok: false, error: String(error?.message || error) })
+  }
+}
+
+async function apiRecoverVerify(req, res) {
+  const ip = req.socket?.remoteAddress || "unknown"
+  if (!rateLimitOk(ip, 8)) {
+    responder(res, 429, { ok: false, error: "Demasiados intentos. Esperá 2 minutos." })
+    return
+  }
+  const body = await leerBody(req)
+  const numero = normalizarNumero(body.number || body.numero)
+  const codigo = normalizarNumero(body.code || body.codigo)
+  if (!esNumeroValido(numero) || codigo.length !== 6) {
+    responder(res, 400, { ok: false, error: "Número o código inválido" })
+    return
+  }
+  try {
+    const resultado = validarCodigoRecuperacion(numero, codigo)
+    if (!resultado.ok) {
+      responder(res, 401, { ok: false, error: resultado.error || "Código incorrecto" })
+      return
+    }
+    const webToken = asegurarTokenWeb(numero)
+    const vivo = estadoEnVivo(numero)
+    responder(res, 200, {
+      ok: true,
+      webToken,
+      conectado: Boolean(vivo.conectado),
+      numeroCensurado: mascararNumero(numero)
+    })
+  } catch (error) {
+    responder(res, 500, { ok: false, error: String(error?.message || error) })
   }
 }
 
 async function apiSessionAction(req, res) {
   const body = await leerBody(req)
-  if (!esAdmin(req, body)) {
-    responder(res, 401, { ok: false, error: "Clave de administrador inválida" })
+  const scope = resolverScope(req, body)
+  const action = String(body.action || "").toLowerCase()
+  const esEliminar = action === "delete" || action === "eliminar"
+  const esPausar = action === "stop" || action === "pausar" || action === "detener"
+  const esReconectar = action === "restart" || action === "reconectar"
+
+  let numero = ""
+  if (scope.tipo === "subbot") {
+    if (!scope.admin && !scope.conectado) {
+      responder(res, 401, { ok: false, error: MENSAJE_BLOQUEO })
+      return
+    }
+    numero = scope.numero
+  } else if (scope.tipo === "principal" && scope.admin) {
+    const item = subbots.listar()[Number(body.index)]
+    numero = normalizarNumero(item?.numero || body.numero)
+  } else {
+    responder(res, 401, { ok: false, error: MENSAJE_BLOQUEO })
     return
   }
-  const action = String(body.action || "").toLowerCase()
-  const item = subbots.listar()[Number(body.index)]
-  const id = String(item?.numero || body.numero || "").replace(/[^0-9]/g, "")
-  if (!/^\d{10,15}$/.test(id)) {
+
+  if (!esNumeroValido(numero)) {
     responder(res, 400, { ok: false, error: "ID/número inválido" })
     return
   }
+
   const sock = getSock()
   try {
-    if (action === "delete" || action === "eliminar") {
-      const r = await subbots.eliminar(id)
+    if (esEliminar) {
+      const r = await subbots.eliminar(numero)
       responder(res, 200, { ok: true, resultado: r })
-    } else if (action === "stop" || action === "pausar" || action === "detener") {
-      const r = await subbots.detener(id)
+    } else if (esPausar) {
+      const r = await subbots.detener(numero)
       responder(res, 200, { ok: true, resultado: r })
-    } else if (action === "restart" || action === "reconectar") {
-      try { await subbots.detener(id) } catch {}
+    } else if (esReconectar) {
+      try {
+        await subbots.detener(numero)
+      } catch {}
       await new Promise((r) => setTimeout(r, 500))
-      const r = await subbots.crear(id, { sock, jid: id + "@s.whatsapp.net", modoQr: false })
+      const r = await subbots.crear(numero, { sock, jid: numero + "@s.whatsapp.net", modoQr: false })
       responder(res, 200, { ok: true, resultado: r })
     } else {
       responder(res, 400, { ok: false, error: "Acción desconocida" })
@@ -212,12 +430,37 @@ async function apiSessionAction(req, res) {
   }
 }
 
-async function apiCommandsGet(req, res) {
+async function apiCommandsGet(req, res, urlObj) {
   try {
-    sincronizarEstadoADb()
-    const db = obtenerDB()
-    const disabled = Array.isArray(db.settings.comandosOff) ? db.settings.comandosOff : []
-    responder(res, 200, { commands: (typeof getComandosFn === "function" ? getComandosFn() : []), disabled })
+    const scope = resolverScope(req, {}, urlObj)
+    const comandos = typeof getComandosFn === "function" ? getComandosFn() : []
+    if (scope.tipo === "subbot") {
+      const sub = ajustesSubbot(scope.numero)
+      responder(res, 200, {
+        commands: comandos,
+        disabled: sub && Array.isArray(sub.comandosOff) ? sub.comandosOff : [],
+        scope: { tipo: "subbot", numero: mascararNumero(scope.numero), conectado: Boolean(scope.conectado) },
+        locked: !(scope.admin || scope.conectado)
+      })
+      return
+    }
+    if (scope.tipo === "principal") {
+      sincronizarEstadoADb()
+      const db = obtenerDB()
+      responder(res, 200, {
+        commands: comandos,
+        disabled: Array.isArray(db.settings.comandosOff) ? db.settings.comandosOff : [],
+        scope: { tipo: "principal", numero: "" },
+        locked: false
+      })
+      return
+    }
+    responder(res, 200, {
+      commands: comandos,
+      disabled: [],
+      scope: { tipo: null, numero: "" },
+      locked: true
+    })
   } catch (error) {
     responder(res, 500, { ok: false, error: String(error?.message || error) })
   }
@@ -225,17 +468,41 @@ async function apiCommandsGet(req, res) {
 
 async function apiCommandsToggle(req, res) {
   const body = await leerBody(req)
-  if (!esAdmin(req, body)) {
-    responder(res, 401, { ok: false, error: "Clave de administrador inválida" })
+  const scope = resolverScope(req, body)
+  if (!scope.tipo) {
+    responder(res, 401, { ok: false, error: MENSAJE_BLOQUEO })
     return
   }
-  const comando = String(body.command || body.comando || "").toLowerCase().replace(/^[#$%/&.!?;]+/, "").trim()
-  const enabled = body.enabled !== undefined ? Boolean(body.enabled) : !Boolean(body.disabled)
+  if (scope.tipo === "subbot" && !scope.admin && !scope.conectado) {
+    responder(res, 401, { ok: false, error: MENSAJE_BLOQUEO })
+    return
+  }
+  const comando = String(body.command || body.comando || "")
+    .toLowerCase()
+    .replace(/^[#$%/&.!?;]+/, "")
+    .trim()
+  const enabled = body.enabled !== undefined ? Boolean(body.enabled) : !body.disabled
   if (!comando) {
     responder(res, 400, { ok: false, error: "Falta el comando" })
     return
   }
   try {
+    if (scope.tipo === "subbot") {
+      // SOLO toca la configuración de ESE sub-bot.
+      const sub = ajustesSubbot(scope.numero)
+      if (!sub) {
+        responder(res, 400, { ok: false, error: "Sub-bot inválido" })
+        return
+      }
+      const set = new Set((Array.isArray(sub.comandosOff) ? sub.comandosOff : []).map((c) => String(c).toLowerCase()))
+      if (enabled) set.delete(comando)
+      else set.add(comando)
+      sub.comandosOff = [...set]
+      guardarDB()
+      responder(res, 200, { ok: true, command: comando, enabled, scope: mascararNumero(scope.numero) })
+      return
+    }
+    // Bot principal: db.settings.comandosOff
     const db = obtenerDB()
     if (!Array.isArray(db.settings.comandosOff)) db.settings.comandosOff = []
     const set = new Set(db.settings.comandosOff.map((c) => String(c).toLowerCase()))
@@ -246,33 +513,65 @@ async function apiCommandsToggle(req, res) {
     const estado = cargarEstado()
     estado.comandosOff = db.settings.comandosOff
     guardarEstado(estado)
-    responder(res, 200, { ok: true, command: comando, enabled })
+    responder(res, 200, { ok: true, command: comando, enabled, scope: "principal" })
   } catch (error) {
     responder(res, 500, { ok: false, error: String(error?.message || error) })
   }
 }
 
-async function apiGroupsGet(req, res) {
-  const sock = getSock()
-  if (!sock) {
-    responder(res, 503, { ok: false, error: "Bot principal no conectado" })
-    return
-  }
+async function apiGroupsGet(req, res, urlObj) {
   try {
-    sincronizarEstadoADb()
-    const participando = await sock.groupFetchAllParticipating()
-    const db = obtenerDB()
-    const grupos = Object.entries(participando || {}).map(([id, meta]) => {
-      const g = (db.groups && db.groups[id]) || {}
-      return {
-        id,
-        subject: meta?.subject || id,
-        size: Array.isArray(meta?.participants) ? meta.participants.length : 0,
-        botOff: Boolean(g.botOff)
+    const scope = resolverScope(req, {}, urlObj)
+    if (!scope.tipo) {
+      responder(res, 200, { grupos: [], scope: { tipo: null }, locked: true })
+      return
+    }
+    if (scope.tipo === "principal") {
+      const sock = getSock()
+      if (!sock) {
+        responder(res, 503, { ok: false, error: "Bot principal no conectado", locked: false })
+        return
       }
-    })
+      sincronizarEstadoADb()
+      const participando = await sock.groupFetchAllParticipating()
+      const db = obtenerDB()
+      const grupos = Object.entries(participando || {}).map(([id, meta]) => {
+        const g = (db.groups && db.groups[id]) || {}
+        return {
+          id,
+          subject: meta?.subject || id,
+          size: Array.isArray(meta?.participants) ? meta.participants.length : 0,
+          botOff: Boolean(g.botOff)
+        }
+      })
+      grupos.sort((a, b) => String(a.subject).localeCompare(String(b.subject)))
+      responder(res, 200, { grupos, scope: { tipo: "principal", numero: "" }, locked: false })
+      return
+    }
+
+    // Sub-bot: SOLO sus grupos (en vivo si está conectado, si no el cache).
+    const numero = scope.numero
+    let lista = []
+    let enVivo = false
+    try {
+      lista = await subbots.grupos(numero)
+      enVivo = true
+    } catch {
+      lista = gruposCacheSubbot(numero)
+    }
+    const sub = ajustesSubbot(numero)
+    const grupos = (Array.isArray(lista) ? lista : []).map((g) => ({
+      id: g.id,
+      subject: g.subject || g.id,
+      size: Number(g.size || 0),
+      botOff: Boolean(sub && sub.gruposOff && sub.gruposOff[g.id] === true)
+    }))
     grupos.sort((a, b) => String(a.subject).localeCompare(String(b.subject)))
-    responder(res, 200, { grupos })
+    responder(res, 200, {
+      grupos,
+      scope: { tipo: "subbot", numero: mascararNumero(numero), conectado: Boolean(enVivo || scope.conectado) },
+      locked: !(scope.admin || scope.conectado)
+    })
   } catch (error) {
     responder(res, 500, { ok: false, error: String(error?.message || error) })
   }
@@ -280,8 +579,13 @@ async function apiGroupsGet(req, res) {
 
 async function apiGroupsToggle(req, res) {
   const body = await leerBody(req)
-  if (!esAdmin(req, body)) {
-    responder(res, 401, { ok: false, error: "Clave de administrador inválida" })
+  const scope = resolverScope(req, body)
+  if (!scope.tipo) {
+    responder(res, 401, { ok: false, error: MENSAJE_BLOQUEO })
+    return
+  }
+  if (scope.tipo === "subbot" && !scope.admin && !scope.conectado) {
+    responder(res, 401, { ok: false, error: MENSAJE_BLOQUEO })
     return
   }
   const groupId = String(body.groupId || body.id || "").trim()
@@ -289,8 +593,21 @@ async function apiGroupsToggle(req, res) {
     responder(res, 400, { ok: false, error: "Falta groupId" })
     return
   }
-  const enabled = body.enabled !== undefined ? Boolean(body.enabled) : !Boolean(body.disabled)
+  const enabled = body.enabled !== undefined ? Boolean(body.enabled) : !body.disabled
   try {
+    if (scope.tipo === "subbot") {
+      // SOLO silencia ese grupo para ESE sub-bot.
+      const sub = ajustesSubbot(scope.numero)
+      if (!sub) {
+        responder(res, 400, { ok: false, error: "Sub-bot inválido" })
+        return
+      }
+      if (!sub.gruposOff || typeof sub.gruposOff !== "object") sub.gruposOff = {}
+      sub.gruposOff[groupId] = !enabled
+      guardarDB()
+      responder(res, 200, { ok: true, groupId, enabled, scope: mascararNumero(scope.numero) })
+      return
+    }
     const g = ajustesGrupo(groupId)
     g.botOff = !enabled
     guardarDB()
@@ -298,7 +615,7 @@ async function apiGroupsToggle(req, res) {
     if (!estado.gruposOff || typeof estado.gruposOff !== "object") estado.gruposOff = {}
     estado.gruposOff[groupId] = g.botOff
     guardarEstado(estado)
-    responder(res, 200, { ok: true, groupId, enabled })
+    responder(res, 200, { ok: true, groupId, enabled, scope: "principal" })
   } catch (error) {
     responder(res, 500, { ok: false, error: String(error?.message || error) })
   }
@@ -309,7 +626,7 @@ async function manejarRequest(req, res) {
     res.writeHead(204, {
       "Access-Control-Allow-Origin": "*",
       "Access-Control-Allow-Methods": "GET,POST,OPTIONS",
-      "Access-Control-Allow-Headers": "Content-Type,x-panel-pass"
+      "Access-Control-Allow-Headers": "Content-Type,x-panel-pass,x-subbot-token"
     })
     res.end()
     return
@@ -318,15 +635,18 @@ async function manejarRequest(req, res) {
   const pathname = urlObj.pathname
 
   if (pathname === "/api/status" && req.method === "GET") return apiStatus(req, res)
+  if (pathname === "/api/me" && req.method === "GET") return apiMe(req, res)
   if (pathname === "/api/pair" && req.method === "POST") return apiPair(req, res)
+  if (pathname === "/api/recover/request" && req.method === "POST") return apiRecoverRequest(req, res)
+  if (pathname === "/api/recover/verify" && req.method === "POST") return apiRecoverVerify(req, res)
   if (pathname === "/api/session/action" && req.method === "POST") return apiSessionAction(req, res)
-  if (pathname === "/api/commands" && req.method === "GET") return apiCommandsGet(req, res)
+  if (pathname === "/api/commands" && req.method === "GET") return apiCommandsGet(req, res, urlObj)
   if (pathname === "/api/commands/toggle" && req.method === "POST") return apiCommandsToggle(req, res)
-  if (pathname === "/api/groups" && req.method === "GET") return apiGroupsGet(req, res)
+  if (pathname === "/api/groups" && req.method === "GET") return apiGroupsGet(req, res, urlObj)
   if (pathname === "/api/groups/toggle" && req.method === "POST") return apiGroupsToggle(req, res)
 
   if (req.method === "GET") {
-    res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" })
+    res.writeHead(200, { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" })
     res.end(HTML_PAGINA)
     return
   }
@@ -348,13 +668,16 @@ const HTML_PAGINA = `<!DOCTYPE html>
 body{background-image:linear-gradient(rgba(255,255,255,0.03) 1px,transparent 1px),linear-gradient(90deg,rgba(255,255,255,0.03) 1px,transparent 1px);background-size:40px 40px}
 a{color:var(--red);text-decoration:none}
 .container{max-width:1180px;margin:0 auto;padding:24px 20px 60px}
-.topbar{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:14px 18px;border:1px solid var(--border);border-radius:14px;background:var(--card);backdrop-filter:blur(12px);margin-bottom:22px}
+.topbar{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:14px 18px;border:1px solid var(--border);border-radius:14px;background:var(--card);backdrop-filter:blur(12px);margin-bottom:22px;flex-wrap:wrap}
 .brand{font-family:'JetBrains Mono',monospace;font-weight:700;font-size:16px;letter-spacing:.5px}
 .brand span{color:var(--red)}
 .nav{display:flex;gap:6px;flex-wrap:wrap}
 .nav a{padding:8px 12px;border-radius:8px;font-size:13px;color:var(--muted);border:1px solid transparent;transition:all .15s}
 .nav a:hover{color:var(--text);border-color:var(--border)}
 .nav a.active{color:var(--text);background:rgba(255,30,66,0.12);border-color:rgba(255,30,66,0.4)}
+.nav a .lock{display:none;font-size:11px}
+body.locked .nav a[data-lock] .lock{display:inline}
+body.locked .nav a[data-lock]{opacity:.7}
 .grid{display:grid;gap:16px}
 .grid-4{grid-template-columns:repeat(4,1fr)}
 .grid-2{grid-template-columns:repeat(2,1fr)}
@@ -362,19 +685,20 @@ a{color:var(--red);text-decoration:none}
 .card{background:var(--card);border:1px solid var(--border);border-radius:14px;padding:18px;backdrop-filter:blur(12px)}
 .card h3{margin:0 0 10px;font-size:13px;color:var(--muted);text-transform:uppercase;letter-spacing:1px;font-family:'JetBrains Mono',monospace}
 .metric{font-size:26px;font-weight:700;font-family:'JetBrains Mono',monospace}
-.metric small{font-size:12px;color:var(--muted);font-weight:400}
 .badge{display:inline-flex;align-items:center;gap:6px;padding:4px 10px;border-radius:999px;font-size:12px;font-family:'JetBrains Mono',monospace;border:1px solid var(--border)}
 .badge.green{color:var(--green);border-color:rgba(0,255,163,0.4);background:rgba(0,255,163,0.08)}
 .badge.yellow{color:#FFD166;border-color:rgba(255,209,102,0.4);background:rgba(255,209,102,0.08)}
 .badge.red{color:var(--red);border-color:rgba(255,30,66,0.4);background:rgba(255,30,66,0.08)}
 .input{width:100%;padding:12px 14px;border-radius:10px;border:1px solid var(--border);background:rgba(0,0,0,0.3);color:var(--text);font-family:'JetBrains Mono',monospace;font-size:14px}
+select.input{max-width:340px}
 .btn{padding:10px 16px;border-radius:10px;border:1px solid var(--border);background:rgba(255,255,255,0.04);color:var(--text);cursor:pointer;font-family:'Inter',sans-serif;font-size:14px;transition:all .15s}
 .btn:hover{border-color:var(--red)}
+.btn:disabled{opacity:.45;cursor:not-allowed}
 .btn.primary{background:var(--red);border-color:var(--red);color:#fff;font-weight:600}
 .btn.primary:hover{filter:brightness(1.1)}
 .btn.danger{border-color:rgba(255,30,66,0.5);color:var(--red)}
 .btn.ghost{background:transparent}
-.codebox{font-family:'JetBrains Mono',monospace;font-size:34px;letter-spacing:6px;text-align:center;padding:18px;border-radius:12px;border:1px dashed rgba(255,30,66,0.5);background:rgba(255,30,66,0.05);margin:12px 0;user-select:all}
+.codebox{font-family:'JetBrains Mono',monospace;font-size:34px;letter-spacing:6px;text-align:center;padding:18px;border-radius:12px;border:1px dashed rgba(255,30,66,0.5);background:rgba(255,30,66,0.05);margin:12px 0;user-select:all;cursor:pointer}
 .table{width:100%;border-collapse:collapse}
 .table th,.table td{padding:10px 12px;border-bottom:1px solid var(--border);text-align:left;font-size:13px}
 .table th{color:var(--muted);font-family:'JetBrains Mono',monospace;font-size:11px;text-transform:uppercase;letter-spacing:1px}
@@ -384,7 +708,7 @@ a{color:var(--red);text-decoration:none}
 .slider:before{content:"";position:absolute;height:16px;width:16px;left:2px;top:2px;background:#fff;border-radius:50%;transition:.2s}
 .switch input:checked + .slider{background:var(--green);border-color:var(--green)}
 .switch input:checked + .slider:before{transform:translateX(18px)}
-.divider{color:var(--muted);font-family:'JetBrains Mono',monospace;font-size:12px;margin:18px 0 10px}
+.switch input:disabled + .slider{opacity:.4;cursor:not-allowed}
 .footer-note{color:var(--muted);font-size:12px;margin-top:12px}
 .modal-backdrop{position:fixed;inset:0;background:rgba(0,0,0,0.6);display:none;align-items:center;justify-content:center;z-index:50}
 .modal{background:var(--card);border:1px solid var(--border);border-radius:14px;padding:22px;width:90%;max-width:420px;backdrop-filter:blur(12px)}
@@ -394,9 +718,17 @@ a{color:var(--red);text-decoration:none}
 .hidden{display:none !important}
 .admin-only{display:none}
 body.admin .admin-only{display:inline-flex}
-body.admin .admin-block{display:block}
 .admin-block{display:none}
+body.admin .admin-block{display:block}
 .search{margin-bottom:12px}
+.lockbanner{display:flex;gap:14px;align-items:center;border-color:rgba(255,209,102,0.35);background:rgba(255,209,102,0.06)}
+.lockicon{font-size:26px;line-height:1}
+.lockbanner strong{display:block;margin-bottom:4px}
+.lockbanner .footer-note{margin-top:0}
+.lockoverlay{display:flex;gap:12px;align-items:center;border:1px dashed rgba(255,209,102,0.4);border-radius:12px;padding:16px;background:rgba(255,209,102,0.05);color:#FFD166;font-size:14px}
+.toast{position:fixed;left:50%;transform:translateX(-50%);bottom:26px;background:#111319;border:1px solid var(--border);padding:11px 16px;border-radius:10px;font-size:13px;z-index:200;opacity:0;pointer-events:none;transition:opacity .2s}
+.toast.show{opacity:1}
+.mi-estado{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}
 </style>
 </head>
 <body>
@@ -405,8 +737,8 @@ body.admin .admin-block{display:block}
     <div class="brand">「 ✦ 𝐄𝐫𝐳𝐚𝐁𝐨𝐭-𝐌𝐃 // 𝐂𝐨𝐧𝐭𝐫𝐨𝐥 𝐏𝐚𝐧𝐞𝐥 ✦ 」</div>
     <div class="nav">
       <a href="/" data-route="/">Inicio</a>
-      <a href="/comandos" data-route="/comandos">Comandos</a>
-      <a href="/grupos" data-route="/grupos">Grupos</a>
+      <a href="/comandos" data-route="/comandos" data-lock="1"><span class="lock">🔒</span> Comandos</a>
+      <a href="/grupos" data-route="/grupos" data-lock="1"><span class="lock">🔒</span> Grupos</a>
       <a href="/soporte" data-route="/soporte">Soporte</a>
     </div>
     <div class="row"><button class="btn ghost" id="adminBtn">Admin ⚡</button></div>
@@ -420,7 +752,31 @@ body.admin .admin-block{display:block}
       <div class="card"><h3>RAM</h3><div class="metric" id="mRam">-- MB</div><div class="footer-note">Consumo</div></div>
     </div>
     <div class="spacer"></div>
-    <div class="card">
+
+    <div class="card lockbanner hidden" id="lockBanner">
+      <div class="lockicon">🔒</div>
+      <div>
+        <strong>Panel bloqueado</strong>
+        <div class="footer-note">Vinculá y conectá tu Sub-Bot para desbloquear el control de tus comandos, grupos y sesión.</div>
+      </div>
+    </div>
+    <div class="spacer" id="lockSpacer"></div>
+
+    <div class="card hidden" id="miSubbotCard">
+      <h3>▸ Mi Sub-Bot (<span id="miNumero">--</span>)</h3>
+      <div class="mi-estado">
+        <span class="badge green" id="miEstado">● Conectado</span>
+        <div class="row">
+          <button class="btn" data-mi-action="restart">Reconectar</button>
+          <button class="btn" data-mi-action="stop">Pausar</button>
+          <button class="btn danger" data-mi-action="delete">Eliminar Sesión</button>
+        </div>
+      </div>
+      <div class="footer-note" id="miAyuda">Estas acciones afectan SOLO a tu sub-bot, no al bot principal ni a otros sub-bots.</div>
+    </div>
+    <div class="spacer"></div>
+
+    <div class="card" id="pairCard">
       <h3>▸ Generador de Código de Vinculación</h3>
       <div class="row">
         <input id="pairNumber" class="input" placeholder="54911..." style="flex:1;min-width:200px" />
@@ -431,37 +787,72 @@ body.admin .admin-block{display:block}
         <button class="btn" id="copyCodeBtn">Copiar Código 📋</button>
         <span id="copyStatus" class="footer-note"></span>
       </div>
-      <div class="footer-note">Guía rápida: 1) Ingresá el número con código de país. 2) Tocá Generar Código. 3) En WhatsApp: Dispositivos vinculados → Vincular con número de teléfono → pegá el código de 8 dígitos.</div>
+      <div class="footer-note" id="pairState">Guía rápida: 1) Ingresá el número con código de país. 2) Tocá Generar Código. 3) En WhatsApp: Dispositivos vinculados → Vincular con número de teléfono → pegá el código de 8 dígitos.</div>
     </div>
     <div class="spacer"></div>
+
+    <div class="card">
+      <h3>▸ Ya tengo un Sub-Bot conectado (Recuperar acceso)</h3>
+      <div class="footer-note">Si ya vinculaste tu sub-bot y estás en otro navegador, pedí un código de 6 dígitos: te lo manda tu propio sub-bot por WhatsApp.</div>
+      <div class="spacer"></div>
+      <div class="row">
+        <input id="recoverNumber" class="input" placeholder="54911..." style="flex:1;min-width:200px" />
+        <button class="btn" id="recoverBtn">Enviar código 🔐</button>
+      </div>
+      <div id="recoverStep2" class="hidden">
+        <div class="spacer"></div>
+        <div class="row">
+          <input id="recoverCode" class="input" placeholder="Código de 6 dígitos" maxlength="6" style="flex:1;min-width:160px" />
+          <button class="btn primary" id="recoverVerifyBtn">Verificar</button>
+        </div>
+      </div>
+      <input type="hidden" id="recoverNumberSave" />
+      <div class="footer-note" id="recoverState"></div>
+    </div>
+    <div class="spacer"></div>
+
     <div class="card">
       <h3>Sub-Bots Activos en Vivo (<span id="subsCount">0</span> / 30)</h3>
       <table class="table" id="subsTable">
         <thead><tr><th>Número</th><th>Estado</th><th>Conexión</th><th>Uptime</th><th class="admin-only">Acciones</th></tr></thead>
         <tbody id="subsBody"><tr><td colspan="5" style="color:var(--muted)">Cargando...</td></tr></tbody>
       </table>
+      <div class="footer-note">Los números se muestran censurados. Las acciones sobre sesiones requieren la clave de administrador global.</div>
     </div>
   </div>
 
   <div id="view-comandos" class="view hidden">
     <div class="card">
-      <h3>▸ Gestor de Comandos On/Off (Global)</h3>
-      <div class="footer-note">Prendé o apagá comandos del bot en tiempo real. Cuando un comando está apagado, si alguien lo usa en WhatsApp, el bot no responde nada (silencio total).</div>
+      <h3>▸ Gestor de Comandos On/Off</h3>
+      <div class="footer-note" id="cmdScopeNote">Cada sub-bot tiene sus propios comandos apagados: lo que apagues acá NO afecta al bot principal ni a otros sub-bots. Si un comando está apagado, el bot no responde nada (silencio total).</div>
       <div class="spacer"></div>
-      <input id="cmdSearch" class="input search" placeholder="Buscar comando..." />
-      <div class="spacer"></div>
-      <div id="cmdList" class="grid grid-2"></div>
+      <div class="row hidden" id="cmdScopeWrap">
+        <select id="cmdScope" class="input"></select>
+      </div>
+      <div id="cmdLock" class="lockoverlay hidden">🔒 Vinculá y conectá tu Sub-Bot para desbloquear el control de tus comandos, grupos y sesión.</div>
+      <div id="cmdCard">
+        <input id="cmdSearch" class="input search" placeholder="Buscar comando..." />
+        <div id="cmdList" class="grid grid-2"></div>
+      </div>
     </div>
   </div>
 
   <div id="view-grupos" class="view hidden">
     <div class="card">
       <h3>▸ Control por Grupo Específico</h3>
-      <input id="groupSearch" class="input search" placeholder="Buscar por nombre o ID..." />
-      <table class="table">
-        <thead><tr><th>Grupo</th><th>ID</th><th>Miembros</th><th>Bot</th><th class="admin-only">Acción</th></tr></thead>
-        <tbody id="groupsBody"><tr><td colspan="5" style="color:var(--muted)">Cargando...</td></tr></tbody>
-      </table>
+      <div class="footer-note" id="grpScopeNote">Se muestran únicamente los grupos de ese sub-bot. Silenciar un grupo acá NO afecta al bot principal ni a otros sub-bots.</div>
+      <div class="spacer"></div>
+      <div class="row hidden" id="grpScopeWrap">
+        <select id="grpScope" class="input"></select>
+      </div>
+      <div id="grpLock" class="lockoverlay hidden">🔒 Vinculá y conectá tu Sub-Bot para desbloquear el control de tus comandos, grupos y sesión.</div>
+      <div id="grpCard">
+        <input id="groupSearch" class="input search" placeholder="Buscar por nombre o ID..." />
+        <table class="table">
+          <thead><tr><th>Grupo</th><th>ID</th><th>Miembros</th><th>Bot</th><th>Acción</th></tr></thead>
+          <tbody id="groupsBody"><tr><td colspan="5" style="color:var(--muted)">Cargando...</td></tr></tbody>
+        </table>
+      </div>
     </div>
   </div>
 
@@ -469,8 +860,10 @@ body.admin .admin-block{display:block}
     <div class="card">
       <h3>▸ Guía, Explicación y Soporte</h3>
       <p><strong>Vinculación con código de 8 dígitos:</strong> Ingresá tu número con código de país en la vista Inicio y tocá "Generar Código". En tu WhatsApp: Dispositivos vinculados → Vincular con número de teléfono → pegá el código. El código expira a los ~60 segundos; si expira, generá uno nuevo.</p>
-      <p><strong>Eliminar / reconectar una sesión:</strong> Si cambiaste de teléfono o la sesión se rompió, usá el botón "Eliminar Sesión" (admin) y volvé a vincular con un código nuevo.</p>
-      <p><strong>Silenciar el bot en grupos:</strong> En la vista Grupos podés apagar el bot en un grupo específico. Se guarda en disco y persiste tras reiniciar.</p>
+      <p><strong>Panel desbloqueado solo con tu sub-bot:</strong> Comandos, grupos y las acciones de tu sesión se habilitan cuando tu sub-bot está conectado. Si eliminás tu sesión o WhatsApp la cierra, el panel se vuelve a bloquear (🔒) automáticamente.</p>
+      <p><strong>Recuperar acceso en otro navegador:</strong> usá "Ya tengo un Sub-Bot conectado (Recuperar acceso)", ingresá tu número y el código de 6 dígitos que te llega por WhatsApp desde tu propio sub-bot.</p>
+      <p><strong>Aislamiento por sub-bot:</strong> apagar un comando o silenciar un grupo en tu panel afecta únicamente a tu sub-bot. El bot principal y los demás sub-bots siguen funcionando igual.</p>
+      <p><strong>Eliminar / reconectar una sesión:</strong> desde la tarjeta "Mi Sub-Bot" podés Reconectar, Pausar o Eliminar tu sesión. Después de eliminar, vinculá de nuevo con un código nuevo.</p>
       <p><strong>Errores comunes:</strong> Código expirado (pedí uno nuevo), límite de 4 dispositivos vinculados en WhatsApp (desvinculá uno viejo), conexión inestable (reconectá).</p>
       <p><strong>Enlaces:</strong> <a href="https://chat.whatsapp.com/HurikkSgXWbIdxH1S99MUz" target="_blank">Grupo oficial de soporte</a></p>
     </div>
@@ -480,128 +873,541 @@ body.admin .admin-block{display:block}
 <div class="modal-backdrop" id="adminModal">
   <div class="modal">
     <h2>Clave de Administrador</h2>
-    <input id="adminPass" class="input" type="password" placeholder="erza-2026" />
+    <input id="adminPass" class="input" type="password" placeholder="Clave del dueño global" />
     <div class="spacer"></div>
     <div class="row">
       <button class="btn primary" id="adminOk">Entrar</button>
       <button class="btn" id="adminCancel">Cancelar</button>
     </div>
-    <div class="footer-note">La clave se guarda en localStorage. Solo se requiere para acciones administrativas.</div>
+    <div class="footer-note" id="adminError"></div>
+    <div class="footer-note">La clave se guarda en localStorage. Con ella administrás el Bot Principal y cualquier sub-bot.</div>
   </div>
 </div>
 
-<script>
-const $ = (s) => document.querySelector(s);
-let isAdmin = localStorage.getItem('panelAdmin') === '1';
-if (isAdmin) document.body.classList.add('admin');
-function setAdmin(v){ isAdmin=v; if(v){localStorage.setItem('panelAdmin','1');document.body.classList.add('admin');} else {localStorage.removeItem('panelAdmin');document.body.classList.remove('admin');} }
-function apiFetch(path, opts={}){ opts.headers=opts.headers||{}; if(isAdmin) opts.headers['x-panel-pass']=localStorage.getItem('panelPass')||''; return fetch(path,opts).then(r=>r.json()); }
-function route(){ const p=location.pathname||'/'; document.querySelectorAll('.nav a').forEach(a=>a.classList.toggle('active', a.dataset.route===p)); document.querySelectorAll('.view').forEach(v=>v.classList.add('hidden')); const map={'/':'view-home','/comandos':'view-comandos','/grupos':'view-grupos','/soporte':'view-soporte'}; const id=map[p]||'view-home'; document.getElementById(id).classList.remove('hidden'); if(p==='/comandos') cargarComandos(); if(p==='/grupos') cargarGrupos(); }
-document.addEventListener('click', (e)=>{ const a=e.target.closest('a[data-route]'); if(a){ e.preventDefault(); history.pushState({},'',a.getAttribute('href')); route(); } });
-window.addEventListener('popstate', route);
-document.getElementById('adminBtn').addEventListener('click', ()=>{ if(isAdmin){ if(confirm('Cerrar sesion admin?')) setAdmin(false); return;} document.getElementById('adminModal').style.display='flex'; document.getElementById('adminPass').focus(); });
-document.getElementById('adminCancel').addEventListener('click', ()=>{ document.getElementById('adminModal').style.display='none'; });
-document.getElementById('adminOk').addEventListener('click', ()=>{ const v=document.getElementById('adminPass').value; localStorage.setItem('panelPass',v); setAdmin(true); document.getElementById('adminModal').style.display='none'; });
+<div class="toast" id="toast"></div>
 
-function formatearUptimeSeg(s){ if(s<60) return s+'s'; const h=Math.floor(s/3600); const m=Math.floor((s%3600)/60); if(h>0) return h+'h '+m+'m'; return m+'m'; }
-async function cargarStatus(){
-  try{
-    const d = await fetch('/api/status').then(r=>r.json());
-    document.getElementById('mBot').textContent = (d.botPrincipal==='Online'?'Online 🟢':'Offline 🔴');
+<script>
+var $ = function (s) { return document.querySelector(s); };
+var TOKEN = localStorage.getItem('subbotToken') || '';
+var me = { autenticado: false, conectado: false, numeroCensurado: '', isAdminGlobal: false };
+var scopeAdmin = '';
+var listaSubbots = [];
+var listaAdmin = [];
+var esperaTimer = null;
+var toastTimer = null;
+
+function esc(t) {
+  return String(t == null ? '' : t).replace(/[&<>"']/g, function (ch) {
+    return ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[ch];
+  });
+}
+function toast(msg) {
+  var el = document.getElementById('toast');
+  if (!el) return;
+  el.textContent = msg;
+  el.classList.add('show');
+  if (toastTimer) clearTimeout(toastTimer);
+  toastTimer = setTimeout(function () { el.classList.remove('show'); }, 2600);
+}
+function cabeceras() {
+  var h = {};
+  if (TOKEN) h['x-subbot-token'] = TOKEN;
+  var pass = localStorage.getItem('panelPass') || '';
+  if (pass) h['x-panel-pass'] = pass;
+  return h;
+}
+function apiGet(ruta) {
+  return fetch(ruta, { headers: cabeceras() }).then(function (r) { return r.json(); });
+}
+function apiPost(ruta, cuerpo) {
+  var h = cabeceras();
+  h['Content-Type'] = 'application/json';
+  return fetch(ruta, { method: 'POST', headers: h, body: JSON.stringify(cuerpo || {}) }).then(function (r) { return r.json(); });
+}
+function desbloqueado() { return Boolean(me.conectado || me.isAdminGlobal); }
+
+function aplicarBloqueo() {
+  var ok = desbloqueado();
+  document.body.classList.toggle('locked', !ok);
+  document.body.classList.toggle('admin', Boolean(me.isAdminGlobal));
+  var banner = document.getElementById('lockBanner');
+  if (banner) banner.classList.toggle('hidden', ok);
+  var cmdLock = document.getElementById('cmdLock');
+  if (cmdLock) cmdLock.classList.toggle('hidden', ok);
+  var grpLock = document.getElementById('grpLock');
+  if (grpLock) grpLock.classList.toggle('hidden', ok);
+  var cmdCard = document.getElementById('cmdCard');
+  if (cmdCard) cmdCard.classList.toggle('hidden', !ok);
+  var grpCard = document.getElementById('grpCard');
+  if (grpCard) grpCard.classList.toggle('hidden', !ok);
+  var mi = document.getElementById('miSubbotCard');
+  if (mi) mi.classList.toggle('hidden', !me.conectado);
+  var miNum = document.getElementById('miNumero');
+  if (miNum) miNum.textContent = me.numeroCensurado || '--';
+  var scopeWrap = document.getElementById('cmdScopeWrap');
+  if (scopeWrap) scopeWrap.classList.toggle('hidden', !me.isAdminGlobal);
+  var scopeWrap2 = document.getElementById('grpScopeWrap');
+  if (scopeWrap2) scopeWrap2.classList.toggle('hidden', !me.isAdminGlobal);
+  var note = document.getElementById('cmdScopeNote');
+  if (note && !me.isAdminGlobal) {
+    note.textContent = me.conectado
+      ? 'Estás administrando los comandos de TU sub-bot (' + me.numeroCensurado + '). Lo que apagues acá no afecta al bot principal ni a otros sub-bots.'
+      : 'Vinculá y conectá tu Sub-Bot para desbloquear el control de tus comandos.';
+  }
+  var noteG = document.getElementById('grpScopeNote');
+  if (noteG && !me.isAdminGlobal) {
+    noteG.textContent = me.conectado
+      ? 'Se muestran solo los grupos de TU sub-bot (' + me.numeroCensurado + ').'
+      : 'Vinculá y conectá tu Sub-Bot para desbloquear el control de tus grupos.';
+  }
+}
+
+function rutaActual() {
+  var p = location.pathname || '/';
+  return ['/', '/comandos', '/grupos', '/soporte'].indexOf(p) >= 0 ? p : '/';
+}
+function route() {
+  var p = rutaActual();
+  document.querySelectorAll('.nav a').forEach(function (a) { a.classList.toggle('active', a.dataset.route === p); });
+  document.querySelectorAll('.view').forEach(function (v) { v.classList.add('hidden'); });
+  var mapa = { '/': 'view-home', '/comandos': 'view-comandos', '/grupos': 'view-grupos', '/soporte': 'view-soporte' };
+  var id = mapa[p] || 'view-home';
+  var vista = document.getElementById(id);
+  if (vista) vista.classList.remove('hidden');
+  if (p === '/comandos') cargarComandos();
+  if (p === '/grupos') cargarGrupos();
+}
+document.addEventListener('click', function (e) {
+  var a = e.target.closest('a[data-route]');
+  if (a) {
+    e.preventDefault();
+    history.pushState({}, '', a.getAttribute('href'));
+    route();
+  }
+});
+window.addEventListener('popstate', route);
+
+async function refreshMe() {
+  try {
+    var d = await apiGet('/api/me');
+    var antesConectado = me.conectado;
+    me = {
+      autenticado: Boolean(d && d.autenticado),
+      conectado: Boolean(d && d.conectado),
+      numeroCensurado: (d && d.numeroCensurado) || '',
+      isAdminGlobal: Boolean(d && d.isAdminGlobal)
+    };
+    listaAdmin = d && Array.isArray(d.subbots) ? d.subbots : [];
+    pintarScopeSelect();
+    if (TOKEN && !me.autenticado && !me.isAdminGlobal) {
+      TOKEN = '';
+      localStorage.removeItem('subbotToken');
+      setRecoverState('Tu sesión ya no está disponible. Vinculá tu sub-bot de nuevo para desbloquear el panel.');
+    }
+    aplicarBloqueo();
+    actualizarMiSubbot(antesConectado);
+    if (me.conectado) {
+      if (esperaTimer) { clearInterval(esperaTimer); esperaTimer = null; }
+      var st = document.getElementById('pairState');
+      if (st && st.dataset.esperando === '1') {
+        st.textContent = '✅ Sub-bot conectado. Panel desbloqueado.';
+        st.dataset.esperando = '0';
+        toast('✅ Panel desbloqueado');
+      }
+    }
+    return me;
+  } catch (e) {
+    return me;
+  }
+}
+function actualizarMiSubbot(antes) {
+  var badge = document.getElementById('miEstado');
+  if (badge) {
+    badge.className = 'badge ' + (me.conectado ? 'green' : 'yellow');
+    badge.textContent = me.conectado ? '● Conectado' : '◌ Reconectando';
+  }
+  if (antes && !me.conectado && TOKEN) {
+    toast('🔒 Tu sub-bot se desconectó: panel bloqueado');
+  }
+  if (antes !== me.conectado) {
+    if (rutaActual() === '/comandos') cargarComandos();
+    if (rutaActual() === '/grupos') cargarGrupos();
+  }
+}
+
+function formatearUptimeSeg(s) {
+  if (s < 60) return s + 's';
+  var h = Math.floor(s / 3600);
+  var m = Math.floor((s % 3600) / 60);
+  if (h > 0) return h + 'h ' + m + 'm';
+  return m + 'm';
+}
+
+async function cargarStatus() {
+  try {
+    var d = await fetch('/api/status').then(function (r) { return r.json(); });
+    document.getElementById('mBot').textContent = (d.botPrincipal === 'Online' ? 'Online 🟢' : 'Offline 🔴');
     document.getElementById('mSubs').textContent = d.totalSubbots + ' / ' + d.maxSubbots;
     document.getElementById('mUp').textContent = formatearUptimeSeg(d.uptimeSeg);
     document.getElementById('mRam').textContent = d.ramMB + ' MB';
     document.getElementById('subsCount').textContent = d.totalSubbots;
-    const tbody = document.getElementById('subsBody');
-    if(!d.subbots || d.subbots.length===0){ tbody.innerHTML='<tr><td colspan="5" style="color:var(--muted)">Sin sub-bots conectados</td></tr>'; return; }
-    tbody.innerHTML = d.subbots.map(s => {
-      const badge = s.conectado ? '<span class="badge green">● Conectado</span>' : '<span class="badge yellow">◌ Reconectando</span>';
-      const connTime = new Date(s.conectadoDesde).toLocaleTimeString('es-AR');
-      const acciones = isAdmin ? '<button class="btn" data-action="restart" data-idx="'+s.index+'">Reconectar</button> <button class="btn" data-action="stop" data-idx="'+s.index+'">Pausar</button> <button class="btn danger" data-action="delete" data-idx="'+s.index+'">Eliminar</button>' : '';
-      return '<tr><td class="mono">'+s.numero+'</td><td>'+badge+'</td><td>'+connTime+'</td><td class="mono" data-since="'+s.conectadoDesde+'">'+formatearUptimeSeg(s.uptimeSeg)+'</td><td class="admin-only">'+acciones+'</td></tr>';
+    listaSubbots = Array.isArray(d.subbots) ? d.subbots : [];
+    var tbody = document.getElementById('subsBody');
+    if (!listaSubbots.length) {
+      tbody.innerHTML = '<tr><td colspan="5" style="color:var(--muted)">Sin sub-bots conectados</td></tr>';
+      return;
+    }
+    tbody.innerHTML = listaSubbots.map(function (s) {
+      var badge = s.conectado ? '<span class="badge green">● Conectado</span>' : '<span class="badge yellow">◌ Reconectando</span>';
+      var connTime = new Date(s.conectadoDesde).toLocaleTimeString('es-AR');
+      var acciones = me.isAdminGlobal
+        ? '<button class="btn" data-action="restart" data-idx="' + s.index + '">Reconectar</button> <button class="btn" data-action="stop" data-idx="' + s.index + '">Pausar</button> <button class="btn danger" data-action="delete" data-idx="' + s.index + '">Eliminar</button>'
+        : '';
+      return '<tr><td class="mono">' + esc(s.numero) + '</td><td>' + badge + '</td><td>' + connTime + '</td><td class="mono" data-since="' + s.conectadoDesde + '">' + formatearUptimeSeg(s.uptimeSeg) + '</td><td class="admin-only">' + acciones + '</td></tr>';
     }).join('');
-    tbody.querySelectorAll('button[data-action]').forEach(btn=>{
-      btn.addEventListener('click', async ()=>{
-        const action=btn.dataset.action; const idx=btn.dataset.idx; const pass=localStorage.getItem('panelPass')||'';
-        await fetch('/api/session/action',{method:'POST',headers:{'Content-Type':'application/json','x-panel-pass':pass},body:JSON.stringify({action,index:idx,pass})});
-        cargarStatus();
+    tbody.querySelectorAll('button[data-action]').forEach(function (btn) {
+      btn.addEventListener('click', async function () {
+        var action = btn.dataset.action;
+        var idx = btn.dataset.idx;
+        if (action === 'delete' && !confirm('¿Eliminar esa sesión de sub-bot?')) return;
+        btn.disabled = true;
+        var r = await apiPost('/api/session/action', { action: action, index: idx });
+        btn.disabled = false;
+        if (r && r.ok) toast('Acción aplicada');
+        else toast((r && r.error) || 'No se pudo ejecutar');
+        await cargarStatus();
+        await refreshMe();
       });
     });
-  }catch(e){console.error(e);}
+  } catch (e) { console.error(e); }
 }
-async function copiarCodigo(){
-  const box=document.getElementById('codeBox');
-  const code=(box.textContent||'').trim();
-  if(!code || code==='--------' || code==='YA VINCULADO') return;
-  try { await navigator.clipboard.writeText(code); }
-  catch(e){ try { const r=document.createRange(); r.selectNode(box); window.getSelection().removeAllRanges(); window.getSelection().addRange(r); document.execCommand('copy'); window.getSelection().removeAllRanges(); } catch {} }
-  const st=document.getElementById('copyStatus');
-  if(st){ st.textContent='✓ Código copiado'; setTimeout(()=>{ if(st.textContent==='✓ Código copiado') st.textContent=''; },2000); }
+
+function pintarScopeSelect() {
+  var selects = [document.getElementById('cmdScope'), document.getElementById('grpScope')];
+  if (!listaAdmin.length) {
+    selects.forEach(function (sel) { if (sel) sel.innerHTML = '<option value="">Bot Principal</option>'; });
+    return;
+  }
+  selects.forEach(function (sel) {
+    if (!sel) return;
+    var valor = sel.value || scopeAdmin;
+    var opciones = ['<option value="">Bot Principal</option>'];
+    listaAdmin.forEach(function (s) {
+      if (!s.numero) return;
+      opciones.push('<option value="' + esc(s.numero) + '">Sub-Bot +' + esc(s.numero) + (s.conectado ? ' (conectado)' : ' (off)') + '</option>');
+    });
+    sel.innerHTML = opciones.join('');
+    var existe = listaAdmin.some(function (s) { return s.numero === valor; });
+    sel.value = existe ? valor : '';
+    if (!existe) scopeAdmin = '';
+  });
 }
+
+async function copiarCodigo() {
+  var box = document.getElementById('codeBox');
+  var code = (box.textContent || '').trim();
+  if (!code || code === '--------' || code === 'YA VINCULADO') return;
+  try {
+    await navigator.clipboard.writeText(code);
+  } catch (e) {
+    try {
+      var r = document.createRange();
+      r.selectNode(box);
+      window.getSelection().removeAllRanges();
+      window.getSelection().addRange(r);
+      document.execCommand('copy');
+      window.getSelection().removeAllRanges();
+    } catch (err) {}
+  }
+  var st = document.getElementById('copyStatus');
+  if (st) {
+    st.textContent = '✓ Código copiado';
+    setTimeout(function () { if (st.textContent === '✓ Código copiado') st.textContent = ''; }, 2000);
+  }
+}
+function setPairState(texto) {
+  var st = document.getElementById('pairState');
+  if (st) st.textContent = texto;
+}
+function setRecoverState(texto) {
+  var st = document.getElementById('recoverState');
+  if (st) st.textContent = texto;
+}
+
+function iniciarEspera() {
+  if (esperaTimer) clearInterval(esperaTimer);
+  var limite = Date.now() + 3 * 60 * 1000;
+  var st = document.getElementById('pairState');
+  if (st) st.dataset.esperando = '1';
+  esperaTimer = setInterval(async function () {
+    if (Date.now() > limite) {
+      clearInterval(esperaTimer);
+      esperaTimer = null;
+      if (st) st.dataset.esperando = '0';
+      setPairState('El código venció sin vincular. Generá uno nuevo.');
+      return;
+    }
+    await refreshMe();
+    if (me.conectado) {
+      clearInterval(esperaTimer);
+      esperaTimer = null;
+      if (st) st.dataset.esperando = '0';
+      setPairState('✅ Sub-bot conectado. Panel desbloqueado.');
+      cargarStatus();
+    }
+  }, 3000);
+}
+
 document.getElementById('codeBox').addEventListener('click', copiarCodigo);
 document.getElementById('copyCodeBtn').addEventListener('click', copiarCodigo);
-document.getElementById('pairBtn').addEventListener('click', async ()=>{
-  const number=document.getElementById('pairNumber').value.trim();
-  const pass=localStorage.getItem('panelPass')||'';
-  const res=await fetch('/api/pair',{method:'POST',headers:{'Content-Type':'application/json','x-panel-pass':pass},body:JSON.stringify({number,pass})});
-  const d=await res.json();
-  const box=document.getElementById('codeBox');
-  if(d.code){ box.textContent=d.code; box.classList.remove('hidden'); }
-  else if(d.yaVinculado){ box.textContent='YA VINCULADO'; box.classList.remove('hidden'); }
-  else { box.textContent=d.error||'Sin código'; box.classList.remove('hidden'); }
-});
-setInterval(()=>{ document.querySelectorAll('td[data-since]').forEach(td=>{ const since=parseInt(td.dataset.since,10); const seg=Math.floor((Date.now()-since)/1000); td.textContent=formatearUptimeSeg(seg); }); },1000);
 
-async function cargarComandos(){
-  try{
-    const d=await fetch('/api/commands').then(r=>r.json());
-    const disabled=new Set((d.disabled||[]).map(x=>String(x).toLowerCase()));
-    const cmds=Array.isArray(d.commands)?d.commands.map(x=>String(x)): [];
-    const q=(document.getElementById('cmdSearch')?.value||'').toLowerCase();
-    const filtrados=cmds.filter(c=>c.toLowerCase().includes(q)).sort();
-    const cont=document.getElementById('cmdList');
-    cont.innerHTML=filtrados.map(c=>{
-      const name=c.replace(/^#/,'');
-      const isOn=!disabled.has(name.toLowerCase());
-      return '<div class="card"><div class="row" style="justify-content:space-between"><div><strong class="mono">#'+name+'</strong></div><label class="switch"><input type="checkbox" '+(isOn?'checked':'')+' data-cmd="'+name+'" /><span class="slider"></span></label></div></div>';
+document.getElementById('pairBtn').addEventListener('click', async function () {
+  var btn = document.getElementById('pairBtn');
+  var number = (document.getElementById('pairNumber').value || '').replace(/[^0-9]/g, '');
+  if (!/^[0-9]{10,15}$/.test(number)) { toast('Número inválido (usá código de país, sin +)'); return; }
+  btn.disabled = true;
+  setPairState('Generando código...');
+  var d = await apiPost('/api/pair', { number: number });
+  btn.disabled = false;
+  var box = document.getElementById('codeBox');
+  if (d && d.webToken) {
+    TOKEN = d.webToken;
+    localStorage.setItem('subbotToken', TOKEN);
+  }
+  if (d && d.code) {
+    box.textContent = d.code;
+    box.classList.remove('hidden');
+    setPairState('Código generado. En WhatsApp: Dispositivos vinculados → Vincular con número de teléfono.');
+    iniciarEspera();
+  } else if (d && d.yaVinculado) {
+    box.textContent = 'YA VINCULADO';
+    box.classList.remove('hidden');
+    setPairState('El sub-bot ya estaba vinculado: esperando que se conecte...');
+    iniciarEspera();
+  } else {
+    box.textContent = (d && d.error) || 'Sin código';
+    box.classList.remove('hidden');
+    setPairState((d && d.error) || 'No se pudo generar el código');
+  }
+  await refreshMe();
+  await cargarStatus();
+});
+
+document.getElementById('recoverBtn').addEventListener('click', async function () {
+  var number = (document.getElementById('recoverNumber').value || '').replace(/[^0-9]/g, '');
+  if (!/^[0-9]{10,15}$/.test(number)) { toast('Número inválido'); return; }
+  var btn = document.getElementById('recoverBtn');
+  btn.disabled = true;
+  setRecoverState('Pidiendo el código a tu sub-bot...');
+  var d = await apiPost('/api/recover/request', { number: number });
+  btn.disabled = false;
+  if (d && d.ok) {
+    document.getElementById('recoverNumberSave').value = number;
+    document.getElementById('recoverStep2').classList.remove('hidden');
+    document.getElementById('recoverCode').focus();
+    setRecoverState('Te mandamos un código de 6 dígitos por WhatsApp. Vence en 5 minutos.');
+  } else {
+    setRecoverState((d && d.error) || 'No se pudo enviar el código');
+  }
+});
+
+document.getElementById('recoverVerifyBtn').addEventListener('click', async function () {
+  var number = document.getElementById('recoverNumberSave').value;
+  var code = (document.getElementById('recoverCode').value || '').replace(/[^0-9]/g, '');
+  if (code.length !== 6) { toast('El código tiene 6 dígitos'); return; }
+  var d = await apiPost('/api/recover/verify', { number: number, code: code });
+  if (d && d.ok && d.webToken) {
+    TOKEN = d.webToken;
+    localStorage.setItem('subbotToken', TOKEN);
+    setRecoverState('✅ Acceso recuperado.');
+    document.getElementById('recoverStep2').classList.add('hidden');
+    document.getElementById('recoverCode').value = '';
+    await refreshMe();
+    await cargarStatus();
+    toast('✅ Acceso recuperado');
+  } else {
+    setRecoverState((d && d.error) || 'Código incorrecto');
+  }
+});
+
+document.addEventListener('click', async function (e) {
+  var btn = e.target.closest('button[data-mi-action]');
+  if (!btn) return;
+  var action = btn.dataset.miAction;
+  if (action === 'delete' && !confirm('¿Eliminar la sesión de tu sub-bot? Después vas a tener que vincularlo de nuevo.')) return;
+  btn.disabled = true;
+  var r = await apiPost('/api/session/action', { action: action });
+  btn.disabled = false;
+  if (r && r.ok) {
+    toast(action === 'delete' ? 'Sesión eliminada' : 'Listo');
+    if (action === 'delete') {
+      TOKEN = '';
+      localStorage.removeItem('subbotToken');
+      me.conectado = false;
+      aplicarBloqueo();
+    }
+  } else {
+    toast((r && r.error) || 'No se pudo ejecutar');
+  }
+  await refreshMe();
+  await cargarStatus();
+});
+
+async function cargarComandos() {
+  try {
+    var ruta = '/api/commands';
+    if (me.isAdminGlobal && scopeAdmin) ruta += '?scope=' + encodeURIComponent(scopeAdmin);
+    var d = await apiGet(ruta);
+    var disabled = {};
+    (d && d.disabled ? d.disabled : []).forEach(function (c) { disabled[String(c).toLowerCase()] = true; });
+    var cmds = d && Array.isArray(d.commands) ? d.commands.map(String) : [];
+    var ok = desbloqueado();
+    var busq = (document.getElementById('cmdSearch').value || '').toLowerCase();
+    var filtrados = cmds.filter(function (c) { return c.toLowerCase().indexOf(busq) >= 0; }).sort();
+    var cont = document.getElementById('cmdList');
+    if (!filtrados.length) {
+      cont.innerHTML = '<div class="footer-note">Sin comandos para mostrar</div>';
+      return;
+    }
+    cont.innerHTML = filtrados.map(function (c) {
+      var name = c.replace(/^#/, '');
+      var prendido = !disabled[name.toLowerCase()];
+      return '<div class="card"><div class="row" style="justify-content:space-between"><div><strong class="mono">#' + esc(name) + '</strong></div>' +
+        '<label class="switch"><input type="checkbox" ' + (prendido ? 'checked' : '') + (ok ? '' : ' disabled') + ' data-cmd="' + esc(name) + '" /><span class="slider"></span></label></div></div>';
     }).join('');
-    cont.querySelectorAll('input[data-cmd]').forEach(inp=>{
-      inp.addEventListener('change', async ()=>{
-        const cmd=inp.dataset.cmd; const enabled=inp.checked; const pass=localStorage.getItem('panelPass')||'';
-        await fetch('/api/commands/toggle',{method:'POST',headers:{'Content-Type':'application/json','x-panel-pass':pass},body:JSON.stringify({command:cmd,enabled,pass})});
+    cont.querySelectorAll('input[data-cmd]').forEach(function (inp) {
+      inp.addEventListener('change', async function () {
+        inp.disabled = true;
+        var cuerpo = { command: inp.dataset.cmd, enabled: inp.checked };
+        if (me.isAdminGlobal && scopeAdmin) cuerpo.numero = scopeAdmin;
+        var r = await apiPost('/api/commands/toggle', cuerpo);
+        inp.disabled = false;
+        if (!r || !r.ok) {
+          inp.checked = !inp.checked;
+          toast((r && r.error) || 'No se pudo guardar');
+        }
       });
     });
-  }catch(e){console.error(e);}
+  } catch (e) { console.error(e); }
 }
-async function cargarGrupos(){
-  try{
-    const d=await fetch('/api/groups').then(r=>r.json());
-    const tbody=document.getElementById('groupsBody');
-    if(!d.grupos||d.grupos.length===0){ tbody.innerHTML='<tr><td colspan="5" style="color:var(--muted)">Sin grupos o bot no conectado</td></tr>'; return; }
-    const q=(document.getElementById('groupSearch').value||'').toLowerCase();
-    const filtrados=d.grupos.filter(g=>(g.subject||'').toLowerCase().includes(q)||(g.id||'').toLowerCase().includes(q));
-    tbody.innerHTML=filtrados.map(g=>{
-      const checked=!g.botOff?'checked':'';
-      const toggle=isAdmin?'<label class="switch"><input type="checkbox" '+checked+' data-gid="'+g.id+'" /><span class="slider"></span></label>':'<span style="color:var(--muted)">—</span>';
-      return '<tr><td>'+g.subject+'</td><td class="mono" style="font-size:11px">'+g.id+'</td><td>'+g.size+'</td><td>'+(g.botOff?'<span class="badge red">Pausado</span>':'<span class="badge green">Activo</span>')+'</td><td class="admin-only">'+toggle+'</td></tr>';
+
+async function cargarGrupos() {
+  try {
+    var ruta = '/api/groups';
+    if (me.isAdminGlobal && scopeAdmin) ruta += '?scope=' + encodeURIComponent(scopeAdmin);
+    var d = await apiGet(ruta);
+    var tbody = document.getElementById('groupsBody');
+    if (d && d.locked) {
+      tbody.innerHTML = '<tr><td colspan="5" style="color:var(--muted)">🔒 Panel bloqueado</td></tr>';
+      return;
+    }
+    if (!d || !d.grupos || !d.grupos.length) {
+      tbody.innerHTML = '<tr><td colspan="5" style="color:var(--muted)">Sin grupos o sub-bot no conectado</td></tr>';
+      return;
+    }
+    var q = (document.getElementById('groupSearch').value || '').toLowerCase();
+    var ok = desbloqueado();
+    var filtrados = d.grupos.filter(function (g) {
+      return (g.subject || '').toLowerCase().indexOf(q) >= 0 || (g.id || '').toLowerCase().indexOf(q) >= 0;
+    });
+    tbody.innerHTML = filtrados.map(function (g) {
+      var checked = g.botOff ? '' : 'checked';
+      var toggle = '<label class="switch"><input type="checkbox" ' + checked + (ok ? '' : ' disabled') + ' data-gid="' + esc(g.id) + '" /><span class="slider"></span></label>';
+      return '<tr><td>' + esc(g.subject) + '</td><td class="mono" style="font-size:11px">' + esc(g.id) + '</td><td>' + g.size + '</td><td>' +
+        (g.botOff ? '<span class="badge red">Pausado</span>' : '<span class="badge green">Activo</span>') + '</td><td>' + toggle + '</td></tr>';
     }).join('');
-    tbody.querySelectorAll('input[data-gid]').forEach(inp=>{
-      inp.addEventListener('change', async ()=>{
-        const gid=inp.dataset.gid; const enabled=inp.checked; const pass=localStorage.getItem('panelPass')||'';
-        await fetch('/api/groups/toggle',{method:'POST',headers:{'Content-Type':'application/json','x-panel-pass':pass},body:JSON.stringify({groupId:gid,enabled,pass})});
-        cargarGrupos();
+    tbody.querySelectorAll('input[data-gid]').forEach(function (inp) {
+      inp.addEventListener('change', async function () {
+        inp.disabled = true;
+        var cuerpo = { groupId: inp.dataset.gid, enabled: inp.checked };
+        if (me.isAdminGlobal && scopeAdmin) cuerpo.numero = scopeAdmin;
+        var r = await apiPost('/api/groups/toggle', cuerpo);
+        inp.disabled = false;
+        if (!r || !r.ok) {
+          inp.checked = !inp.checked;
+          toast((r && r.error) || 'No se pudo guardar');
+        } else {
+          cargarGrupos();
+        }
       });
     });
-  }catch(e){console.error(e);}
+  } catch (e) { console.error(e); }
 }
+
 document.getElementById('groupSearch').addEventListener('input', cargarGrupos);
-const cmdSearchEl=document.getElementById('cmdSearch'); if(cmdSearchEl) cmdSearchEl.addEventListener('input', cargarComandos);
-route();
-cargarStatus();
-setInterval(cargarStatus, 5000);
+document.getElementById('cmdSearch').addEventListener('input', cargarComandos);
+['cmdScope', 'grpScope'].forEach(function (id) {
+  var el = document.getElementById(id);
+  if (!el) return;
+  el.addEventListener('change', function () {
+    scopeAdmin = el.value || '';
+    var otro = document.getElementById(id === 'cmdScope' ? 'grpScope' : 'cmdScope');
+    if (otro) otro.value = scopeAdmin;
+    if (rutaActual() === '/comandos') cargarComandos();
+    if (rutaActual() === '/grupos') cargarGrupos();
+  });
+});
+
+document.getElementById('adminBtn').addEventListener('click', function () {
+  if (me.isAdminGlobal) {
+    if (confirm('¿Cerrar sesión admin?')) {
+      localStorage.removeItem('panelAdmin');
+      localStorage.removeItem('panelPass');
+      refreshMe();
+      toast('Sesión admin cerrada');
+    }
+    return;
+  }
+  var modal = document.getElementById('adminModal');
+  document.getElementById('adminError').textContent = '';
+  modal.style.display = 'flex';
+  document.getElementById('adminPass').focus();
+});
+document.getElementById('adminCancel').addEventListener('click', function () {
+  document.getElementById('adminModal').style.display = 'none';
+});
+document.getElementById('adminOk').addEventListener('click', async function () {
+  var pass = document.getElementById('adminPass').value;
+  var h = { 'x-panel-pass': pass };
+  if (TOKEN) h['x-subbot-token'] = TOKEN;
+  try {
+    var d = await fetch('/api/me', { headers: h }).then(function (r) { return r.json(); });
+    if (d && d.isAdminGlobal) {
+      localStorage.setItem('panelPass', pass);
+      localStorage.setItem('panelAdmin', '1');
+      document.getElementById('adminModal').style.display = 'none';
+      document.getElementById('adminPass').value = '';
+      await refreshMe();
+      await cargarStatus();
+      toast('Sesión admin iniciada');
+    } else {
+      document.getElementById('adminError').textContent = 'Clave incorrecta';
+    }
+  } catch (e) {
+    document.getElementById('adminError').textContent = 'No se pudo validar la clave';
+  }
+});
+
+setInterval(function () {
+  document.querySelectorAll('td[data-since]').forEach(function (td) {
+    var since = parseInt(td.dataset.since, 10);
+    if (!since) return;
+    td.textContent = formatearUptimeSeg(Math.floor((Date.now() - since) / 1000));
+  });
+}, 1000);
+
+(async function iniciar() {
+  await refreshMe();
+  route();
+  await cargarStatus();
+  setInterval(async function () {
+    await refreshMe();
+    await cargarStatus();
+  }, 5000);
+})();
 </script>
 </body>
-</html>`;
+</html>`
 
 export function iniciarPanelWeb(sockProvider, comandosProvider) {
   getSockFn = sockProvider
@@ -611,7 +1417,9 @@ export function iniciarPanelWeb(sockProvider, comandosProvider) {
   const port = Number(process.env.SERVER_PORT || 3019)
   servidor = http.createServer((req, res) => {
     manejarRequest(req, res).catch((error) => {
-      try { responder(res, 500, { ok: false, error: String(error?.message || error) }) } catch {}
+      try {
+        responder(res, 500, { ok: false, error: String(error?.message || error) })
+      } catch {}
     })
   })
   servidor.listen(port, "0.0.0.0", () => {
