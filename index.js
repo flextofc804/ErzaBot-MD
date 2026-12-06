@@ -14,6 +14,7 @@ import { obtenerDB, guardarDB } from "./lib/db.js"
 import { envolverEnvioCanal } from "./lib/canal.js"
 import { cargarComandos, procesarMensaje, comandosDisponibles } from "./lib/handler.js"
 import subbots from "./lib/subbotManager.js"
+import { iniciarPanelWeb } from "./web/panel.js"
 import { logArranque, logEvento, logError, logSistema } from "./lib/logger.js"
 import { registrarEventosGrupo } from "./lib/eventos-grupo.js"
 
@@ -296,6 +297,7 @@ async function arrancar() {
   // (1 cada 1.5s) mientras el bot principal se conecta.
   subbots.autoarrancar().catch((error) => logError("SUB-BOTS", error, "autoarranque"))
   await iniciarPrincipal()
+  iniciarPanelWeb(() => sockPrincipal)
 }
 
 arrancar().catch((error) => {
