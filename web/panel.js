@@ -12,6 +12,7 @@ const STATE_FILE = path.join(WEB_DIR, "panel-state.json")
 const PANEL_PASS = "erza-2026"
 const MAX_SUBBOTS = 30
 let getSockFn = () => null
+let getComandosFn = () => []
 let servidor = null
 let inicioMs = Date.now()
 
@@ -118,9 +119,10 @@ async function apiStatus(req, res) {
   const lista = subbots.listar()
   const conectados = subbots.conectados()
   const ahora = Date.now()
-  const subbotsPublicos = lista.map((e) => {
+  const subbotsPublicos = lista.map((e, idx) => {
     const desde = e.desde || ahora
     return {
+      index: idx,
       numero: mascararNumero(e.numero),
       estado: e.conectado ? "Conectado" : "Reconectando",
       conectado: Boolean(e.conectado),
@@ -183,7 +185,8 @@ async function apiSessionAction(req, res) {
     return
   }
   const action = String(body.action || "").toLowerCase()
-  const id = String(body.indexOId || body.id || body.numero || "").replace(/[^0-9]/g, "")
+  const item = subbots.listar()[Number(body.index)]
+  const id = String(item?.numero || body.numero || "").replace(/[^0-9]/g, "")
   if (!/^\d{10,15}$/.test(id)) {
     responder(res, 400, { ok: false, error: "ID/número inválido" })
     return
@@ -214,7 +217,7 @@ async function apiCommandsGet(req, res) {
     sincronizarEstadoADb()
     const db = obtenerDB()
     const disabled = Array.isArray(db.settings.comandosOff) ? db.settings.comandosOff : []
-    responder(res, 200, { commands: [], disabled })
+    responder(res, 200, { commands: (typeof getComandosFn === "function" ? getComandosFn() : []), disabled })
   } catch (error) {
     responder(res, 500, { ok: false, error: String(error?.message || error) })
   }
@@ -424,6 +427,10 @@ body.admin .admin-block{display:block}
         <button class="btn primary" id="pairBtn">Generar Código ⚡</button>
       </div>
       <div id="codeBox" class="codebox hidden">--------</div>
+      <div class="row" style="margin:8px 0">
+        <button class="btn" id="copyCodeBtn">Copiar Código 📋</button>
+        <span id="copyStatus" class="footer-note"></span>
+      </div>
       <div class="footer-note">Guía rápida: 1) Ingresá el número con código de país. 2) Tocá Generar Código. 3) En WhatsApp: Dispositivos vinculados → Vincular con número de teléfono → pegá el código de 8 dígitos.</div>
     </div>
     <div class="spacer"></div>
@@ -440,6 +447,8 @@ body.admin .admin-block{display:block}
     <div class="card">
       <h3>▸ Gestor de Comandos On/Off (Global)</h3>
       <div class="footer-note">Prendé o apagá comandos del bot en tiempo real. Cuando un comando está apagado, si alguien lo usa en WhatsApp, el bot no responde nada (silencio total).</div>
+      <div class="spacer"></div>
+      <input id="cmdSearch" class="input search" placeholder="Buscar comando..." />
       <div class="spacer"></div>
       <div id="cmdList" class="grid grid-2"></div>
     </div>
@@ -508,18 +517,29 @@ async function cargarStatus(){
     tbody.innerHTML = d.subbots.map(s => {
       const badge = s.conectado ? '<span class="badge green">● Conectado</span>' : '<span class="badge yellow">◌ Reconectando</span>';
       const connTime = new Date(s.conectadoDesde).toLocaleTimeString('es-AR');
-      const acciones = isAdmin ? '<button class="btn" data-action="restart" data-id="'+s.numero+'">Reconectar</button> <button class="btn" data-action="stop" data-id="'+s.numero+'">Pausar</button> <button class="btn danger" data-action="delete" data-id="'+s.numero+'">Eliminar</button>' : '';
+      const acciones = isAdmin ? '<button class="btn" data-action="restart" data-idx="'+s.index+'">Reconectar</button> <button class="btn" data-action="stop" data-idx="'+s.index+'">Pausar</button> <button class="btn danger" data-action="delete" data-idx="'+s.index+'">Eliminar</button>' : '';
       return '<tr><td class="mono">'+s.numero+'</td><td>'+badge+'</td><td>'+connTime+'</td><td class="mono" data-since="'+s.conectadoDesde+'">'+formatearUptimeSeg(s.uptimeSeg)+'</td><td class="admin-only">'+acciones+'</td></tr>';
     }).join('');
     tbody.querySelectorAll('button[data-action]').forEach(btn=>{
       btn.addEventListener('click', async ()=>{
-        const action=btn.dataset.action; const id=btn.dataset.id; const pass=localStorage.getItem('panelPass')||'';
-        await fetch('/api/session/action',{method:'POST',headers:{'Content-Type':'application/json','x-panel-pass':pass},body:JSON.stringify({action,indexOId:id,pass})});
+        const action=btn.dataset.action; const idx=btn.dataset.idx; const pass=localStorage.getItem('panelPass')||'';
+        await fetch('/api/session/action',{method:'POST',headers:{'Content-Type':'application/json','x-panel-pass':pass},body:JSON.stringify({action,index:idx,pass})});
         cargarStatus();
       });
     });
   }catch(e){console.error(e);}
 }
+async function copiarCodigo(){
+  const box=document.getElementById('codeBox');
+  const code=(box.textContent||'').trim();
+  if(!code || code==='--------' || code==='YA VINCULADO') return;
+  try { await navigator.clipboard.writeText(code); }
+  catch(e){ try { const r=document.createRange(); r.selectNode(box); window.getSelection().removeAllRanges(); window.getSelection().addRange(r); document.execCommand('copy'); window.getSelection().removeAllRanges(); } catch {} }
+  const st=document.getElementById('copyStatus');
+  if(st){ st.textContent='✓ Código copiado'; setTimeout(()=>{ if(st.textContent==='✓ Código copiado') st.textContent=''; },2000); }
+}
+document.getElementById('codeBox').addEventListener('click', copiarCodigo);
+document.getElementById('copyCodeBtn').addEventListener('click', copiarCodigo);
 document.getElementById('pairBtn').addEventListener('click', async ()=>{
   const number=document.getElementById('pairNumber').value.trim();
   const pass=localStorage.getItem('panelPass')||'';
@@ -532,16 +552,18 @@ document.getElementById('pairBtn').addEventListener('click', async ()=>{
 });
 setInterval(()=>{ document.querySelectorAll('td[data-since]').forEach(td=>{ const since=parseInt(td.dataset.since,10); const seg=Math.floor((Date.now()-since)/1000); td.textContent=formatearUptimeSeg(seg); }); },1000);
 
-const COMANDOS_BASE = ['#play','#tiktok','#ig','#s','#hd','#ia','#juegos','#sticker','#menu','#ping'];
 async function cargarComandos(){
   try{
     const d=await fetch('/api/commands').then(r=>r.json());
     const disabled=new Set((d.disabled||[]).map(x=>String(x).toLowerCase()));
+    const cmds=Array.isArray(d.commands)?d.commands.map(x=>String(x)): [];
+    const q=(document.getElementById('cmdSearch')?.value||'').toLowerCase();
+    const filtrados=cmds.filter(c=>c.toLowerCase().includes(q)).sort();
     const cont=document.getElementById('cmdList');
-    cont.innerHTML=COMANDOS_BASE.map(c=>{
+    cont.innerHTML=filtrados.map(c=>{
       const name=c.replace(/^#/,'');
-      const isOn=!disabled.has(name);
-      return '<div class="card"><div class="row" style="justify-content:space-between"><div><strong class="mono">'+c+'</strong></div><label class="switch"><input type="checkbox" '+(isOn?'checked':'')+' data-cmd="'+name+'" /><span class="slider"></span></label></div></div>';
+      const isOn=!disabled.has(name.toLowerCase());
+      return '<div class="card"><div class="row" style="justify-content:space-between"><div><strong class="mono">#'+name+'</strong></div><label class="switch"><input type="checkbox" '+(isOn?'checked':'')+' data-cmd="'+name+'" /><span class="slider"></span></label></div></div>';
     }).join('');
     cont.querySelectorAll('input[data-cmd]').forEach(inp=>{
       inp.addEventListener('change', async ()=>{
@@ -573,6 +595,7 @@ async function cargarGrupos(){
   }catch(e){console.error(e);}
 }
 document.getElementById('groupSearch').addEventListener('input', cargarGrupos);
+const cmdSearchEl=document.getElementById('cmdSearch'); if(cmdSearchEl) cmdSearchEl.addEventListener('input', cargarComandos);
 route();
 cargarStatus();
 setInterval(cargarStatus, 5000);
@@ -580,8 +603,9 @@ setInterval(cargarStatus, 5000);
 </body>
 </html>`;
 
-export function iniciarPanelWeb(sockProvider) {
+export function iniciarPanelWeb(sockProvider, comandosProvider) {
   getSockFn = sockProvider
+  if (typeof comandosProvider === "function") getComandosFn = comandosProvider
   sincronizarEstadoADb()
   if (servidor) return servidor
   const port = Number(process.env.SERVER_PORT || 3019)

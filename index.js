@@ -297,7 +297,7 @@ async function arrancar() {
   // (1 cada 1.5s) mientras el bot principal se conecta.
   subbots.autoarrancar().catch((error) => logError("SUB-BOTS", error, "autoarranque"))
   await iniciarPrincipal()
-  iniciarPanelWeb(() => sockPrincipal)
+  iniciarPanelWeb(() => sockPrincipal, comandosDisponibles)
 }
 
 arrancar().catch((error) => {

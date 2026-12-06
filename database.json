@@ -3,10 +3,17 @@
   "gacha": {},
   "profiles": {},
   "warns": {},
-  "settings": {},
+  "levels": {},
+  "stickers": {},
+  "uno": {},
   "groups": {},
   "subbots": {},
-  "stickers": {},
-  "levels": {},
-  "uno": {}
+  "settings": {
+    "owners": [],
+    "modoPrivado": false,
+    "comandosOff": [],
+    "subbotsAvisados": [],
+    "avisoPrivado": {},
+    "mapLid": {}
+  }
 }
