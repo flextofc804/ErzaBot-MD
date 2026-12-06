@@ -1,5 +1,6 @@
 import { panel } from "../../lib/handler.js"
 import { ajustesGrupo, estadoInstancia, apagarGrupoInstancia } from "../../lib/db.js"
+import { instanciaPausada, pausarInstancia } from "../../lib/panelState.js"
 
 export default {
   command: ["bot", "grupo"],
@@ -19,8 +20,28 @@ export default {
     const accion = String(args[0] || "").toLowerCase()
 
     if (["on", "activar", "encender", "1"].includes(accion)) {
+      // Una instancia PAUSADA (panel o .pausarbot) se despierta con .bot on:
+      // es la excepción que deja pasar el handler. La sesión guardada se
+      // reutiliza intacta, sin volver a vincular con código.
+      const pausada = instanciaPausada(numeroBot)
+      if (pausada) {
+        if (numeroBot) {
+          try {
+            await ctx.subbotManager?.prender?.(numeroBot)
+          } catch {}
+        } else {
+          pausarInstancia("principal", false)
+        }
+      }
       if (!apagado) {
-        await m.reply(panel("BOT ENCENDIDO", "> El bot ya estaba activo en este grupo ✅"))
+        await m.reply(
+          panel(
+            "BOT ENCENDIDO",
+            pausada
+              ? "> El bot volvió a encenderse ✅\n> La sesión no se tocó: sigue vinculado."
+              : "> El bot ya estaba activo en este grupo ✅"
+          )
+        )
         return
       }
       apagarGrupoInstancia(numeroBot, m.chat, false)
@@ -54,6 +75,7 @@ export default {
         [
           `> Grupo: ${m.groupName}`,
           `> Estado: ${apagado ? "*APAGADO* ⏸️" : "*ENCENDIDO* ✅"}`,
+          `> Pausa general: ${instanciaPausada(numeroBot) ? "*PAUSADO* ⏸️" : "*ACTIVO* ✅"}`,
           `> Anti-link: ${ajustes.antilink ? "*ACTIVADO* 🔗🚫" : "*DESACTIVADO* 🔗✅"}`,
           `> Solo admins: ${ajustes.onlyadmin ? "*ACTIVADO* 🛡️" : "*DESACTIVADO* ✅"}`,
           "",

@@ -135,6 +135,8 @@ const subbotGestor = {
     rpc("crear", [numero, { jid: opciones.jid || RESPUESTA_JID, modoQr: Boolean(opciones.modoQr) }]),
   eliminar: (numero) => rpc("eliminar", [numero]),
   detener: (numero) => rpc("detener", [numero]),
+  pausar: (numero) => rpc("pausar", [numero]),
+  prender: (numero) => rpc("prender", [numero]),
   existeSesion: (numero) => existeSesionLocal(numero),
   obtener: (numero) => snapshotSubbots.get(soloDigitos(numero)) || null,
   listar: () =>

@@ -17,12 +17,17 @@ import {
   apagarComandoInstancia,
   apagarGrupoInstancia
 } from "../lib/db.js"
+import {
+  instanciaPausada,
+  pausarInstancia,
+  estadoInstanciaPanel,
+  guardarInterruptores
+} from "../lib/panelState.js"
 import subbots from "../lib/subbotManager.js"
 
 const __filename = fileURLToPath(import.meta.url)
 const RAIZ = path.dirname(path.dirname(__filename))
 const WEB_DIR = path.join(RAIZ, "web")
-const STATE_FILE = path.join(WEB_DIR, "panel-state.json")
 const PANEL_PASS = "erza-2026"
 const MAX_SUBBOTS = 30
 const TTL_RECUPERACION_MS = 5 * 60 * 1000
@@ -134,7 +139,14 @@ function numeroDeToken(req, body) {
 //   { tipo: null }         -> sin acceso (panel bloqueado)
 function resolverScope(req, body = {}, urlObj = null) {
   const admin = esAdmin(req, body)
-  const pedido = normalizarNumero(urlObj ? urlObj.searchParams.get("scope") || "" : (body && (body.scope || body.numero)) || "")
+  let pedido = normalizarNumero(
+    urlObj ? urlObj.searchParams.get("scope") || "" : (body && (body.scope || body.numero)) || ""
+  )
+  // Compatibilidad con la tabla en vivo: manda el índice de subbots.listar().
+  if (admin && !pedido && body && body.index !== undefined && body.index !== null && body.index !== "") {
+    const item = subbots.listar()[Number(body.index)]
+    pedido = normalizarNumero(item?.numero || "")
+  }
   if (admin) {
     if (esNumeroValido(pedido)) {
       const vivo = estadoEnVivo(pedido)
@@ -157,40 +169,20 @@ function resolverScope(req, body = {}, urlObj = null) {
 
 const MENSAJE_BLOQUEO = "🔒 Vinculá y conectá tu Sub-Bot para desbloquear el control de tus comandos, grupos y sesión."
 
-// ---------- persistencia legacy del panel (solo bot principal) ----------
-function cargarEstado() {
+// ---------- estado compartido (web/panel-state.json) ----------
+// La pausa del Bot Principal, la de cada sub-bot y los interruptores por
+// instancia viven en ese archivo, que también leen los procesos de WhatsApp.
+// Acá solo se migra una vez lo que quedó apagado en database.json antes de
+// que existiera el archivo, para no perder configuraciones previas.
+function migrarEstadoPanel() {
   try {
-    if (!fs.existsSync(STATE_FILE)) return { comandosOff: [], gruposOff: {} }
-    const raw = JSON.parse(fs.readFileSync(STATE_FILE, "utf8"))
-    return {
-      comandosOff: Array.isArray(raw?.comandosOff) ? raw.comandosOff.map((c) => String(c).toLowerCase()) : [],
-      gruposOff: raw?.gruposOff && typeof raw.gruposOff === "object" ? raw.gruposOff : {}
+    const ids = ["principal", ...Object.keys(obtenerDB().subbots || {})]
+    for (const id of ids) {
+      const panel = estadoInstanciaPanel(id)
+      if (panel.tieneComandos && panel.tieneGrupos) continue
+      const estado = estadoInstancia(id)
+      guardarInterruptores(id, { comandosOff: estado.comandosOff, gruposOff: estado.gruposOff })
     }
-  } catch {
-    return { comandosOff: [], gruposOff: {} }
-  }
-}
-
-function guardarEstado(estado) {
-  try {
-    fs.mkdirSync(WEB_DIR, { recursive: true })
-    fs.writeFileSync(STATE_FILE, JSON.stringify(estado, null, 2), "utf8")
-  } catch {}
-}
-
-function sincronizarEstadoADb() {
-  const estado = cargarEstado()
-  try {
-    const db = obtenerDB()
-    if (!Array.isArray(db.settings.comandosOff)) db.settings.comandosOff = []
-    const set = new Set(db.settings.comandosOff.map((c) => String(c).toLowerCase()))
-    for (const c of estado.comandosOff) set.add(c)
-    db.settings.comandosOff = [...set]
-    for (const [gid, off] of Object.entries(estado.gruposOff)) {
-      const g = ajustesGrupo(gid)
-      g.botOff = Boolean(off)
-    }
-    guardarDB()
   } catch {}
 }
 
@@ -212,12 +204,14 @@ async function apiStatus(req, res) {
       numero: mascararNumero(e.numero),
       estado: e.conectado ? "Conectado" : "Reconectando",
       conectado: Boolean(e.conectado),
+      pausado: Boolean(e.pausado),
       conectadoDesde: desde,
       uptimeSeg: Math.floor((ahora - desde) / 1000)
     }
   })
   responder(res, 200, {
     botPrincipal: botPrincipalOnline ? "Online" : "Offline",
+    botPrincipalPausado: instanciaPausada("principal"),
     totalSubbots: conectados,
     totalSesiones: lista.length,
     maxSubbots: MAX_SUBBOTS,
@@ -238,7 +232,11 @@ async function apiMe(req, res) {
     autenticado,
     conectado: Boolean(autenticado && vivo.conectado),
     numeroCensurado: numero ? mascararNumero(numero) : "",
-    isAdminGlobal: admin
+    isAdminGlobal: admin,
+    // Pausa reversible: el bot queda en silencio pero conserva su sesión.
+    pausado: Boolean(numero && instanciaPausada(numero)),
+    sesionGuardada: Boolean(numero && subbots.sesionRegistrada(numero)),
+    principalPausado: instanciaPausada("principal")
   }
   // El dueño global necesita los números reales para elegir qué sub-bot
   // administra. Sin la clave, el panel nunca los recibe (solo censurados).
@@ -258,7 +256,11 @@ async function apiMe(req, res) {
         if (!clave || porNumero.has(clave)) continue
         porNumero.set(clave, { numero: clave, conectado: false })
       }
-      respuesta.subbots = [...porNumero.values()].map((s, index) => ({ index, ...s }))
+      respuesta.subbots = [...porNumero.values()].map((s, index) => ({
+        index,
+        ...s,
+        pausado: instanciaPausada(s.numero)
+      }))
     } catch {
       respuesta.subbots = []
     }
@@ -392,24 +394,73 @@ async function apiRecoverVerify(req, res) {
   }
 }
 
+// Pausar / Encender SIN borrar la sesión (Bot Principal o cualquier sub-bot).
+// El dueño de un sub-bot puede encenderlo aunque esté pausado/desconectado:
+// ese es justo el estado del que hay que sacarlo.
+async function apiControlToggle(req, res) {
+  const body = await leerBody(req)
+  const scope = resolverScope(req, body)
+  if (!scope.tipo) {
+    responder(res, 401, { ok: false, error: MENSAJE_BLOQUEO })
+    return
+  }
+  const accion = String(body.action || "").toLowerCase()
+  const pausar = accion === "pause" || accion === "pausar" || accion === "stop"
+  const encender = accion === "resume" || accion === "encender" || accion === "start" || accion === "prender"
+  if (!pausar && !encender) {
+    responder(res, 400, { ok: false, error: "Acción desconocida" })
+    return
+  }
+
+  // Un índice que ya no existe no debe terminar pausando al principal.
+  if (scope.tipo === "principal" && body.index !== undefined && body.index !== null && body.index !== "") {
+    responder(res, 400, { ok: false, error: "Sub-bot no encontrado" })
+    return
+  }
+
+  // Solo el admin global llega acá con scope "principal".
+  if (scope.tipo === "principal") {
+    pausarInstancia("principal", pausar)
+    responder(res, 200, { ok: true, scope: "principal", pausado: pausar })
+    return
+  }
+
+  try {
+    const resultado = pausar ? await subbots.pausar(scope.numero) : await subbots.prender(scope.numero)
+    responder(res, 200, {
+      ok: true,
+      scope: mascararNumero(scope.numero),
+      pausado: pausar,
+      resultado
+    })
+  } catch (error) {
+    responder(res, 400, { ok: false, error: String(error?.message || error) })
+  }
+}
+
 async function apiSessionAction(req, res) {
   const body = await leerBody(req)
   const scope = resolverScope(req, body)
   const action = String(body.action || "").toLowerCase()
   const esEliminar = action === "delete" || action === "eliminar"
-  const esPausar = action === "stop" || action === "pausar" || action === "detener"
+  const esPausar = action === "stop" || action === "pausar" || action === "detener" || action === "pause"
+  const esEncender =
+    action === "start" || action === "encender" || action === "resume" || action === "prender"
   const esReconectar = action === "restart" || action === "reconectar"
 
   let numero = ""
   if (scope.tipo === "subbot") {
-    if (!scope.admin && !scope.conectado) {
+    // Encender o eliminar tienen que funcionar aunque el sub-bot esté pausado
+    // o desconectado (si no, el dueño no podría reactivarlo nunca).
+    if (!scope.admin && !scope.conectado && !esEncender && !esEliminar && !esReconectar) {
       responder(res, 401, { ok: false, error: MENSAJE_BLOQUEO })
       return
     }
     numero = scope.numero
   } else if (scope.tipo === "principal" && scope.admin) {
-    const item = subbots.listar()[Number(body.index)]
-    numero = normalizarNumero(item?.numero || body.numero)
+    const pedido = normalizarNumero(body.numero)
+    const item = pedido ? null : subbots.listar()[Number(body.index)]
+    numero = normalizarNumero(item?.numero || pedido)
   } else {
     responder(res, 401, { ok: false, error: MENSAJE_BLOQUEO })
     return
@@ -426,8 +477,12 @@ async function apiSessionAction(req, res) {
       const r = await subbots.eliminar(numero)
       responder(res, 200, { ok: true, resultado: r })
     } else if (esPausar) {
-      const r = await subbots.detener(numero)
-      responder(res, 200, { ok: true, resultado: r })
+      // Pausa persistente: conserva la sesión y el watchdog no la revive.
+      const r = await subbots.pausar(numero)
+      responder(res, 200, { ok: true, resultado: r, pausado: true })
+    } else if (esEncender) {
+      const r = await subbots.prender(numero)
+      responder(res, 200, { ok: true, resultado: r, pausado: false })
     } else if (esReconectar) {
       try {
         await subbots.detener(numero)
@@ -459,13 +514,10 @@ async function apiCommandsGet(req, res, urlObj) {
       return
     }
     if (scope.tipo === "principal") {
-      sincronizarEstadoADb()
-      const db = obtenerDB()
-      const propios = estadoInstancia("principal").comandosOff
-      const globales = Array.isArray(db.settings.comandosOff) ? db.settings.comandosOff.map((c) => String(c).toLowerCase()) : []
+      migrarEstadoPanel()
       responder(res, 200, {
         commands: comandos,
-        disabled: [...new Set([...globales, ...propios])],
+        disabled: estadoInstancia("principal").comandosOff,
         scope: { tipo: "principal", numero: "" },
         locked: false
       })
@@ -513,12 +565,8 @@ async function apiCommandsToggle(req, res) {
       responder(res, 200, { ok: true, command: comando, enabled, scope: mascararNumero(scope.numero) })
       return
     }
-    // Bot principal: db.instancias["principal"] (espeja settings.comandosOff).
+    // Bot principal: panel-state.json["principal"] (espeja settings.comandosOff).
     apagarComandoInstancia("principal", comando, !enabled)
-    const db = obtenerDB()
-    const estado = cargarEstado()
-    estado.comandosOff = Array.isArray(db.settings.comandosOff) ? db.settings.comandosOff : []
-    guardarEstado(estado)
     responder(res, 200, { ok: true, command: comando, enabled, scope: "principal" })
   } catch (error) {
     responder(res, 500, { ok: false, error: String(error?.message || error) })
@@ -538,7 +586,7 @@ async function apiGroupsGet(req, res, urlObj) {
         responder(res, 503, { ok: false, error: "Bot principal no conectado", locked: false })
         return
       }
-      sincronizarEstadoADb()
+      migrarEstadoPanel()
       const participando = await sock.groupFetchAllParticipating()
       const db = obtenerDB()
       const silenciados = estadoInstancia("principal").gruposOff
@@ -612,12 +660,8 @@ async function apiGroupsToggle(req, res) {
       responder(res, 200, { ok: true, groupId, enabled, scope: mascararNumero(scope.numero) })
       return
     }
-    // Bot principal: db.instancias["principal"] (espeja groups[jid].botOff).
+    // Bot principal: panel-state.json["principal"] (espeja groups[jid].botOff).
     apagarGrupoInstancia("principal", groupId, !enabled)
-    const estado = cargarEstado()
-    if (!estado.gruposOff || typeof estado.gruposOff !== "object") estado.gruposOff = {}
-    estado.gruposOff[groupId] = !enabled
-    guardarEstado(estado)
     responder(res, 200, { ok: true, groupId, enabled, scope: "principal" })
   } catch (error) {
     responder(res, 500, { ok: false, error: String(error?.message || error) })
@@ -643,6 +687,7 @@ async function manejarRequest(req, res) {
   if (pathname === "/api/recover/request" && req.method === "POST") return apiRecoverRequest(req, res)
   if (pathname === "/api/recover/verify" && req.method === "POST") return apiRecoverVerify(req, res)
   if (pathname === "/api/session/action" && req.method === "POST") return apiSessionAction(req, res)
+  if (pathname === "/api/control" && req.method === "POST") return apiControlToggle(req, res)
   if (pathname === "/api/commands" && req.method === "GET") return apiCommandsGet(req, res, urlObj)
   if (pathname === "/api/commands/toggle" && req.method === "POST") return apiCommandsToggle(req, res)
   if (pathname === "/api/groups" && req.method === "GET") return apiGroupsGet(req, res, urlObj)
@@ -756,11 +801,31 @@ body.admin .admin-block{display:block}
     </div>
     <div class="spacer"></div>
 
+    <div class="card admin-block hidden" id="masterCard">
+      <h3>▸ Control Maestro del Bot Principal</h3>
+      <div class="mi-estado">
+        <span class="badge green" id="masterEstado">● Encendido</span>
+        <button class="btn" id="masterBtn">Pausar ⏸️</button>
+      </div>
+      <div class="footer-note">Pausar el Bot Principal lo deja en silencio sin borrar su sesión: se vuelve a encender con un clic. Los sub-bots NO se ven afectados.</div>
+    </div>
+    <div class="spacer"></div>
+
+    <div class="card admin-block hidden" id="adminSubsCard">
+      <h3>▸ Control de Sub-Bots (Pausar / Encender)</h3>
+      <table class="table">
+        <thead><tr><th>Sub-Bot</th><th>Estado</th><th>Acciones</th></tr></thead>
+        <tbody id="adminSubsBody"><tr><td colspan="3" style="color:var(--muted)">Sin sub-bots registrados</td></tr></tbody>
+      </table>
+      <div class="footer-note">Pausar conserva la sesión: al encenderlo vuelve a responder sin vincular de nuevo. Solo "Eliminar" borra la carpeta de la sesión.</div>
+    </div>
+    <div class="spacer"></div>
+
     <div class="card lockbanner hidden" id="lockBanner">
       <div class="lockicon">🔒</div>
       <div>
         <strong>Panel bloqueado</strong>
-        <div class="footer-note">Vinculá y conectá tu Sub-Bot para desbloquear el control de tus comandos, grupos y sesión.</div>
+        <div class="footer-note" id="lockText">Vinculá y conectá tu Sub-Bot para desbloquear el control de tus comandos, grupos y sesión.</div>
       </div>
     </div>
     <div class="spacer" id="lockSpacer"></div>
@@ -770,12 +835,13 @@ body.admin .admin-block{display:block}
       <div class="mi-estado">
         <span class="badge green" id="miEstado">● Conectado</span>
         <div class="row">
+          <button class="btn primary hidden" id="miEncender" data-mi-action="resume">Encender ▶️</button>
+          <button class="btn" id="miPausar" data-mi-action="pause">Pausar ⏸️</button>
           <button class="btn" data-mi-action="restart">Reconectar</button>
-          <button class="btn" data-mi-action="stop">Pausar</button>
           <button class="btn danger" data-mi-action="delete">Eliminar Sesión</button>
         </div>
       </div>
-      <div class="footer-note" id="miAyuda">Estas acciones afectan SOLO a tu sub-bot, no al bot principal ni a otros sub-bots.</div>
+      <div class="footer-note" id="miAyuda">Pausar NO borra tu sesión: al darle Encender vuelve a responder sin vincular de nuevo. Estas acciones afectan SOLO a tu sub-bot.</div>
     </div>
     <div class="spacer"></div>
 
@@ -892,7 +958,7 @@ body.admin .admin-block{display:block}
 <script>
 var $ = function (s) { return document.querySelector(s); };
 var TOKEN = localStorage.getItem('subbotToken') || '';
-var me = { autenticado: false, conectado: false, numeroCensurado: '', isAdminGlobal: false };
+var me = { autenticado: false, conectado: false, numeroCensurado: '', isAdminGlobal: false, pausado: false, sesionGuardada: false, principalPausado: false };
 var scopeAdmin = '';
 var listaSubbots = [];
 var listaAdmin = [];
@@ -943,8 +1009,17 @@ function aplicarBloqueo() {
   if (cmdCard) cmdCard.classList.toggle('hidden', !ok);
   var grpCard = document.getElementById('grpCard');
   if (grpCard) grpCard.classList.toggle('hidden', !ok);
+  // La tarjeta "Mi Sub-Bot" se muestra al dueño aunque esté pausado o
+  // desconectado: desde ahí mismo lo vuelve a encender.
   var mi = document.getElementById('miSubbotCard');
-  if (mi) mi.classList.toggle('hidden', !me.conectado);
+  if (mi) mi.classList.toggle('hidden', !(me.autenticado || me.isAdminGlobal));
+  var lockText = document.getElementById('lockText');
+  if (lockText) {
+    lockText.textContent = me.pausado
+      ? 'Tu sub-bot está pausado: dale a Encender para que vuelva a responder. La sesión está intacta.'
+      : 'Vinculá y conectá tu Sub-Bot para desbloquear el control de tus comandos, grupos y sesión.';
+  }
+  pintarMiBotones();
   var miNum = document.getElementById('miNumero');
   if (miNum) miNum.textContent = me.numeroCensurado || '--';
   var mostrarScope = Boolean(me.isAdminGlobal || me.autenticado);
@@ -999,10 +1074,15 @@ async function refreshMe() {
       autenticado: Boolean(d && d.autenticado),
       conectado: Boolean(d && d.conectado),
       numeroCensurado: (d && d.numeroCensurado) || '',
-      isAdminGlobal: Boolean(d && d.isAdminGlobal)
+      isAdminGlobal: Boolean(d && d.isAdminGlobal),
+      pausado: Boolean(d && d.pausado),
+      sesionGuardada: Boolean(d && d.sesionGuardada),
+      principalPausado: Boolean(d && d.principalPausado)
     };
     listaAdmin = d && Array.isArray(d.subbots) ? d.subbots : [];
     pintarScopeSelect();
+    pintarMaster();
+    pintarAdminSubs();
     if (TOKEN && !me.autenticado && !me.isAdminGlobal) {
       TOKEN = '';
       localStorage.removeItem('subbotToken');
@@ -1027,16 +1107,60 @@ async function refreshMe() {
 function actualizarMiSubbot(antes) {
   var badge = document.getElementById('miEstado');
   if (badge) {
-    badge.className = 'badge ' + (me.conectado ? 'green' : 'yellow');
-    badge.textContent = me.conectado ? '● Conectado' : '◌ Reconectando';
+    badge.className = 'badge ' + (me.pausado ? 'yellow' : (me.conectado ? 'green' : 'yellow'));
+    badge.textContent = me.pausado ? '⏸️ Pausado' : (me.conectado ? '● Conectado' : '◌ Reconectando');
   }
-  if (antes && !me.conectado && TOKEN) {
+  pintarMiBotones();
+  if (antes && !me.conectado && !me.pausado && TOKEN) {
     toast('🔒 Tu sub-bot se desconectó: panel bloqueado');
   }
   if (antes !== me.conectado) {
     if (rutaActual() === '/comandos') cargarComandos();
     if (rutaActual() === '/grupos') cargarGrupos();
   }
+}
+
+// Interruptor maestro del Bot Principal (solo admin global).
+function pintarMaster() {
+  var badge = document.getElementById('masterEstado');
+  var btn = document.getElementById('masterBtn');
+  if (!badge || !btn) return;
+  badge.className = 'badge ' + (me.principalPausado ? 'yellow' : 'green');
+  badge.textContent = me.principalPausado ? '⏸️ Pausado' : '● Encendido';
+  btn.className = 'btn' + (me.principalPausado ? ' primary' : '');
+  btn.textContent = me.principalPausado ? 'Encender ▶️' : 'Pausar ⏸️';
+}
+
+// Encender / Pausar de "Mi Sub-Bot" según la pausa real.
+function pintarMiBotones() {
+  var encender = document.getElementById('miEncender');
+  var pausar = document.getElementById('miPausar');
+  if (encender) encender.classList.toggle('hidden', !me.pausado);
+  if (pausar) pausar.classList.toggle('hidden', Boolean(me.pausado));
+}
+
+// Lista de TODOS los sub-bots (conectados y pausados) para el admin.
+function pintarAdminSubs() {
+  var tbody = document.getElementById('adminSubsBody');
+  if (!tbody) return;
+  if (!me.isAdminGlobal) {
+    tbody.innerHTML = '';
+    return;
+  }
+  if (!listaAdmin.length) {
+    tbody.innerHTML = '<tr><td colspan="3" style="color:var(--muted)">Sin sub-bots registrados</td></tr>';
+    return;
+  }
+  tbody.innerHTML = listaAdmin.map(function (s) {
+    var estado = s.pausado
+      ? '<span class="badge yellow">⏸️ Pausado</span>'
+      : (s.conectado ? '<span class="badge green">● Conectado</span>' : '<span class="badge yellow">◌ Reconectando</span>');
+    var numero = esc(s.numero);
+    var acciones = s.pausado
+      ? '<button class="btn primary" data-ctl-action="resume" data-numero="' + numero + '">Encender ▶️</button> <button class="btn danger" data-ctl-action="delete" data-numero="' + numero + '">Eliminar</button>'
+      : '<button class="btn" data-ctl-action="pause" data-numero="' + numero + '">Pausar ⏸️</button> <button class="btn" data-ctl-action="restart" data-numero="' + numero + '">Reconectar</button> <button class="btn danger" data-ctl-action="delete" data-numero="' + numero + '">Eliminar</button>';
+    return '<tr><td class="mono">+' + numero + '</td><td>' + estado + '</td><td><div class="row">' + acciones + '</div></td></tr>';
+  }).join('');
 }
 
 function formatearUptimeSeg(s) {
@@ -1062,12 +1186,17 @@ async function cargarStatus() {
       return;
     }
     tbody.innerHTML = listaSubbots.map(function (s) {
-      var badge = s.conectado ? '<span class="badge green">● Conectado</span>' : '<span class="badge yellow">◌ Reconectando</span>';
-      var connTime = new Date(s.conectadoDesde).toLocaleTimeString('es-AR');
+      var badge = s.pausado
+        ? '<span class="badge yellow">⏸️ Pausado</span>'
+        : (s.conectado ? '<span class="badge green">● Conectado</span>' : '<span class="badge yellow">◌ Reconectando</span>');
+      var connTime = s.pausado ? '—' : new Date(s.conectadoDesde).toLocaleTimeString('es-AR');
       var acciones = me.isAdminGlobal
-        ? '<button class="btn" data-action="restart" data-idx="' + s.index + '">Reconectar</button> <button class="btn" data-action="stop" data-idx="' + s.index + '">Pausar</button> <button class="btn danger" data-action="delete" data-idx="' + s.index + '">Eliminar</button>'
+        ? (s.pausado
+          ? '<button class="btn primary" data-action="resume" data-idx="' + s.index + '">Encender ▶️</button> <button class="btn danger" data-action="delete" data-idx="' + s.index + '">Eliminar</button>'
+          : '<button class="btn" data-action="restart" data-idx="' + s.index + '">Reconectar</button> <button class="btn" data-action="pause" data-idx="' + s.index + '">Pausar ⏸️</button> <button class="btn danger" data-action="delete" data-idx="' + s.index + '">Eliminar</button>')
         : '';
-      return '<tr><td class="mono">' + esc(s.numero) + '</td><td>' + badge + '</td><td>' + connTime + '</td><td class="mono" data-since="' + s.conectadoDesde + '">' + formatearUptimeSeg(s.uptimeSeg) + '</td><td class="admin-only">' + acciones + '</td></tr>';
+      var uptime = s.pausado ? 'pausado' : formatearUptimeSeg(s.uptimeSeg);
+      return '<tr><td class="mono">' + esc(s.numero) + '</td><td>' + badge + '</td><td>' + connTime + '</td><td class="mono" data-since="' + (s.pausado ? 0 : s.conectadoDesde) + '">' + uptime + '</td><td class="admin-only">' + acciones + '</td></tr>';
     }).join('');
     tbody.querySelectorAll('button[data-action]').forEach(function (btn) {
       btn.addEventListener('click', async function () {
@@ -1075,14 +1204,16 @@ async function cargarStatus() {
         var idx = btn.dataset.idx;
         if (action === 'delete' && !confirm('¿Eliminar esa sesión de sub-bot?')) return;
         btn.disabled = true;
-        var r = await apiPost('/api/session/action', { action: action, index: idx });
+        var ruta = (action === 'pause' || action === 'resume') ? '/api/control' : '/api/session/action';
+        var r = await apiPost(ruta, { action: action, index: idx });
         btn.disabled = false;
         if (r && r.ok) toast('Acción aplicada');
         else toast((r && r.error) || 'No se pudo ejecutar');
-        await cargarStatus();
         await refreshMe();
+        await cargarStatus();
       });
     });
+    pintarAdminSubs();
   } catch (e) { console.error(e); }
 }
 
@@ -1258,16 +1389,58 @@ document.addEventListener('click', async function (e) {
   var action = btn.dataset.miAction;
   if (action === 'delete' && !confirm('¿Eliminar la sesión de tu sub-bot? Después vas a tener que vincularlo de nuevo.')) return;
   btn.disabled = true;
-  var r = await apiPost('/api/session/action', { action: action });
+  // Pausar/Encender pasa por /api/control: NO borra la sesión.
+  var ruta = (action === 'pause' || action === 'resume') ? '/api/control' : '/api/session/action';
+  var r = await apiPost(ruta, { action: action });
   btn.disabled = false;
   if (r && r.ok) {
-    toast(action === 'delete' ? 'Sesión eliminada' : 'Listo');
+    var aviso = action === 'delete'
+      ? 'Sesión eliminada'
+      : (action === 'pause' ? 'Sub-bot pausado (sesión guardada)' : (action === 'resume' ? 'Sub-bot encendido' : 'Listo'));
+    toast(aviso);
     if (action === 'delete') {
       TOKEN = '';
       localStorage.removeItem('subbotToken');
       me.conectado = false;
       aplicarBloqueo();
     }
+  } else {
+    toast((r && r.error) || 'No se pudo ejecutar');
+  }
+  await refreshMe();
+  await cargarStatus();
+});
+
+// Interruptor maestro del Bot Principal (solo se ve con la clave admin).
+document.getElementById('masterBtn').addEventListener('click', async function () {
+  var btn = this;
+  var pausar = !me.principalPausado;
+  btn.disabled = true;
+  var r = await apiPost('/api/control', { action: pausar ? 'pause' : 'resume', scope: 'principal' });
+  btn.disabled = false;
+  if (r && r.ok) toast(pausar ? 'Bot Principal pausado (sesión intacta)' : 'Bot Principal encendido');
+  else toast((r && r.error) || 'No se pudo cambiar el estado');
+  await refreshMe();
+  await cargarStatus();
+});
+
+// Acciones por sub-bot de la tabla de administrador.
+document.addEventListener('click', async function (e) {
+  var btn = e.target.closest('button[data-ctl-action]');
+  if (!btn) return;
+  var action = btn.dataset.ctlAction;
+  var numero = btn.dataset.numero || '';
+  if (action === 'delete' && !confirm('¿Eliminar la sesión de +' + numero + '? Se borra la carpeta y hay que vincular de nuevo.')) return;
+  btn.disabled = true;
+  var r;
+  if (action === 'pause' || action === 'resume') {
+    r = await apiPost('/api/control', { action: action, numero: numero });
+  } else {
+    r = await apiPost('/api/session/action', { action: action, numero: numero });
+  }
+  btn.disabled = false;
+  if (r && r.ok) {
+    toast(action === 'delete' ? 'Sesión eliminada' : (action === 'pause' ? 'Sub-bot pausado (sesión guardada)' : 'Listo'));
   } else {
     toast((r && r.error) || 'No se pudo ejecutar');
   }
@@ -1434,7 +1607,7 @@ setInterval(function () {
 export function iniciarPanelWeb(sockProvider, comandosProvider) {
   getSockFn = sockProvider
   if (typeof comandosProvider === "function") getComandosFn = comandosProvider
-  sincronizarEstadoADb()
+  migrarEstadoPanel()
   if (servidor) return servidor
   const port = Number(process.env.SERVER_PORT || 3019)
   servidor = http.createServer((req, res) => {
