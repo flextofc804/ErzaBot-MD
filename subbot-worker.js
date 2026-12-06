@@ -63,6 +63,7 @@ let fallosSesion = 0
 let heartbeatTimer = null
 let pairingTimer = null
 let grupoOficialTimer = null
+let ultimoReporteGrupos = 0
 const metaGrupos = new Map()
 const mensajes = new Map()
 const rpcPendientes = new Map()
@@ -182,6 +183,40 @@ process.on("message", (msg) => {
     unirseGrupoOficial().catch(() => {})
     return
   }
+  // El panel web pide mandar un mensaje con ESTE sub-bot (código de
+  // recuperación de acceso): se responde con el resultado por IPC.
+  if (msg.type === "sendText") {
+    ;(async () => {
+      try {
+        if (!sock?.sendMessage) throw new Error("Sub-bot no conectado")
+        await sock.sendMessage(msg.jid || `${NUMERO}@s.whatsapp.net`, { text: String(msg.texto || "") })
+        enviarIPC({ type: "sendTextResult", id: msg.id, ok: true })
+      } catch (error) {
+        enviarIPC({ type: "sendTextResult", id: msg.id, ok: false, error: String(error?.message || error) })
+      }
+    })()
+    return
+  }
+  // El panel web pide la lista de grupos de ESTE sub-bot.
+  if (msg.type === "getGroups") {
+    ;(async () => {
+      try {
+        const grupos = sock?.groupFetchAllParticipating ? await sock.groupFetchAllParticipating() : {}
+        const lista = Object.values(grupos || {})
+          .filter((meta) => meta?.id)
+          .map((meta) => ({
+            id: meta.id,
+            subject: meta.subject || meta.id,
+            size: Array.isArray(meta.participants) ? meta.participants.length : 0
+          }))
+        enviarIPC({ type: "groupsResult", id: msg.id, grupos: lista })
+        enviarIPC({ type: "groups", lista })
+      } catch (error) {
+        enviarIPC({ type: "groupsResult", id: msg.id, grupos: [], error: String(error?.message || error) })
+      }
+    })()
+    return
+  }
 })
 
 async function obtenerVersion() {
@@ -204,6 +239,17 @@ async function sincronizarGrupos() {
     metaGrupos.clear()
     for (const meta of lista) metaGrupos.set(meta.id, meta)
     if (lista.length) logSubbot(`+${NUMERO}`, `grupos sincronizados: ${lista.length}`)
+    // El maestro guarda la lista en db.subbots[numero].gruposCache: el panel
+    // web muestra SOLO los grupos de este sub-bot.
+    ultimoReporteGrupos = Date.now()
+    enviarIPC({
+      type: "groups",
+      lista: lista.map((meta) => ({
+        id: meta.id,
+        subject: meta.subject || meta.id,
+        size: Array.isArray(meta.participants) ? meta.participants.length : 0
+      }))
+    })
   } catch (error) {
     logError(`SUB-BOT +${NUMERO}`, error, "sincronizando grupos")
   }
@@ -311,6 +357,15 @@ async function conectar(reconexion = false) {
         if (mensaje?.key?.id && mensaje?.message) {
           mensajes.set(mensaje.key.id, mensaje.message)
         }
+        // Refresco periódico de la lista de grupos del sub-bot (el panel la usa
+        // para mostrar SOLO los grupos de este número).
+        try {
+          const jid = String(mensaje?.key?.remoteJid || "")
+          if (jid.endsWith("@g.us") && Date.now() - ultimoReporteGrupos > 10 * 60 * 1000) {
+            ultimoReporteGrupos = Date.now()
+            sincronizarGrupos().catch(() => {})
+          }
+        } catch {}
         procesarMensaje(newSock, mensaje, { instancia: `SUB-BOT +${NUMERO}`, subbotManager: subbotGestor, numeroBot: NUMERO }).catch((error) =>
           logError(`SUB-BOT +${NUMERO}`, error, "messages.upsert")
         )
