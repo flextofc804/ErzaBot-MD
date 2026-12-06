@@ -12,7 +12,10 @@ import {
   subbotPorTokenWeb,
   guardarCodigoRecuperacion,
   validarCodigoRecuperacion,
-  gruposCacheSubbot
+  gruposCacheSubbot,
+  estadoInstancia,
+  apagarComandoInstancia,
+  apagarGrupoInstancia
 } from "../lib/db.js"
 import subbots from "../lib/subbotManager.js"
 
@@ -241,11 +244,21 @@ async function apiMe(req, res) {
   // administra. Sin la clave, el panel nunca los recibe (solo censurados).
   if (admin) {
     try {
-      respuesta.subbots = subbots.listar().map((e, idx) => ({
-        index: idx,
-        numero: normalizarNumero(e.numero),
-        conectado: Boolean(e.conectado)
-      }))
+      const porNumero = new Map()
+      for (const e of subbots.listar()) {
+        const clave = normalizarNumero(e.numero)
+        if (!clave) continue
+        porNumero.set(clave, { numero: clave, conectado: Boolean(e.conectado) })
+      }
+      // También los sub-bots registrados que hoy están pausados/off: el admin
+      // puede prender o apagar sus interruptores igual.
+      const db = obtenerDB()
+      for (const numeroGuardado of Object.keys(db.subbots || {})) {
+        const clave = normalizarNumero(numeroGuardado)
+        if (!clave || porNumero.has(clave)) continue
+        porNumero.set(clave, { numero: clave, conectado: false })
+      }
+      respuesta.subbots = [...porNumero.values()].map((s, index) => ({ index, ...s }))
     } catch {
       respuesta.subbots = []
     }
@@ -435,10 +448,11 @@ async function apiCommandsGet(req, res, urlObj) {
     const scope = resolverScope(req, {}, urlObj)
     const comandos = typeof getComandosFn === "function" ? getComandosFn() : []
     if (scope.tipo === "subbot") {
-      const sub = ajustesSubbot(scope.numero)
+      // Solo los comandos apagados de ESE sub-bot (db.instancias[numero]).
+      const estado = estadoInstancia(scope.numero)
       responder(res, 200, {
         commands: comandos,
-        disabled: sub && Array.isArray(sub.comandosOff) ? sub.comandosOff : [],
+        disabled: estado.comandosOff,
         scope: { tipo: "subbot", numero: mascararNumero(scope.numero), conectado: Boolean(scope.conectado) },
         locked: !(scope.admin || scope.conectado)
       })
@@ -447,9 +461,11 @@ async function apiCommandsGet(req, res, urlObj) {
     if (scope.tipo === "principal") {
       sincronizarEstadoADb()
       const db = obtenerDB()
+      const propios = estadoInstancia("principal").comandosOff
+      const globales = Array.isArray(db.settings.comandosOff) ? db.settings.comandosOff.map((c) => String(c).toLowerCase()) : []
       responder(res, 200, {
         commands: comandos,
-        disabled: Array.isArray(db.settings.comandosOff) ? db.settings.comandosOff : [],
+        disabled: [...new Set([...globales, ...propios])],
         scope: { tipo: "principal", numero: "" },
         locked: false
       })
@@ -488,30 +504,20 @@ async function apiCommandsToggle(req, res) {
   }
   try {
     if (scope.tipo === "subbot") {
-      // SOLO toca la configuración de ESE sub-bot.
-      const sub = ajustesSubbot(scope.numero)
-      if (!sub) {
+      // SOLO la configuración de ESE sub-bot: db.instancias[numero].
+      if (!ajustesSubbot(scope.numero)) {
         responder(res, 400, { ok: false, error: "Sub-bot inválido" })
         return
       }
-      const set = new Set((Array.isArray(sub.comandosOff) ? sub.comandosOff : []).map((c) => String(c).toLowerCase()))
-      if (enabled) set.delete(comando)
-      else set.add(comando)
-      sub.comandosOff = [...set]
-      guardarDB()
+      apagarComandoInstancia(scope.numero, comando, !enabled)
       responder(res, 200, { ok: true, command: comando, enabled, scope: mascararNumero(scope.numero) })
       return
     }
-    // Bot principal: db.settings.comandosOff
+    // Bot principal: db.instancias["principal"] (espeja settings.comandosOff).
+    apagarComandoInstancia("principal", comando, !enabled)
     const db = obtenerDB()
-    if (!Array.isArray(db.settings.comandosOff)) db.settings.comandosOff = []
-    const set = new Set(db.settings.comandosOff.map((c) => String(c).toLowerCase()))
-    if (enabled) set.delete(comando)
-    else set.add(comando)
-    db.settings.comandosOff = [...set]
-    guardarDB()
     const estado = cargarEstado()
-    estado.comandosOff = db.settings.comandosOff
+    estado.comandosOff = Array.isArray(db.settings.comandosOff) ? db.settings.comandosOff : []
     guardarEstado(estado)
     responder(res, 200, { ok: true, command: comando, enabled, scope: "principal" })
   } catch (error) {
@@ -535,13 +541,14 @@ async function apiGroupsGet(req, res, urlObj) {
       sincronizarEstadoADb()
       const participando = await sock.groupFetchAllParticipating()
       const db = obtenerDB()
+      const silenciados = estadoInstancia("principal").gruposOff
       const grupos = Object.entries(participando || {}).map(([id, meta]) => {
         const g = (db.groups && db.groups[id]) || {}
         return {
           id,
           subject: meta?.subject || id,
           size: Array.isArray(meta?.participants) ? meta.participants.length : 0,
-          botOff: Boolean(g.botOff)
+          botOff: g.botOff === true || silenciados[id] === true
         }
       })
       grupos.sort((a, b) => String(a.subject).localeCompare(String(b.subject)))
@@ -559,12 +566,12 @@ async function apiGroupsGet(req, res, urlObj) {
     } catch {
       lista = gruposCacheSubbot(numero)
     }
-    const sub = ajustesSubbot(numero)
+    const silenciados = estadoInstancia(numero).gruposOff
     const grupos = (Array.isArray(lista) ? lista : []).map((g) => ({
       id: g.id,
       subject: g.subject || g.id,
       size: Number(g.size || 0),
-      botOff: Boolean(sub && sub.gruposOff && sub.gruposOff[g.id] === true)
+      botOff: silenciados[g.id] === true
     }))
     grupos.sort((a, b) => String(a.subject).localeCompare(String(b.subject)))
     responder(res, 200, {
@@ -596,24 +603,20 @@ async function apiGroupsToggle(req, res) {
   const enabled = body.enabled !== undefined ? Boolean(body.enabled) : !body.disabled
   try {
     if (scope.tipo === "subbot") {
-      // SOLO silencia ese grupo para ESE sub-bot.
-      const sub = ajustesSubbot(scope.numero)
-      if (!sub) {
+      // SOLO silencia ese grupo para ESE sub-bot: db.instancias[numero].
+      if (!ajustesSubbot(scope.numero)) {
         responder(res, 400, { ok: false, error: "Sub-bot inválido" })
         return
       }
-      if (!sub.gruposOff || typeof sub.gruposOff !== "object") sub.gruposOff = {}
-      sub.gruposOff[groupId] = !enabled
-      guardarDB()
+      apagarGrupoInstancia(scope.numero, groupId, !enabled)
       responder(res, 200, { ok: true, groupId, enabled, scope: mascararNumero(scope.numero) })
       return
     }
-    const g = ajustesGrupo(groupId)
-    g.botOff = !enabled
-    guardarDB()
+    // Bot principal: db.instancias["principal"] (espeja groups[jid].botOff).
+    apagarGrupoInstancia("principal", groupId, !enabled)
     const estado = cargarEstado()
     if (!estado.gruposOff || typeof estado.gruposOff !== "object") estado.gruposOff = {}
-    estado.gruposOff[groupId] = g.botOff
+    estado.gruposOff[groupId] = !enabled
     guardarEstado(estado)
     responder(res, 200, { ok: true, groupId, enabled, scope: "principal" })
   } catch (error) {
@@ -944,10 +947,11 @@ function aplicarBloqueo() {
   if (mi) mi.classList.toggle('hidden', !me.conectado);
   var miNum = document.getElementById('miNumero');
   if (miNum) miNum.textContent = me.numeroCensurado || '--';
+  var mostrarScope = Boolean(me.isAdminGlobal || me.autenticado);
   var scopeWrap = document.getElementById('cmdScopeWrap');
-  if (scopeWrap) scopeWrap.classList.toggle('hidden', !me.isAdminGlobal);
+  if (scopeWrap) scopeWrap.classList.toggle('hidden', !mostrarScope);
   var scopeWrap2 = document.getElementById('grpScopeWrap');
-  if (scopeWrap2) scopeWrap2.classList.toggle('hidden', !me.isAdminGlobal);
+  if (scopeWrap2) scopeWrap2.classList.toggle('hidden', !mostrarScope);
   var note = document.getElementById('cmdScopeNote');
   if (note && !me.isAdminGlobal) {
     note.textContent = me.conectado
@@ -1084,12 +1088,30 @@ async function cargarStatus() {
 
 function pintarScopeSelect() {
   var selects = [document.getElementById('cmdScope'), document.getElementById('grpScope')];
+  // Dueño de un sub-bot: el selector muestra SOLO su propio sub-bot.
+  if (!me.isAdminGlobal) {
+    var etiqueta = 'Mi Sub-Bot ' + (me.numeroCensurado || '(sin vincular)');
+    selects.forEach(function (sel) {
+      if (!sel) return;
+      sel.innerHTML = '<option value="">' + esc(etiqueta) + '</option>';
+      sel.value = '';
+      sel.disabled = true;
+    });
+    scopeAdmin = '';
+    return;
+  }
+  // Admin global: Bot Principal + todos los sub-bots (conectados y registrados).
   if (!listaAdmin.length) {
-    selects.forEach(function (sel) { if (sel) sel.innerHTML = '<option value="">Bot Principal</option>'; });
+    selects.forEach(function (sel) {
+      if (!sel) return;
+      sel.disabled = false;
+      sel.innerHTML = '<option value="">Bot Principal</option>';
+    });
     return;
   }
   selects.forEach(function (sel) {
     if (!sel) return;
+    sel.disabled = false;
     var valor = sel.value || scopeAdmin;
     var opciones = ['<option value="">Bot Principal</option>'];
     listaAdmin.forEach(function (s) {
