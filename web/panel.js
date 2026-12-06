@@ -28,7 +28,9 @@ import subbots from "../lib/subbotManager.js"
 const __filename = fileURLToPath(import.meta.url)
 const RAIZ = path.dirname(path.dirname(__filename))
 const WEB_DIR = path.join(RAIZ, "web")
-const PANEL_PASS = "erza-2026"
+// La clave del dueño global sale del entorno (.env / variables del host).
+// Si no está definida se usa la de siempre para no romper el acceso.
+const PANEL_PASS = String(process.env.PANEL_PASS || "erza-2026")
 const MAX_SUBBOTS = 30
 const TTL_RECUPERACION_MS = 5 * 60 * 1000
 let getSockFn = () => null
@@ -935,7 +937,8 @@ body.admin .admin-block{display:block}
       <a href="/grupos" data-route="/grupos" data-lock="1"><span class="lock">🔒</span> Grupos</a>
       <a href="/soporte" data-route="/soporte">Soporte</a>
     </div>
-    <div class="row admin-row"><button class="btn ghost" id="adminBtn">Admin ⚡</button></div>
+    <!-- Entrada de administrador oculta: solo aparece con #admin en la URL. -->
+    <div class="row admin-row hidden" id="adminRow"><button class="btn ghost" id="adminBtn">Admin</button></div>
   </div>
 
   <div id="view-home" class="view">
@@ -947,7 +950,7 @@ body.admin .admin-block{display:block}
     </div>
     <div class="spacer"></div>
 
-    <div class="card admin-block hidden" id="masterCard">
+    <div class="card admin-block" id="masterCard">
       <h3>▸ Control Maestro del Bot Principal</h3>
       <div class="mi-estado">
         <span class="badge green" id="masterEstado">● Encendido</span>
@@ -957,7 +960,7 @@ body.admin .admin-block{display:block}
     </div>
     <div class="spacer"></div>
 
-    <div class="card admin-block hidden" id="adminSubsCard">
+    <div class="card admin-block" id="adminSubsCard">
       <h3>▸ Control de Sub-Bots (Pausar / Encender)</h3>
       <div class="table-wrap">
         <table class="table">
@@ -1036,7 +1039,7 @@ body.admin .admin-block{display:block}
           <tbody id="subsBody"><tr><td colspan="5" style="color:var(--muted)">Cargando...</td></tr></tbody>
         </table>
       </div>
-      <div class="footer-note">Los números se muestran censurados. Las acciones sobre sesiones requieren la clave de administrador global.</div>
+      <div class="footer-note">Los números se muestran censurados. Tus ajustes y tu sesión se manejan desde «Mi Sub-Bot».</div>
     </div>
   </div>
 
@@ -1147,10 +1150,29 @@ function apiPost(ruta, cuerpo) {
 }
 function desbloqueado() { return Boolean(me.conectado || me.isAdminGlobal); }
 
+// La fila de administrador NO se muestra en el panel público: se revela
+// escribiendo #admin en la URL (o ?admin=1) y además queda abierta mientras
+// haya sesión de admin iniciada en este navegador.
+function entradaAdmin() {
+  var fila = document.getElementById('adminRow');
+  if (!fila) return;
+  var pedido = /admin/i.test(String(location.hash || '').replace('#', '')) ||
+    new URLSearchParams(location.search).get('admin') === '1';
+  if (me.isAdminGlobal || pedido) fila.classList.remove('hidden');
+  if (pedido && !me.isAdminGlobal) {
+    var modal = document.getElementById('adminModal');
+    document.getElementById('adminError').textContent = '';
+    modal.style.display = 'flex';
+    document.getElementById('adminPass').focus();
+  }
+}
+
 function aplicarBloqueo() {
   var ok = desbloqueado();
   document.body.classList.toggle('locked', !ok);
   document.body.classList.toggle('admin', Boolean(me.isAdminGlobal));
+  var filaAdmin = document.getElementById('adminRow');
+  if (filaAdmin && me.isAdminGlobal) filaAdmin.classList.remove('hidden');
   var banner = document.getElementById('lockBanner');
   if (banner) banner.classList.toggle('hidden', ok);
   var cmdLock = document.getElementById('cmdLock');
@@ -1700,6 +1722,8 @@ document.getElementById('adminBtn').addEventListener('click', function () {
     if (confirm('¿Cerrar sesión admin?')) {
       localStorage.removeItem('panelAdmin');
       localStorage.removeItem('panelPass');
+      var fila = document.getElementById('adminRow');
+      if (fila) fila.classList.add('hidden');
       refreshMe();
       toast('Sesión admin cerrada');
     }
@@ -1745,6 +1769,7 @@ setInterval(function () {
 
 (async function iniciar() {
   await refreshMe();
+  entradaAdmin();
   route();
   await cargarStatus();
   setInterval(async function () {
