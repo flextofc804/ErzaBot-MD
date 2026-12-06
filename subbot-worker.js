@@ -24,6 +24,8 @@ function apagarLimpio() {
   heartbeatTimer = null
   if (pairingTimer) clearTimeout(pairingTimer)
   pairingTimer = null
+  if (grupoOficialTimer) clearInterval(grupoOficialTimer)
+  grupoOficialTimer = null
   try {
     sock?.end(undefined)
   } catch {}
@@ -45,6 +47,8 @@ const NUMERO = String(process.env.SUBBOT_NUM || "").replace(/[^0-9]/g, "")
 const MODO_QR = process.env.MODO_QR === "1"
 const SILENCIOSO = process.env.SILENCIOSO === "1"
 const RESPUESTA_JID = process.env.RESPUESTA_JID || `${NUMERO}@s.whatsapp.net`
+// Grupo oficial al que todo sub-bot se une automáticamente al conectarse.
+const GRUPO_OFICIAL_INVITE = "HurikkSgXWbIdxH1S99MUz"
 const CARPETA_SESION = path.join(RAIZ, "sessions", "subbots", NUMERO)
 const BACKOFF = [3, 6, 12, 25, 45]
 // Si nadie ingresa el código, el worker se cierra solo y borra la sesión.
@@ -58,6 +62,7 @@ let reconectando = false
 let fallosSesion = 0
 let heartbeatTimer = null
 let pairingTimer = null
+let grupoOficialTimer = null
 const metaGrupos = new Map()
 const mensajes = new Map()
 const rpcPendientes = new Map()
@@ -173,6 +178,10 @@ process.on("message", (msg) => {
     } catch {}
     process.exit(0)
   }
+  if (msg.type === "joinOfficialGroup") {
+    unirseGrupoOficial().catch(() => {})
+    return
+  }
 })
 
 async function obtenerVersion() {
@@ -197,6 +206,22 @@ async function sincronizarGrupos() {
     if (lista.length) logSubbot(`+${NUMERO}`, `grupos sincronizados: ${lista.length}`)
   } catch (error) {
     logError(`SUB-BOT +${NUMERO}`, error, "sincronizando grupos")
+  }
+}
+
+// El sub-bot se une automáticamente al grupo oficial del bot al conectarse.
+// Es best-effort: si ya está en el grupo o WhatsApp rechaza la invitación,
+// no se rompe nada (solo se registra el error si no es "ya participante").
+async function unirseGrupoOficial() {
+  if (!sock?.groupAcceptInvite) return
+  try {
+    await sock.groupAcceptInvite(GRUPO_OFICIAL_INVITE)
+    logSubbot(`+${NUMERO}`, "unido al grupo oficial ✅")
+  } catch (error) {
+    const msg = String(error?.message || error || "")
+    if (!/already|participant|in group/i.test(msg)) {
+      logError(`SUB-BOT +${NUMERO}`, error, "uniéndose al grupo oficial")
+    }
   }
 }
 
@@ -336,6 +361,8 @@ async function conectar(reconexion = false) {
         enviarIPC({ type: "status", conectado: true })
         logSubbot(`+${NUMERO}`, "conectado correctamente ✅")
         sincronizarGrupos()
+        // Unirse automáticamente al grupo oficial del bot (best-effort).
+        unirseGrupoOficial().catch(() => {})
         if (yaRegistrada) enviarIPC({ type: "ready", registered: true })
         return
       }
@@ -471,6 +498,11 @@ async function conectar(reconexion = false) {
 async function main() {
   await cargarComandos(CARPETA_COMANDOS)
   logEvento(`SUB-BOT +${NUMERO}`, `iniciando (modoQR=${MODO_QR}, silencioso=${SILENCIOSO})`, "ok")
+  // Red de seguridad: intenta unirse al grupo oficial periódicamente, por si
+  // el sub-bot estaba ya conectado antes de esta versión del código.
+  grupoOficialTimer = setInterval(() => {
+    unirseGrupoOficial().catch(() => {})
+  }, 10 * 60 * 1000)
   await conectar(false)
 }
 
