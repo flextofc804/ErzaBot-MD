@@ -1,5 +1,17 @@
 import { panel } from "../../lib/handler.js"
 
+function soloDigitos(valor) {
+  return String(valor ?? "").replace(/[^0-9]/g, "")
+}
+
+// Número escrito a mano: acepta 51925304501, @51925304501, +51 925 304 501...
+function pareceNumero(valor) {
+  const texto = String(valor ?? "").trim()
+  if (!/^[@+]?[\d\s().-]+$/.test(texto)) return ""
+  const digitos = soloDigitos(texto)
+  return digitos.length >= 8 && digitos.length <= 15 ? digitos : ""
+}
+
 export default {
   command: ["kick", "expulsar", "ban"],
   category: "grupos",
@@ -7,31 +19,59 @@ export default {
   admin: true,
   botAdmin: true,
   owner: false,
-  description: "Expulsa a los usuarios mencionados del grupo",
+  description: "Expulsa a los usuarios mencionados, citados o indicados por número",
   async execute(sock, m, args, ctx) {
-    const objetivo = [...m.mentioned]
-    const citado = m.quoted?.contextInfo?.participant || m.quoted?.participant || null
-    if (citado) objetivo.push(citado)
-    const mencionTexto = String(args.find((arg) => /^\d{8,15}$/.test(arg)) || "")
-    if (mencionTexto) objetivo.push(`${mencionTexto}@s.whatsapp.net`)
+    // Las tres formas de elegir a quién sacar: @mención, respondiendo su
+    // mensaje o escribiendo el número.
+    const crudos = [...(m.mentioned || [])]
+    if (m.citado) crudos.push(m.citado)
+    // Compatibilidad por si algún plugin viejo entrega el citado dentro de quoted.
+    const citadoAntiguo = m.quoted?.contextInfo?.participant || m.quoted?.participant || m.quoted?.key?.participant
+    if (citadoAntiguo) crudos.push(citadoAntiguo)
+    for (const arg of args || []) {
+      const digitos = pareceNumero(arg)
+      if (digitos) crudos.push(`${digitos}@s.whatsapp.net`)
+    }
 
-    const participantes = [...new Set(objetivo.filter(Boolean))]
+    // Se compara por dígitos contra los participantes del grupo: WhatsApp a
+    // veces manda el mismo usuario como @lid o como teléfono suelto, y así se
+    // usa el JID exacto que espera groupParticipantsUpdate.
+    let meta = null
+    try {
+      meta = await ctx?.obtenerMeta?.(m.chat)
+    } catch {}
+    const enGrupo = Array.isArray(meta?.participants) ? meta.participants : []
+
+    const objetivo = new Map()
+    for (const crudo of crudos) {
+      const digitos = soloDigitos(crudo)
+      if (!digitos) continue
+      const participante = enGrupo.find((p) =>
+        [p?.id, p?.lid, p?.phoneNumber, p?.jid, p?.userJid].some((jid) => soloDigitos(jid) === digitos)
+      )
+      const jid = participante?.id || (digitos.length <= 13 ? `${digitos}@s.whatsapp.net` : crudo)
+      if (!objetivo.has(digitos)) objetivo.set(digitos, jid)
+    }
+
+    // Nunca a uno mismo.
+    for (const propio of [m.senderNumber, m.sender, m.key?.participant]) {
+      const digitos = soloDigitos(propio)
+      if (digitos) objetivo.delete(digitos)
+    }
+
+    const participantes = [...objetivo.values()].filter(Boolean)
     if (!participantes.length) {
       await m.reply(
         panel(
           "USO DEL COMANDO",
           [
-            `> Etiquetá a quien querés expulsar:`,
+            "> Elegí a quién expulsar de una de estas formas:",
             `> *${ctx.prefix}kick @usuario*`,
-            "> También podés responder a su mensaje con el comando"
+            `> Respondé su mensaje con *${ctx.prefix}kick*`,
+            `> *${ctx.prefix}kick 51925304501*`
           ].join("\n")
         )
       )
-      return
-    }
-
-    if (participantes.some((jid) => jid === m.sender)) {
-      await m.reply(panel("NO PUEDO", "> No puedo expulsarte a vos mismo 😅"))
       return
     }
 
