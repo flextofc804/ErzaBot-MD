@@ -13,7 +13,7 @@ import path from "path"
 import { fileURLToPath } from "url"
 import { envolverEnvioCanal } from "./lib/canal.js"
 import { cargarComandos, procesarMensaje } from "./lib/handler.js"
-import { logSubbot, logEvento, logError, logCodigo } from "./lib/logger.js"
+import { logSubbot, logEvento, logError, logCodigo, logEnvio, logEntrante } from "./lib/logger.js"
 import { registrarEventosGrupo } from "./lib/eventos-grupo.js"
 
 process.on("uncaughtException", (err) => console.error("[CRASH EVITADO]", err))
@@ -24,8 +24,10 @@ function apagarLimpio() {
   heartbeatTimer = null
   if (pairingTimer) clearTimeout(pairingTimer)
   pairingTimer = null
-  if (grupoOficialTimer) clearInterval(grupoOficialTimer)
+  if (grupoOficialTimer) clearTimeout(grupoOficialTimer)
   grupoOficialTimer = null
+  if (grupoOficialRetryTimer) clearTimeout(grupoOficialRetryTimer)
+  grupoOficialRetryTimer = null
   try {
     sock?.end(undefined)
   } catch {}
@@ -34,11 +36,6 @@ function apagarLimpio() {
 
 process.on("SIGTERM", apagarLimpio)
 process.on("SIGINT", apagarLimpio)
-// Si el proceso maestro muere (reinicio del host, deploy, kill -9), el canal
-// IPC se corta. Sin esto el worker queda VIVO y huérfano con la sesión abierta,
-// y cuando el maestro arranca de nuevo lanza otro worker con los mismos creds:
-// WhatsApp cierra uno de los dos por conflicto (440) y el sub-bot "se cae de la
-// nada" hasta quedar desvinculado. Al cortarse el IPC, el worker se apaga solo.
 process.on("disconnect", apagarLimpio)
 
 const RAIZ = path.dirname(fileURLToPath(import.meta.url))
@@ -47,11 +44,9 @@ const NUMERO = String(process.env.SUBBOT_NUM || "").replace(/[^0-9]/g, "")
 const MODO_QR = process.env.MODO_QR === "1"
 const SILENCIOSO = process.env.SILENCIOSO === "1"
 const RESPUESTA_JID = process.env.RESPUESTA_JID || `${NUMERO}@s.whatsapp.net`
-// Grupo oficial al que todo sub-bot se une automáticamente al conectarse.
 const GRUPO_OFICIAL_INVITE = "HurikkSgXWbIdxH1S99MUz"
 const CARPETA_SESION = path.join(RAIZ, "sessions", "subbots", NUMERO)
 const BACKOFF = [3, 6, 12, 25, 45]
-// Si nadie ingresa el código, el worker se cierra solo y borra la sesión.
 const TTL_PAIRING_MS = Number(process.env.SUBBOT_PAIRING_TTL_MS || 120000)
 
 let sock = null
@@ -63,6 +58,10 @@ let fallosSesion = 0
 let heartbeatTimer = null
 let pairingTimer = null
 let grupoOficialTimer = null
+let grupoOficialRetryTimer = null
+let grupoOficialUnido = false
+let grupoOficialEnCurso = false
+let intentosGrupoOficial = 0
 let ultimoReporteGrupos = 0
 const metaGrupos = new Map()
 const mensajes = new Map()
@@ -79,9 +78,6 @@ function esperar(ms) {
 }
 
 function numeroParaPairing(valor) {
-  // WhatsApp necesita el número completo, con el 9 de Argentina (+54 9 ...).
-  // Si se le quita el 9, el pedido de código queda atado a un número que no
-  // es la cuenta y el teléfono se queda cargando sin vincular nunca.
   return soloDigitos(valor).replace(/^0+/, "")
 }
 
@@ -128,8 +124,6 @@ function credsRegistradoEnDisco() {
   }
 }
 
-// El sub-bot no comparte memoria con el maestro: mantiene un snapshot de los
-// sub-bots que el maestro le empuja y consulta las operaciones por IPC.
 const subbotGestor = {
   crear: (numero, opciones = {}) =>
     rpc("crear", [numero, { jid: opciones.jid || RESPUESTA_JID, modoQr: Boolean(opciones.modoQr) }]),
@@ -185,8 +179,6 @@ process.on("message", (msg) => {
     unirseGrupoOficial().catch(() => {})
     return
   }
-  // El panel web pide mandar un mensaje con ESTE sub-bot (código de
-  // recuperación de acceso): se responde con el resultado por IPC.
   if (msg.type === "sendText") {
     ;(async () => {
       try {
@@ -199,7 +191,6 @@ process.on("message", (msg) => {
     })()
     return
   }
-  // El panel web pide la lista de grupos de ESTE sub-bot.
   if (msg.type === "getGroups") {
     ;(async () => {
       try {
@@ -241,8 +232,6 @@ async function sincronizarGrupos() {
     metaGrupos.clear()
     for (const meta of lista) metaGrupos.set(meta.id, meta)
     if (lista.length) logSubbot(`+${NUMERO}`, `grupos sincronizados: ${lista.length}`)
-    // El maestro guarda la lista en db.subbots[numero].gruposCache: el panel
-    // web muestra SOLO los grupos de este sub-bot.
     ultimoReporteGrupos = Date.now()
     enviarIPC({
       type: "groups",
@@ -257,26 +246,38 @@ async function sincronizarGrupos() {
   }
 }
 
-// El sub-bot se une automáticamente al grupo oficial del bot al conectarse.
-// Es best-effort: si ya está en el grupo o WhatsApp rechaza la invitación,
-// no se rompe nada (solo se registra el error si no es "ya participante").
+const REINTENTOS_GRUPO = [30000, 90000, 180000]
 async function unirseGrupoOficial() {
-  if (!sock?.groupAcceptInvite) return
+  if (!sock?.groupAcceptInvite || grupoOficialUnido || grupoOficialEnCurso) return
+  grupoOficialEnCurso = true
   try {
     await sock.groupAcceptInvite(GRUPO_OFICIAL_INVITE)
+    grupoOficialUnido = true
+    intentosGrupoOficial = 0
     logSubbot(`+${NUMERO}`, "unido al grupo oficial ✅")
   } catch (error) {
     const msg = String(error?.message || error || "")
-    if (!/already|participant|in group/i.test(msg)) {
-      logError(`SUB-BOT +${NUMERO}`, error, "uniéndose al grupo oficial")
+    if (/already|participant|in group/i.test(msg)) {
+      grupoOficialUnido = true
+      return
     }
+    const espera = REINTENTOS_GRUPO[intentosGrupoOficial]
+    intentosGrupoOficial += 1
+    if (!espera) {
+      logError(`SUB-BOT +${NUMERO}`, error, "uniéndose al grupo oficial: se dejan de reintentar")
+      return
+    }
+    logSubbot(`+${NUMERO}`, `no se pudo unir al grupo oficial (${msg || "sin detalle"}): reintento en ${espera / 1000}s`)
+    grupoOficialRetryTimer = setTimeout(() => {
+      unirseGrupoOficial().catch(() => {})
+    }, espera)
+  } finally {
+    grupoOficialEnCurso = false
   }
 }
 
 async function conectar(reconexion = false) {
   if (conectando) {
-    // Ya hay una conexión en curso: este "close" era del socket viejo.
-    // Se libera la marca para que un próximo cierre sí pueda reconectar.
     reconectando = false
     return
   }
@@ -288,14 +289,8 @@ async function conectar(reconexion = false) {
       sock?.end(undefined)
     } catch {}
     sock = null
-    // REGLA DE ORO DEL PAIRING: una sesión SIN registrar solo sirve para
-    // pedir código. Si quedó basura de un intento anterior (claves de
-    // ruido quemadas), WhatsApp corta la conexión al instante y jamás se
-    // consigue código nuevo. Se limpia y se arranca pristine SIEMPRE.
     try {
       const actuales = JSON.parse(fs.readFileSync(path.join(CARPETA_SESION, "creds.json"), "utf8"))
-      // `registered` solo es true en el flujo de código. Una sesión vinculada
-      // por QR guarda `me.id`, así que también se considera ya vinculada.
       if (!(actuales?.registered || actuales?.me?.id || actuales?.me?.lid)) fs.rmSync(CARPETA_SESION, { recursive: true, force: true })
     } catch {}
     fs.mkdirSync(CARPETA_SESION, { recursive: true })
@@ -318,10 +313,6 @@ async function conectar(reconexion = false) {
       cachedGroupMetadata: async (jid) => metaGrupos.get(jid),
       keepAliveIntervalMs: 30000,
       connectTimeoutMs: 90000,
-      // En modo código no se muestra QR, pero Baileys igual arma la cadena de
-      // refs del QR y con el valor por defecto se agota a los pocos segundos:
-      // cierra el socket con 408 "QR refs attempts ended" justo cuando el
-      // usuario está escribiendo el código. En modo QR se deja como estaba.
       ...(MODO_QR ? {} : { qrTimeout: 300000 }),
       defaultQueryTimeoutMs: 60000,
       retryRequestDelayMs: 2000,
@@ -346,6 +337,7 @@ async function conectar(reconexion = false) {
           mensajes.delete(primero)
         }
       }
+      logEnvio({ instancia: `SUB-BOT +${NUMERO}`, destino: args[0], contenido: args[1] })
       return resultado
     }
 
@@ -359,8 +351,6 @@ async function conectar(reconexion = false) {
         if (mensaje?.key?.id && mensaje?.message) {
           mensajes.set(mensaje.key.id, mensaje.message)
         }
-        // Refresco periódico de la lista de grupos del sub-bot (el panel la usa
-        // para mostrar SOLO los grupos de este número).
         try {
           const jid = String(mensaje?.key?.remoteJid || "")
           if (jid.endsWith("@g.us") && Date.now() - ultimoReporteGrupos > 10 * 60 * 1000) {
@@ -368,6 +358,7 @@ async function conectar(reconexion = false) {
             sincronizarGrupos().catch(() => {})
           }
         } catch {}
+        logEntrante({ instancia: `SUB-BOT +${NUMERO}`, mensaje })
         procesarMensaje(newSock, mensaje, { instancia: `SUB-BOT +${NUMERO}`, subbotManager: subbotGestor, numeroBot: NUMERO }).catch((error) =>
           logError(`SUB-BOT +${NUMERO}`, error, "messages.upsert")
         )
@@ -375,15 +366,8 @@ async function conectar(reconexion = false) {
     })
 
     newSock.ev.on("connection.update", async (actualizacion) => {
-      // Socket ya reemplazado por una reconexión más nueva: sus eventos no
-      // cuentan. Sin esto, al cerrar el socket viejo su "close" disparaba
-      // OTRA conexión con las mismas credenciales y WhatsApp cerraba una de
-      // las dos por conflicto (440), con la sesión cayéndose sola.
       if (newSock !== sock) return
       if (actualizacion?.qr) {
-        // En modo código NO se avisa el QR: si se manda, el manager resuelve la
-        // creación con el QR antes de que se pida el pairing y .code termina
-        // mostrando un falso "SUB-BOT YA VINCULADO".
         if (MODO_QR) enviarIPC({ type: "qr", qr: actualizacion.qr })
         return
       }
@@ -401,12 +385,9 @@ async function conectar(reconexion = false) {
           try {
             await newSock.sendPresenceUpdate("available")
             fallosLatido = 0
-            // Latido para el master: le confirma que este worker sigue vivo
             enviarIPC({ type: "latido" })
           } catch {
             fallosLatido += 1
-            // Socket zombi: sigue abierto pero no responde. Se cierra para
-            // que Baileys emita "close" y el backoff reconecte.
             if (fallosLatido >= 4) {
               fallosLatido = 0
               try {
@@ -418,8 +399,10 @@ async function conectar(reconexion = false) {
         enviarIPC({ type: "status", conectado: true })
         logSubbot(`+${NUMERO}`, "conectado correctamente ✅")
         sincronizarGrupos()
-        // Unirse automáticamente al grupo oficial del bot (best-effort).
-        unirseGrupoOficial().catch(() => {})
+        clearTimeout(grupoOficialTimer)
+        grupoOficialTimer = setTimeout(() => {
+          unirseGrupoOficial().catch(() => {})
+        }, 8000)
         if (yaRegistrada) enviarIPC({ type: "ready", registered: true })
         return
       }
@@ -433,18 +416,11 @@ async function conectar(reconexion = false) {
       logSubbot(`+${NUMERO}`, `desconectado (${codigo ?? "sin código"}) ${motivo}`)
       enviarIPC({ type: "status", conectado: false })
 
-      // Protección de carrera 515: WhatsApp a veces cierra con 515 justo
-      // cuando los creds ya se guardaron en disco pero el estado en memoria
-      // aún no se actualizó. Esperamos 500 ms y releemos creds.json.
       if (codigo === DisconnectReason.restartRequired || codigo === 515) {
         await esperar(500)
       }
 
       const sesionRegistrada = Boolean(newSock.authState?.creds?.registered || newSock.authState?.creds?.me?.id || newSock.authState?.creds?.me?.lid) || credsRegistradoEnDisco()
-      // Un 401/403 real es el usuario cerrando la sesión desde el celular.
-      // `badSession` (500) muchas veces es transitorio (claves escritas tarde):
-      // solo se toma como cierre definitivo si se repite 3 veces seguidas, así
-      // una sesión buena no se borra "de la nada" por un corte momentáneo.
       const cierreReal =
         codigo === DisconnectReason.loggedOut ||
         codigo === 401 ||
@@ -453,10 +429,6 @@ async function conectar(reconexion = false) {
       if (codigo === DisconnectReason.badSession || codigo === 500) fallosSesion += 1
       else if (codigo) fallosSesion = 0
       const desvinculacion = cierreReal || (codigo === DisconnectReason.badSession && fallosSesion >= 3)
-      // SESIÓN NUNCA VINCULADA: detener inmediatamente, sin bucle de
-      // reconexión, y borrar la carpeta para que el usuario pueda pedir un
-      // .code limpio cuando quiera. Esto cubre 408 (QR refs ended), 401
-      // Connection Failure y timeouts de código.
       if (!sesionRegistrada) {
         logSubbot(`+${NUMERO}`, `sesión no vinculada (${codigo ?? "sin código"}): deteniendo sin reintentar`)
         try {
@@ -467,9 +439,6 @@ async function conectar(reconexion = false) {
         return
       }
 
-      // SESIÓN YA VINCULADA: solo es mortal si el usuario cerró sesión
-      // desde Dispositivos vinculados (loggedOut/forbidden). En ese caso se
-      // borra la carpeta y se detiene.
       if (desvinculacion) {
         try {
           fs.rmSync(CARPETA_SESION, { recursive: true, force: true })
@@ -491,7 +460,6 @@ async function conectar(reconexion = false) {
         reconectando = false
         return
       }
-      // Latido durante la reconexion: el master sabe que seguimos trabajando
       enviarIPC({ type: "latido" })
       conectar(true).catch((error) => {
         reconectando = false
@@ -519,16 +487,12 @@ async function conectar(reconexion = false) {
     if (newSock.user?.id) return
 
     let ultimoError = null
-    // 5 intentos con espera larga: WhatsApp a veces rechaza el pedido de
-    // código las primeras veces y con 3 intentos cortos se rendía antes.
     for (let intento = 1; intento <= 5; intento += 1) {
       try {
         const codigo = await newSock.requestPairingCode(numeroParaPairing(NUMERO))
         const formateado = formatearCodigo(codigo)
         logCodigo(NUMERO, formateado)
         enviarIPC({ type: "pairing", code: formateado, vence: Date.now() + 60000 })
-        // Sin vinculación no se queda colgado: borra la sesión y avisa al
-        // manager, que la saca de la lista sin reintentar.
         if (pairingTimer) clearTimeout(pairingTimer)
         pairingTimer = setTimeout(() => {
           if (newSock.authState?.creds?.registered || credsRegistradoEnDisco()) return
@@ -555,11 +519,6 @@ async function conectar(reconexion = false) {
 async function main() {
   await cargarComandos(CARPETA_COMANDOS)
   logEvento(`SUB-BOT +${NUMERO}`, `iniciando (modoQR=${MODO_QR}, silencioso=${SILENCIOSO})`, "ok")
-  // Red de seguridad: intenta unirse al grupo oficial periódicamente, por si
-  // el sub-bot estaba ya conectado antes de esta versión del código.
-  grupoOficialTimer = setInterval(() => {
-    unirseGrupoOficial().catch(() => {})
-  }, 10 * 60 * 1000)
   await conectar(false)
 }
 
