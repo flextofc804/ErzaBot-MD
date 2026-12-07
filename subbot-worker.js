@@ -52,8 +52,6 @@ let reconectando = false
 let fallosSesion = 0
 let heartbeatTimer = null
 let pairingTimer = null
-let sincronizandoGruposEnCurso = false
-let ultimoReporteGrupos = 0
 const metaGrupos = new Map()
 const mensajes = new Map()
 const rpcPendientes = new Map()
@@ -211,31 +209,6 @@ async function obtenerVersion() {
   return undefined
 }
 
-async function sincronizarGrupos() {
-  if (!sock?.groupFetchAllParticipating || sincronizandoGruposEnCurso) return
-  sincronizandoGruposEnCurso = true
-  try {
-    const grupos = await sock.groupFetchAllParticipating()
-    const lista = Object.values(grupos || {}).filter((meta) => meta?.id)
-    metaGrupos.clear()
-    for (const meta of lista) metaGrupos.set(meta.id, meta)
-    if (lista.length) logSubbot(`+${NUMERO}`, `grupos sincronizados: ${lista.length}`)
-    ultimoReporteGrupos = Date.now()
-    enviarIPC({
-      type: "groups",
-      lista: lista.map((meta) => ({
-        id: meta.id,
-        subject: meta.subject || meta.id,
-        size: Array.isArray(meta.participants) ? meta.participants.length : 0
-      }))
-    })
-  } catch (error) {
-    logError(`SUB-BOT +${NUMERO}`, error, "sincronizando grupos")
-  } finally {
-    sincronizandoGruposEnCurso = false
-  }
-}
-
 async function conectar(reconexion = false) {
   if (conectando) {
     reconectando = false
@@ -311,13 +284,6 @@ async function conectar(reconexion = false) {
         if (mensaje?.key?.id && mensaje?.message) {
           mensajes.set(mensaje.key.id, mensaje.message)
         }
-        try {
-          const jid = String(mensaje?.key?.remoteJid || "")
-          if (jid.endsWith("@g.us") && Date.now() - ultimoReporteGrupos > 10 * 60 * 1000) {
-            ultimoReporteGrupos = Date.now()
-            sincronizarGrupos().catch(() => {})
-          }
-        } catch {}
         logEntrante({ instancia: `SUB-BOT +${NUMERO}`, mensaje })
         procesarMensaje(newSock, mensaje, { instancia: `SUB-BOT +${NUMERO}`, subbotManager: subbotGestor, numeroBot: NUMERO }).catch((error) =>
           logError(`SUB-BOT +${NUMERO}`, error, "messages.upsert")
@@ -358,9 +324,9 @@ async function conectar(reconexion = false) {
         }, 25000)
         enviarIPC({ type: "status", conectado: true })
         logSubbot(`+${NUMERO}`, "conectado correctamente ✅")
-        setTimeout(() => {
-          sincronizarGrupos().catch(() => {})
-        }, 12000)
+        // La sincronización automática de grupos se desactivó: groupFetchAllParticipating
+        // es la query que disparaba timeouts y caídas de conexión (408). El panel
+        // sigue pudiendo listar los grupos on-demand vía getGroups.
         if (yaRegistrada) enviarIPC({ type: "ready", registered: true })
         return
       }
@@ -477,6 +443,8 @@ async function conectar(reconexion = false) {
 async function main() {
   await cargarComandos(CARPETA_COMANDOS)
   logEvento(`SUB-BOT +${NUMERO}`, `iniciando (modoQR=${MODO_QR}, silencioso=${SILENCIOSO})`, "ok")
+  // La sincronización automática de grupos se desactivó (causaba timeouts y
+  // caídas de conexión). El panel lista los grupos on-demand vía getGroups.
   await conectar(false)
 }
 
