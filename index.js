@@ -15,7 +15,7 @@ import { envolverEnvioCanal } from "./lib/canal.js"
 import { cargarComandos, procesarMensaje, comandosDisponibles } from "./lib/handler.js"
 import subbots from "./lib/subbotManager.js"
 import { iniciarPanelWeb } from "./web/panel.js"
-import { logArranque, logEvento, logError, logSistema } from "./lib/logger.js"
+import { logArranque, logEvento, logError, logSistema, logEnvio, logEntrante } from "./lib/logger.js"
 import { registrarEventosGrupo } from "./lib/eventos-grupo.js"
 
 const RAIZ = path.dirname(fileURLToPath(import.meta.url))
@@ -126,9 +126,6 @@ async function iniciarPrincipal() {
   tokenSocket = token
   const carpeta = carpetaSesionPrincipal()
   const { state, saveCreds } = await useMultiFileAuthState(carpeta)
-  // WhatsApp rechaza (405) si la version del cliente Web esta desactualizada.
-  // fetchLatestBaileysVersion() a veces devuelve una version vieja del repo;
-  // fetchLatestWaWebVersion() lee el client_revision real de web.whatsapp.com.
   let version
   try {
     const r1 = await fetchLatestWaWebVersion()
@@ -178,6 +175,7 @@ async function iniciarPrincipal() {
   sock.sendMessage = async (...args) => {
     const resultado = await envioBase(...args)
     if (resultado?.key?.id) mensajes.set(resultado.key.id, args[1] || {})
+    logEnvio({ instancia: "BOT PRINCIPAL", destino: args[0], contenido: args[1] })
     return resultado
   }
 
@@ -218,6 +216,7 @@ async function iniciarPrincipal() {
       if (mensaje?.key?.id && mensaje?.message) {
         mensajes.set(mensaje.key.id, mensaje.message)
       }
+      logEntrante({ instancia: "BOT PRINCIPAL", mensaje })
       procesarMensaje(sock, mensaje, { instancia: "BOT PRINCIPAL", subbotManager: subbots }).catch((error) =>
         logError("BOT PRINCIPAL", error, "messages.upsert")
       )
@@ -293,8 +292,6 @@ async function arrancar() {
     subbots: subbots.total()
   })
 
-  // Los sub-bots corren como procesos hijos: se levantan en paralelo escalonado
-  // (1 cada 1.5s) mientras el bot principal se conecta.
   subbots.autoarrancar().catch((error) => logError("SUB-BOTS", error, "autoarranque"))
   await iniciarPrincipal()
   iniciarPanelWeb(() => sockPrincipal, comandosDisponibles)
@@ -302,7 +299,6 @@ async function arrancar() {
 
 arrancar().catch((error) => {
   logError("ARRANQUE", error, "iniciando el bot")
-  // Nunca se apaga: si falló un arranque puntual, reintenta solo la conexión.
   setTimeout(() => {
     iniciarPrincipal().catch((fallo) => {
       logError("ARRANQUE", fallo, "reconexión")
