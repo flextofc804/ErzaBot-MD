@@ -1,8 +1,17 @@
 // ============================================================
-// ErzaBot - MENU SECRETO DE PRUEBAS (solo owner)
+// ErzaBot - MENÚ SECRETO DE PRUEBAS (solo owner)
 // Comando: .erzabot  (NO aparece en .menu ni en .help)
 // Flow interactivo de WhatsApp (interactiveMessage + native flow)
 // Tema Erza: rojo #E53935 + edición navideña ❄️
+//
+// Diseño compacto:
+//   • cabecera corta (una sola caja)
+//   • resumen + grilla de categorías en 2 columnas (sin tirar
+//     todos los comandos juntos)
+//   • cada categoría se abre en una tarjeta con sus subsecciones
+//   • botones ordenados: 1 selector de categorías, 1 selector de
+//     acciones y, dentro de una categoría, 1 selector de comandos
+//     + el botón de volver
 // ============================================================
 import fs from "fs"
 import path from "path"
@@ -38,6 +47,12 @@ const FELIZ = "Fᴇʟɪᴢ Nᴀᴠɪᴅᴀᴅ"
 const DECOR = [ARBOL, COPO, REGALO, MUNECO, CAMPANA, SANTA]
 const TITULO = `${ARBOL} ${ESTRELLA} *EʀᴢᴀBᴏᴛ* ${ESTRELLA} ${ARBOL}`
 const VOLVER = `${ARBOL} Vᴏʟᴠᴇʀ`
+
+// Caja de una sola línea de ancho fijo: así los bordes siempre cierran igual.
+const CAJA_TAPA = "╭━━━━━━━━━━━━━━━━━━━━━╮"
+const CAJA_PIE = "╰━━━━━━━━━━━━━━━━━━━━━╯"
+const SEC_TAPA = "╭─〔"
+const SEC_PIE = "╰───────────────────────╯"
 
 // ============================================================
 // MODO FLOW FULL-SCREEN (experimental, estilo WaBot de las capturas)
@@ -84,63 +99,123 @@ function catDe(nombre) {
   return ""
 }
 
+// ---------- utilidades de formato compacto ----------
+
+// Ancho visible aproximado: los emojis ocupan 2 columnas y el
+// selector de variación (U+FE0F) no suma ancho.
+function anchoVisible(texto) {
+  let total = 0
+  for (const ch of String(texto)) {
+    const cp = ch.codePointAt(0)
+    if (cp === 0xfe0f) continue
+    total += cp >= 0x1f000 ? 2 : 1
+  }
+  return total
+}
+
+function pad(texto, ancho) {
+  const visible = anchoVisible(texto)
+  return visible >= ancho ? String(texto) : String(texto) + " ".repeat(ancho - visible)
+}
+
+function tituloCorto(texto) {
+  const t = String(texto || "")
+  return t ? t.charAt(0).toUpperCase() + t.slice(1).toLowerCase() : ""
+}
+
+function contarCategoria(key) {
+  return (menuCategories[key].sections || []).reduce((total, seccion) => total + (seccion.items || []).length, 0)
+}
+
+function totalComandos() {
+  return menuOrder.reduce((total, key) => total + contarCategoria(key), 0)
+}
+
+function columnas(items, porFila, ancho) {
+  const lineas = []
+  for (let i = 0; i < items.length; i += porFila) {
+    const fila = items.slice(i, i + porFila).map((texto) => pad(texto, ancho)).join("").trimEnd()
+    lineas.push(`┃ ${fila}`)
+  }
+  return lineas
+}
+
+function tituloSeccion(texto) {
+  return `${SEC_TAPA} ${texto} 〕`
+}
+
+// Marca los alias extra sin estirar la línea: "▸ .play +6 › audio de YouTube"
+function sufijoAlias(item) {
+  const base = String(item?.cmd || "").trim().split(/\s+/)[0].toLowerCase()
+  const extras = (Array.isArray(item?.aliases) ? item.aliases : []).filter(
+    (alias) => String(alias).toLowerCase() !== base
+  )
+  return extras.length ? ` +${extras.length}` : ""
+}
+
 function lineasCategoria(key) {
   const cat = menuCategories[key]
   const out = []
   for (const seccion of cat.sections || []) {
-    out.push(`│  ${ESTRELLA} *${seccion.title}*`)
+    out.push(`┃`)
+    out.push(`┃ ${DESTELLO} *${seccion.title}*`)
     for (const item of seccion.items || []) {
-      out.push(`│  ${REGALO} ▸ *.${item.cmd}* ─ ${item.desc || ""}`)
+      const cmd = `▸ *.${item.cmd}*${sufijoAlias(item)}`
+      out.push(item.desc ? `┃ ${cmd} ─ ${item.desc}` : `┃ ${cmd}`)
     }
-    out.push("│")
   }
   return out
 }
 
+// ---------- textos ----------
+
 function textoMenu() {
   const L = []
-  L.push(`╭━━━━「 ${TITULO} 」━━━━╮`)
-  L.push("│")
-  L.push(`│  ${COPO} *Mᴇɴᴜ́ Sᴇᴄʀᴇᴛᴏ ᴅᴇ Pʀᴜᴇʙᴀs* ${COPO}`)
-  L.push(`│  ${SANTA} Sᴏʟᴏ ᴇʟ ᴏᴡɴᴇʀ ᴘᴜᴇᴅᴇ ᴀʙʀɪʀʟᴏ`)
-  L.push(`│  ${REGALO} Eᴅɪᴄɪᴏ́ɴ ᴇsᴘᴇᴄɪᴀʟ ᴅᴇ Nᴀᴠɪᴅᴀᴅ ${MUNECO}`)
-  L.push("│")
-  L.push(`├━━「 ${DESTELLO} ᴘᴀɴᴇʟ ${DESTELLO} 」━━`)
-  L.push(`│  🔍 *Bᴜsᴄᴀᴅᴏʀ* ➜ tocá “Buscar comando...”`)
-  L.push(`│  ${LUZ} ${ELEGIR()}`)
-  L.push("│")
-  L.push(`├━━「 ${ARBOL} ᴄᴀᴛᴇɢᴏʀɪ́ᴀs ${ARBOL} 」━━`)
-  L.push("│")
-  let i = 0
-  for (const key of menuOrder) {
-    const cat = menuCategories[key]
-    const cmds = (cat.sections || []).flatMap((s) => (s.items || []).map((c) => `.${c.cmd}`)).join(" ")
-    L.push(`│  ${DECOR[i++ % DECOR.length]}「 ${cat.emoji} *${cat.title}* 」`)
-    L.push(`│  ┊ ${cmds}`)
-    L.push("│")
-  }
-  L.push(`├━━「 ${CAMPANA} ᴀᴛᴀᴊᴏs ${CAMPANA} 」━━`)
-  L.push(`│  ${ESTRELLA} *.erzabot <categoría>* ➜ ᴀʙʀɪʀ ᴜɴᴀ ᴘᴇsᴛᴀɴ̃ᴀ`)
-  L.push(`│  ${ESTRELLA} *.erzabot flow* ➜ ᴘᴀɴᴛᴀʟʟᴀ ᴄᴏᴍᴘʟᴇᴛᴀ 🧪`)
-  L.push("│")
-  L.push(`╰━━「 ${ARBOL} *${FELIZ}* ${ARBOL} 」━━╯`)
+  L.push(CAJA_TAPA)
+  L.push(`┃  ${ARBOL} ${ESTRELLA} *EʀᴢᴀBᴏᴛ* ${ESTRELLA} ${ARBOL}`)
+  L.push(`┃  ${COPO} Mᴇɴᴜ́ sᴇᴄʀᴇᴛᴏ · ᴏᴡɴᴇʀ`)
+  L.push(CAJA_PIE)
+  L.push(tituloSeccion(`${ESTRELLA} Rᴇsᴜᴍᴇɴ`))
+  L.push(`┃ ${REGALO} Cᴏᴍᴀɴᴅᴏs ${DESTELLO} *${totalComandos()}*`)
+  L.push(`┃ ${MUNECO} Cᴀᴛᴇɢᴏʀɪ́ᴀs ${DESTELLO} *${menuOrder.length}*`)
+  L.push(`┃ ${LUZ} ᴛᴏᴄᴀ́ ᴜɴ ʙᴏᴛᴏ́ɴ ᴘᴀʀᴀ ᴀʙʀɪʀ ᴜɴ ɢʀᴜᴘᴏ`)
+  L.push(SEC_PIE)
+  L.push(tituloSeccion(`${CAMPANA} Cᴀᴛᴇɢᴏʀɪ́ᴀs`))
+  L.push(
+    ...columnas(
+      menuOrder.map((key) => {
+        const cat = menuCategories[key]
+        return `${cat.emoji} ${tituloCorto(cat.title)} ${contarCategoria(key)}`
+      }),
+      2,
+      18
+    )
+  )
+  L.push(SEC_PIE)
+  L.push(tituloSeccion(`${PIEZO} Aᴛᴀᴊᴏs`))
+  L.push(`┃ ▸ *.erzabot <categoría>*`)
+  L.push(`┃ ▸ *.erzabot flow* ${COPO} ᴘᴀɴᴛᴀʟʟᴀ ᴄᴏᴍᴘʟᴇᴛᴀ`)
+  L.push(`┃ ▸ *+N* ${DESTELLO} ᴀʟɪᴀs ᴇxᴛʀᴀs ᴅᴇʟ ᴄᴏᴍᴀɴᴅᴏ`)
+  L.push(SEC_PIE)
+  L.push(`${ARBOL} *${FELIZ}* ${ARBOL}`)
   return L.join("\n")
-}
-
-function ELEGIR() {
-  return "*Eʟɪɢᴇ ᴜɴᴀ ᴄᴀᴛᴇɢᴏʀɪ́ᴀ, ʙᴜsᴄᴀ ᴏ ᴛᴏᴄᴀ ᴜɴ ᴄᴏᴍᴀɴᴅᴏ...*"
 }
 
 function textoCategoria(key) {
   const cat = menuCategories[key]
   const L = []
-  L.push(`╭━━「 ${ARBOL} ${cat.emoji} *${cat.title}* ${COPO} 」━━╮`)
-  L.push("│")
+  L.push(CAJA_TAPA)
+  L.push(`┃  ${cat.emoji} ${ESTRELLA} *${cat.title}* ${DESTELLO} *${contarCategoria(key)}*`)
+  L.push(`┃  ${COPO} ${FELIZ}`)
+  L.push(CAJA_PIE)
+  L.push(tituloSeccion(`${ARBOL} Cᴏᴍᴀɴᴅᴏs`))
   L.push(...lineasCategoria(key))
-  L.push(`├━━「 ${SANTA} ᴀᴛᴀᴊᴏs ${SANTA} 」━━`)
-  L.push(`│  ${COPO} *.erzabot* ─ ᴠᴏʟᴠᴇʀ ᴀʟ ɪɴɪᴄɪᴏ`)
-  L.push(`│  ${DESTELLO} *.erzabot flow* ─ ᴘᴀɴᴛᴀʟʟᴀ ᴄᴏᴍᴘʟᴇᴛᴀ 🧪`)
-  L.push(`╰━━「 ${ARBOL} *${FELIZ}* ${ARBOL} 」━━╯`)
+  L.push(SEC_PIE)
+  L.push(tituloSeccion(`${PIEZO} Aᴛᴀᴊᴏs`))
+  L.push(`┃ ▸ *.erzabot* ${DESTELLO} ᴠᴏʟᴠᴇʀ ᴀʟ ɪɴɪᴄɪᴏ`)
+  L.push(`┃ ▸ *.erzabot flow* ${COPO} ᴘᴀɴᴛᴀʟʟᴀ ᴄᴏᴍᴘʟᴇᴛᴀ`)
+  L.push(SEC_PIE)
+  L.push(`${ARBOL} *${FELIZ}* ${ARBOL}`)
   return L.join("\n")
 }
 
@@ -148,21 +223,61 @@ function CODA() {
   return `${ARBOL} ${FELIZ} ${COPO} ${CORAZON} EʀᴢᴀBᴏᴛ-MD/OFC`
 }
 
-// Secciones del buscador: cada categoría actúa como pestaña, cada fila ejecuta su comando
-function seccionesBuscador() {
-  return menuOrder.map((key) => {
-    const cat = menuCategories[key]
-    return {
-      title: `${ARBOL} ${cat.emoji} ${cat.title}`,
-      rows: (cat.sections || []).flatMap((seccion) =>
-        (seccion.items || []).map((item) => ({
-          id: `.${item.cmd}`,
-          title: `${REGALO} .${item.cmd}`,
-          description: item.desc || (seccion.title || "")
-        }))
-      )
-    }
-  })
+// ---------- botones: un selector por función, nada amontonado ----------
+
+const DESTACADAS = TABS.map((t) => t.key)
+
+function filaCategoria(key) {
+  const cat = menuCategories[key]
+  return {
+    id: `.erzabot ${key}`,
+    title: `${cat.emoji} ${tituloCorto(cat.title)}`,
+    description: `${contarCategoria(key)} ᴄᴏᴍᴀɴᴅᴏs`
+  }
+}
+
+// Selector del menú principal: categorías destacadas + todas las demás
+function seccionesCategorias() {
+  const resto = menuOrder.filter((key) => !DESTACADAS.includes(key))
+  return [
+    { title: `${ESTRELLA} Dᴇsᴛᴀᴄᴀᴅᴀs`, rows: DESTACADAS.map(filaCategoria) },
+    { title: `${CAMPANA} Tᴏᴅᴀs`, rows: resto.map(filaCategoria) }
+  ]
+}
+
+// Selector de acciones rápidas (comandos sueltos que se ejecutan al tocar)
+function seccionesAcciones() {
+  const rows = ACCIONES.map((accion) => ({ id: accion.id, title: accion.display_text }))
+  rows.push({ id: ".erzabot flow", title: `${ESTRELLA} Pʀᴏʙᴀʀ Fʟᴏᴡ 🧪`, description: "ᴘᴀɴᴛᴀʟʟᴀ ᴄᴏᴍᴘʟᴇᴛᴀ" })
+  return [{ title: `${PIEZO} Aᴄᴄɪᴏɴᴇs`, rows }]
+}
+
+// Selector de comandos de la categoría abierta: bloques de 10 filas juntando
+// subsecciones seguidas, así no quedan pestañas de 1 o 2 comandos.
+function seccionesComandos(key) {
+  const cat = menuCategories[key]
+  const planos = []
+  for (const seccion of cat.sections || []) {
+    for (const item of seccion.items || []) planos.push({ item, seccion })
+  }
+  const secciones = []
+  // reparto parejo: con 11 comandos salen bloques de 6 y 5, no de 10 y 1
+  const bloques = Math.max(1, Math.ceil(planos.length / 10))
+  const tamano = Math.max(1, Math.ceil(planos.length / bloques))
+  for (let i = 0; i < planos.length; i += tamano) {
+    const bloque = planos.slice(i, i + tamano)
+    const base = bloque[0].seccion.title
+    const continua = i > 0 && planos[i - 1].seccion.title === base
+    secciones.push({
+      title: `${ESTRELLA} ${base}${continua ? " …" : ""}`.slice(0, 24),
+      rows: bloque.map(({ item, seccion }) => ({
+        id: `.${item.cmd}`,
+        title: `.${item.cmd}`.slice(0, 24),
+        description: String(item.desc || seccion.title || "").slice(0, 72)
+      }))
+    })
+  }
+  return secciones
 }
 
 // ============================================================
@@ -226,8 +341,8 @@ async function mandarFlowGalaxy(ctx, key) {
   }
   const cat = key && menuCategories[key] ? menuCategories[key] : null
   const texto = cat
-    ? `${TITULO}\n\n${ARBOL} *${cat.title}* ${COPO}\n${MUNECO} Eʟɪɢᴇ ᴜɴ ᴄᴏᴍᴀɴᴅᴏ, ʙᴜsᴄᴀ ᴏ ᴠᴏʟᴠᴇ́ ᴀʟ ɪɴɪᴄɪᴏ 👇`
-    : `${TITULO}\n\n${SANTA} *${FELIZ}* ${REGALO}\n${COPO} Eʟɪɢᴇ ᴜɴᴀ ᴄᴀᴛᴇɢᴏʀɪ́ᴀ, ʙᴜsᴄᴀ ᴏ ᴛᴏᴄᴀ ᴜɴ ᴄᴏᴍᴀɴᴅᴏ...`
+    ? `${TITULO}\n\n${cat.emoji} *${cat.title}* ${DESTELLO} ${contarCategoria(key)}\n${COPO} Eʟɪɢᴇ ᴜɴ ᴄᴏᴍᴀɴᴅᴏ ᴏ ᴠᴏʟᴠᴇ́ ᴀʟ ɪɴɪᴄɪᴏ 👇`
+    : `${TITULO}\n\n${COPO} Mᴇɴᴜ́ sᴇᴄʀᴇᴛᴏ · ᴏᴡɴᴇʀ\n${REGALO} *${totalComandos()}* ᴄᴏᴍᴀɴᴅᴏs · *${menuOrder.length}* ᴄᴀᴛᴇɢᴏʀɪ́ᴀs\n${ESTRELLA} Eʟɪɢᴇ ᴜɴᴀ ᴄᴀᴛᴇɢᴏʀɪ́ᴀ ᴏ ᴜɴᴀ ᴀᴄᴄɪᴏ́ɴ 👇`
   const message = generateWAMessageFromContent(
     from,
     {
@@ -274,17 +389,16 @@ function botonesMain() {
     {
       name: "single_select",
       buttonParamsJson: JSON.stringify({
-        title: `${COPO} Bᴜsᴄᴀʀ ᴄᴏᴍᴀɴᴅᴏ...`,
-        sections: seccionesBuscador()
+        title: `${CAMPANA} Aʙʀɪʀ ᴄᴀᴛᴇɢᴏʀɪ́ᴀ`,
+        sections: seccionesCategorias()
       })
     },
-    ...TABS.map((t) => ({
-      name: "quick_reply",
-      buttonParamsJson: JSON.stringify({ id: `.erzabot ${t.key}`, display_text: t.label })
-    })),
     {
-      name: "quick_reply",
-      buttonParamsJson: JSON.stringify({ id: ".erzabot flow", display_text: `${ESTRELLA} Pʀᴏʙᴀʀ Fʟᴏᴡ 🧪` })
+      name: "single_select",
+      buttonParamsJson: JSON.stringify({
+        title: `${ESTRELLA} Aᴄᴄɪᴏɴᴇs ʀᴀ́ᴘɪᴅᴀs`,
+        sections: seccionesAcciones()
+      })
     }
   ]
   if (URL_EXTRA && /^https?:\/\//i.test(URL_EXTRA)) {
@@ -296,19 +410,14 @@ function botonesMain() {
   return botones
 }
 
-function botonesCategoria() {
+function botonesCategoria(key) {
   return [
     {
       name: "single_select",
       buttonParamsJson: JSON.stringify({
-        title: `${COPO} Bᴜsᴄᴀʀ ᴄᴏᴍᴀɴᴅᴏ...`,
-        sections: seccionesBuscador()
+        title: `${COPO} Cᴏᴍᴀɴᴅᴏs`,
+        sections: seccionesComandos(key)
       })
-    },
-    ...ACCIONES.map((a) => ({ name: "quick_reply", buttonParamsJson: JSON.stringify(a) })),
-    {
-      name: "quick_reply",
-      buttonParamsJson: JSON.stringify({ id: ".erzabot flow", display_text: `${ESTRELLA} Pʀᴏʙᴀʀ Fʟᴏᴡ 🧪` })
     },
     { name: "quick_reply", buttonParamsJson: JSON.stringify({ id: ".erzabot", display_text: VOLVER }) }
   ]
@@ -445,11 +554,11 @@ export default {
         // MODO EXPERIMENTAL: flow full-screen con galaxy_message
         await mandarFlowGalaxy(ctx, pedidoFlowCat ? filtro : null)
       } else if (filtro) {
-        await mandarFlow(ctx, textoCategoria(filtro), botonesCategoria())
+        await mandarFlow(ctx, textoCategoria(filtro), botonesCategoria(filtro))
       } else {
         // Mensaje de invitación antes del Flow
         const banner = bannerResuelto()
-        const invitacion = `${TITULO}\n\n${REGALO} *Mᴇɴᴜ́ ɴᴀᴠɪᴅᴇɴ̃ᴏ ᴅᴇʟ ᴏᴡɴᴇʀ* ${SANTA}\n${COPO} Toca aquí para abrirlo 👇`
+        const invitacion = `${TITULO}\n\n${COPO} *Mᴇɴᴜ́ sᴇᴄʀᴇᴛᴏ · ᴏᴡɴᴇʀ*\n${REGALO} *${totalComandos()}* ᴄᴏᴍᴀɴᴅᴏs · *${menuOrder.length}* ᴄᴀᴛᴇɢᴏʀɪ́ᴀs\n${ESTRELLA} Toca aquí para abrirlo 👇`
         if (banner) {
           await ctx.sock.sendMessage(
             ctx.from,
