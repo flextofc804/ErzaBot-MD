@@ -24,10 +24,6 @@ function apagarLimpio() {
   heartbeatTimer = null
   if (pairingTimer) clearTimeout(pairingTimer)
   pairingTimer = null
-  if (grupoOficialTimer) clearTimeout(grupoOficialTimer)
-  grupoOficialTimer = null
-  if (grupoOficialRetryTimer) clearTimeout(grupoOficialRetryTimer)
-  grupoOficialRetryTimer = null
   try {
     sock?.end(undefined)
   } catch {}
@@ -44,7 +40,6 @@ const NUMERO = String(process.env.SUBBOT_NUM || "").replace(/[^0-9]/g, "")
 const MODO_QR = process.env.MODO_QR === "1"
 const SILENCIOSO = process.env.SILENCIOSO === "1"
 const RESPUESTA_JID = process.env.RESPUESTA_JID || `${NUMERO}@s.whatsapp.net`
-const GRUPO_OFICIAL_INVITE = "HurikkSgXWbIdxH1S99MUz"
 const CARPETA_SESION = path.join(RAIZ, "sessions", "subbots", NUMERO)
 const BACKOFF = [3, 6, 12, 25, 45]
 const TTL_PAIRING_MS = Number(process.env.SUBBOT_PAIRING_TTL_MS || 120000)
@@ -57,11 +52,7 @@ let reconectando = false
 let fallosSesion = 0
 let heartbeatTimer = null
 let pairingTimer = null
-let grupoOficialTimer = null
-let grupoOficialRetryTimer = null
-let grupoOficialUnido = false
-let grupoOficialEnCurso = false
-let intentosGrupoOficial = 0
+let sincronizandoGruposEnCurso = false
 let ultimoReporteGrupos = 0
 const metaGrupos = new Map()
 const mensajes = new Map()
@@ -175,10 +166,6 @@ process.on("message", (msg) => {
     } catch {}
     process.exit(0)
   }
-  if (msg.type === "joinOfficialGroup") {
-    unirseGrupoOficial().catch(() => {})
-    return
-  }
   if (msg.type === "sendText") {
     ;(async () => {
       try {
@@ -225,7 +212,8 @@ async function obtenerVersion() {
 }
 
 async function sincronizarGrupos() {
-  if (!sock?.groupFetchAllParticipating) return
+  if (!sock?.groupFetchAllParticipating || sincronizandoGruposEnCurso) return
+  sincronizandoGruposEnCurso = true
   try {
     const grupos = await sock.groupFetchAllParticipating()
     const lista = Object.values(grupos || {}).filter((meta) => meta?.id)
@@ -243,36 +231,8 @@ async function sincronizarGrupos() {
     })
   } catch (error) {
     logError(`SUB-BOT +${NUMERO}`, error, "sincronizando grupos")
-  }
-}
-
-const REINTENTOS_GRUPO = [30000, 90000, 180000]
-async function unirseGrupoOficial() {
-  if (!sock?.groupAcceptInvite || grupoOficialUnido || grupoOficialEnCurso) return
-  grupoOficialEnCurso = true
-  try {
-    await sock.groupAcceptInvite(GRUPO_OFICIAL_INVITE)
-    grupoOficialUnido = true
-    intentosGrupoOficial = 0
-    logSubbot(`+${NUMERO}`, "unido al grupo oficial ✅")
-  } catch (error) {
-    const msg = String(error?.message || error || "")
-    if (/already|participant|in group/i.test(msg)) {
-      grupoOficialUnido = true
-      return
-    }
-    const espera = REINTENTOS_GRUPO[intentosGrupoOficial]
-    intentosGrupoOficial += 1
-    if (!espera) {
-      logError(`SUB-BOT +${NUMERO}`, error, "uniéndose al grupo oficial: se dejan de reintentar")
-      return
-    }
-    logSubbot(`+${NUMERO}`, `no se pudo unir al grupo oficial (${msg || "sin detalle"}): reintento en ${espera / 1000}s`)
-    grupoOficialRetryTimer = setTimeout(() => {
-      unirseGrupoOficial().catch(() => {})
-    }, espera)
   } finally {
-    grupoOficialEnCurso = false
+    sincronizandoGruposEnCurso = false
   }
 }
 
@@ -398,11 +358,9 @@ async function conectar(reconexion = false) {
         }, 25000)
         enviarIPC({ type: "status", conectado: true })
         logSubbot(`+${NUMERO}`, "conectado correctamente ✅")
-        sincronizarGrupos()
-        clearTimeout(grupoOficialTimer)
-        grupoOficialTimer = setTimeout(() => {
-          unirseGrupoOficial().catch(() => {})
-        }, 8000)
+        setTimeout(() => {
+          sincronizarGrupos().catch(() => {})
+        }, 12000)
         if (yaRegistrada) enviarIPC({ type: "ready", registered: true })
         return
       }
