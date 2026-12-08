@@ -5,6 +5,15 @@ import { Readable } from "stream"
 import { pipeline } from "stream/promises"
 
 const root = path.dirname(fileURLToPath(import.meta.url))
+// Las descargas van a yt-tmp (igual que las de yt-dlp) y no a la raiz del bot:
+// Baileys necesita espacio extra para cifrar antes de subir, y un archivo
+// pesado suelto en la raiz termina llenando el disco del host.
+const TMP_DIR = path.join(root, "yt-tmp")
+const ESPACIO_MINIMO = 300 * 1024 * 1024
+const EDAD_RESTOS_MS = 30 * 60 * 1000
+const EDAD_MEDIA_MS = 2 * 60 * 60 * 1000
+
+const TIEMPO_DESCARGA_MS = 30 * 60 * 1000
 
 export const API_BASE_URL = "https://zeta-core-api.vercel.app"
 
@@ -13,6 +22,73 @@ const ESPERA_MS = 2000
 
 function log(mensaje) {
   console.log(`[YT-COBALT] ${mensaje}`)
+}
+
+function borrarArchivo(ruta) {
+  try {
+    if (ruta && fs.existsSync(ruta)) fs.unlinkSync(ruta)
+  } catch {}
+}
+
+function gigabytes(bytes) {
+  return `${(Number(bytes) / 1024 / 1024 / 1024).toFixed(1)} GB`
+}
+
+function espacioLibreEn(dir) {
+  try {
+    if (typeof fs.statfsSync !== "function") return null
+    const st = fs.statfsSync(dir)
+    return Number(st.bavail) * Number(st.bsize)
+  } catch {
+    return null
+  }
+}
+
+// Convierte el error crudo del sistema en algo que el comando pueda explicar.
+function errorDeDisco(e) {
+  const texto = String(e?.message || e)
+  if (!/ENOSPC|no space left|EFBIG|EDQUOT/i.test(texto)) return e
+  const libre = espacioLibreEn(TMP_DIR)
+  const detalle = libre !== null ? ` (quedan ${gigabytes(libre)} libres)` : ""
+  const err = new Error(`no hay espacio en disco para bajar y enviar este video${detalle}`)
+  err.sinEspacio = true
+  return err
+}
+
+// Restos de descargas cortadas: .part huerfanos y videos completos que quedaron
+// sin enviarse (crashes, reinicios, cortes de WhatsApp). Son los que llenan el
+// disco del host. Nunca se toca nada reciente para no romper una descarga viva.
+function limpiarDescargasViejas() {
+  const ahora = Date.now()
+  const revisar = (dir, decidir) => {
+    let nombres = []
+    try {
+      nombres = fs.readdirSync(dir)
+    } catch {
+      return
+    }
+    for (const nombre of nombres) {
+      const ruta = path.join(dir, nombre)
+      try {
+        const info = fs.statSync(ruta)
+        if (!info.isFile()) continue
+        if (decidir(nombre, info)) borrarArchivo(ruta)
+      } catch {}
+    }
+  }
+  // yt-tmp: .part/.ytdl de intentos fallidos y media que quedo abandonada.
+  revisar(TMP_DIR, (nombre, info) =>
+    /\.(part|ytdl)$/i.test(nombre)
+      ? ahora - info.mtimeMs > EDAD_RESTOS_MS
+      : ahora - info.mtimeMs > EDAD_MEDIA_MS
+  )
+  // Raiz del bot: versiones anteriores dejaban aca los .part y los mp4 de
+  // comandos que se cortaron, y nunca los borraban.
+  revisar(root, (nombre, info) => {
+    if (!/^zenith_/i.test(nombre)) return false
+    if (/\.(part|ytdl)$/i.test(nombre)) return ahora - info.mtimeMs > EDAD_RESTOS_MS
+    return /\.(mp4|webm|mkv|mov|m4a|mp3|opus)$/i.test(nombre) && ahora - info.mtimeMs > EDAD_MEDIA_MS
+  })
 }
 
 export function videoIdDe(input) {
@@ -149,7 +225,7 @@ async function bajarArchivo(downloadUrl, destino, kind) {
       Accept: "*/*"
     },
     redirect: "follow",
-    signal: AbortSignal.timeout(900000)
+    signal: AbortSignal.timeout(TIEMPO_DESCARGA_MS)
   })
   if (!response.ok) {
     let data = null
@@ -166,18 +242,47 @@ async function bajarArchivo(downloadUrl, destino, kind) {
     } catch {}
     throw new Error(mensajeDeErrorApi(data, response.status))
   }
-  await pipeline(Readable.fromWeb(response.body), fs.createWriteStream(destino))
+
+  // Baileys cifra el archivo en la carpeta temporal antes de subirlo: ademas
+  // del video hacen falta ~1 tamano mas libre para que el envio no falle.
+  const esperado = Number(response.headers.get("content-length")) || 0
+  const libre = espacioLibreEn(TMP_DIR)
+  if (libre !== null) {
+    const necesario = esperado > 0 ? Math.round(esperado * 1.1) * 2 + 100 * 1024 * 1024 : ESPACIO_MINIMO
+    if (libre < necesario) {
+      try { response.body?.cancel?.() } catch {}
+      const err = new Error(
+        `no hay espacio en disco para bajar y enviar este video (necesito ${gigabytes(necesario)} libres y hay ${gigabytes(libre)})`
+      )
+      err.sinEspacio = true
+      throw err
+    }
+  }
+
+  try {
+    await pipeline(Readable.fromWeb(response.body), fs.createWriteStream(destino))
+  } catch (e) {
+    borrarArchivo(destino)
+    throw errorDeDisco(e)
+  }
   if (fs.existsSync(destino) && fs.statSync(destino).size > 10240) {
     return { file: destino, contentType }
   }
-  try {
-    fs.unlinkSync(destino)
-  } catch {}
+  borrarArchivo(destino)
   throw new Error("archivo vacio de la API")
 }
 
 export async function descargarYtCobalt(kind, input, prefix) {
-  const destino = path.join(root, `${prefix}.part`)
+  fs.mkdirSync(TMP_DIR, { recursive: true })
+  limpiarDescargasViejas()
+  const libreAlEmpezar = espacioLibreEn(TMP_DIR)
+  if (libreAlEmpezar !== null && libreAlEmpezar < ESPACIO_MINIMO) {
+    const err = new Error(`no hay espacio en disco para descargar (quedan ${gigabytes(libreAlEmpezar)} libres)`)
+    err.sinEspacio = true
+    throw err
+  }
+  const nombre = String(prefix || `zenith_mp4_${Date.now()}`).replace(/[^\w.-]/g, "_")
+  const destino = path.join(TMP_DIR, `${nombre}.part`)
   let ultimoError = null
   for (let intento = 1; intento <= INTENTOS; intento++) {
     try {
@@ -186,8 +291,11 @@ export async function descargarYtCobalt(kind, input, prefix) {
       const { file, contentType } = await bajarArchivo(downloadUrl, destino, kind)
       return { file, title, videoId, mimeType: mimetypeDe(contentType, file, kind) }
     } catch (e) {
+      borrarArchivo(destino)
       ultimoError = e
       if (String(e?.message || e) === "AGE_RESTRICTED" || e?.reintentar === false) throw e
+      // Sin espacio no se reintenta: cada intento vuelve a llenar el disco.
+      if (e?.sinEspacio || /no hay espacio/i.test(String(e?.message || e))) throw e
       if (intento < INTENTOS) await new Promise((r) => setTimeout(r, ESPERA_MS))
     }
   }
