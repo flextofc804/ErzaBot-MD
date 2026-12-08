@@ -28,8 +28,14 @@ function explicarError(mensaje) {
   if (/not made this video available in your country|available in your country/i.test(texto)) {
     return "🌍 Ese video está bloqueado por región: el que lo subió solo lo habilitó para Latinoamérica y el servidor no está ahí.\n> Probá con otra película"
   }
-  if (/no hay espacio en disco/i.test(texto)) {
-    return "💾 El servidor no tiene espacio libre para bajar ese video.\n> Hay que limpiar la carpeta yt-tmp en el panel de archivos"
+  if (/no hay espacio/i.test(texto)) {
+    return "💾 El servidor no tiene espacio libre para bajar y enviar ese video.\n> Hay que limpiar yt-tmp y la carpeta temporal en el panel de archivos"
+  }
+  if (/solo acepta documentos de hasta 2 GB|no acepta documentos tan grandes/i.test(texto)) {
+    return "📦 Ese video no entra como documento (WhatsApp acepta hasta 2 GB).\n> Probá con uno más corto"
+  }
+  if (/demasiado chico|no es un video valido/i.test(texto)) {
+    return "⚠️ YouTube devolvió un archivo que no es un video.\n> Probá de nuevo o con otro video"
   }
   if (/descarga pesada en curso/i.test(texto)) {
     return "⏳ Ya hay una descarga pesada en curso en el servidor.\n> Espera que termine y proba de nuevo"
@@ -59,6 +65,7 @@ async function bajarLocal(descargarVideoLocal, consulta, meta, sock, m) {
   let aviso = 0
   const { archivo, titulo } = await descargarVideoLocal(consulta, {
     videoId: meta?.videoId,
+    duracion: Number(meta?.duracion) || 0,
     onProgreso: (pct) => {
       while (umbrales[aviso] !== undefined && pct >= umbrales[aviso]) {
         aviso++
@@ -94,7 +101,8 @@ export default {
         if (elegido) consulta = `https://www.youtube.com/watch?v=${elegido.id}`
       }
 
-      const { zetaCorePlayMeta, zetaCorePlayDl, descargarVideoLocal } = await import("../../youtube.js")
+      const { zetaCorePlayMeta, zetaCorePlayDl } = await import("../../youtube.js")
+      const { descargarVideoLocal } = await import("../../lib/descarga-larga.js")
       let meta = null
       let errorApi = null
       try {
