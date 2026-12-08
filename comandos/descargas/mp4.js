@@ -14,6 +14,21 @@ function explicarError(mensaje) {
   if (texto.includes("falta la clave") || texto.toLowerCase().includes("clave invalida")) {
     return "⚠️ Falta la clave de descarga en el servidor.\n> Tiene que estar en la línea 3 de zeta-core.txt"
   }
+  if (/no hay espacio|ENOSPC|no space left/i.test(texto)) {
+    return "💾 El servidor se quedó sin espacio libre para bajar y enviar ese video.\n> El bot ya limpia solo los archivos viejos: probá de nuevo en un minuto\n> Si sigue igual, borrá la carpeta yt-tmp desde el panel de archivos"
+  }
+  if (/solo acepta documentos de hasta 2 GB|no acepta documentos tan grandes/i.test(texto)) {
+    return "📦 Ese video no entra como documento (WhatsApp acepta hasta 2 GB).\n> Probá con uno más corto"
+  }
+  if (/sign in to confirm|confirm you.?re not a bot/i.test(texto)) {
+    return "🤖 YouTube le está pidiendo verificación al servidor.\n> Subí un cookies.txt a la carpeta del bot y probá de nuevo"
+  }
+  if (/descarga pesada en curso/i.test(texto)) {
+    return "⏳ Ya hay otra descarga pesada en curso en el servidor.\n> Esperá que termine y probá de nuevo"
+  }
+  if (/subida a WhatsApp fallo/i.test(texto)) {
+    return "✅ El video se descargó bien en el servidor, pero WhatsApp cortó la subida.\n> Probá de nuevo; si sigue, es la conexión del servidor con WhatsApp"
+  }
   if (texto.includes("IP_BLOQUEADA")) return "⚠️ La IP del servidor está bloqueada temporalmente por YouTube.\n> Probá de nuevo en 1 o 2 minutos"
   if (/401|DL_KEY/i.test(texto)) return "🔑 La clave del API está desactualizada.\n> Hay que actualizar la DL_KEY en Vercel o en zeta-core.txt"
   if (/timeout|aborted/i.test(texto)) return "⏳ La API tardó demasiado en procesar el video.\n> Probá de nuevo en unos minutos"
@@ -37,9 +52,11 @@ export default {
 
     m.reaccionar(["⏳", "🎬"]).catch(() => {})
 
+    let descargado = null
     try {
       const { descargarYtCobalt } = await import("../../yt-cobalt.js")
       const resultado = await descargarYtCobalt("video", consulta, `zenith_mp4_${Date.now()}`)
+      descargado = resultado?.file || null
 
       let meta = null
       try {
@@ -82,26 +99,35 @@ export default {
           { quoted: m.mensaje || undefined }
         )
 
-      if (tamano > LIMITE_VIDEO) {
-        await enviarComoDocumento()
-      } else {
-        try {
-          await sock.sendMessage(
-            m.chat,
-            {
-              video: { url: resultado.file },
-              mimetype: resultado.mimeType || "video/mp4"
-            },
-            { quoted: m.mensaje || undefined }
-          )
-        } catch {
+      try {
+        if (tamano > LIMITE_VIDEO) {
           await enviarComoDocumento()
+        } else {
+          try {
+            await sock.sendMessage(
+              m.chat,
+              {
+                video: { url: resultado.file },
+                mimetype: resultado.mimeType || "video/mp4"
+              },
+              { quoted: m.mensaje || undefined }
+            )
+          } catch {
+            await enviarComoDocumento()
+          }
         }
+      } catch (errorEnvio) {
+        // Que el aviso diga que el video bajo bien y lo que fallo fue el envio.
+        const tamanoMB = Math.round((tamano || 0) / 1024 / 1024)
+        throw new Error(`la subida a WhatsApp fallo (${tamanoMB} MB): ${errorEnvio?.message || errorEnvio}`)
       }
       m.reaccionar(["✅"]).catch(() => {})
-      removeFile(resultado.file)
     } catch (error) {
       await m.reply(panel("ERROR EN MP4", explicarError(error?.message || error)))
+    } finally {
+      // Si el envio falla o se corta, el archivo se borra igual: dejarlo en
+      // disco era lo que terminaba llenando el servidor.
+      if (descargado) removeFile(descargado)
     }
   }
 }
