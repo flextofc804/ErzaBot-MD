@@ -278,7 +278,27 @@ async function apiStatus(req, res) {
       uptimeSeg: Math.floor((ahora - desde) / 1000)
     }
   })
+  let db = {}
+  try {
+    db = obtenerDB() || {}
+  } catch {}
+  const perfiles = db.profiles && typeof db.profiles === "object" ? Object.keys(db.profiles).length : 0
+  const chats = db.groups && typeof db.groups === "object" ? Object.keys(db.groups) : []
+  const grupos = chats.filter((id) => String(id).endsWith("@g.us")).length
   responder(res, 200, {
+    // Campos que usa la web (igual que Minato).
+    mainOnline: botPrincipalOnline,
+    users: perfiles,
+    groups: grupos,
+    bots: 1 + conectados,
+    subs: conectados,
+    maxSubs: MAX_SUBBOTS,
+    build: "2.1.0",
+    locked: Boolean(PANEL_PASS),
+    feed: [],
+    top: [],
+    executed: 0,
+    // Campos del panel de Erza.
     botPrincipal: botPrincipalOnline ? "Online" : "Offline",
     botPrincipalPausado: instanciaPausada("principal"),
     totalSubbots: conectados,
