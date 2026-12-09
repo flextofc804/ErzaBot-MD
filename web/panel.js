@@ -26,6 +26,7 @@ import {
 } from "../lib/panelState.js"
 import subbots from "../lib/subbotManager.js"
 import { revisar as revisarEscudo, recordar, blindar, modoAtaque } from "../lib/escudo.js"
+import { listaEnVivo, topComandos, totalEjecutados } from "../lib/actividad.js"
 
 const __filename = fileURLToPath(import.meta.url)
 const RAIZ = path.dirname(path.dirname(__filename))
@@ -297,9 +298,10 @@ async function datosStatus() {
     maxSubs: MAX_SUBBOTS,
     build: "2.1.0",
     locked: Boolean(PANEL_PASS),
-    feed: [],
-    top: [],
-    executed: 0,
+    // Actividad en vivo: solo nombre del comando y hora (nunca el mensaje).
+    feed: listaEnVivo({ limite: 12 }),
+    top: topComandos(5),
+    executed: totalEjecutados(),
     // Campos del panel de Erza.
     botPrincipal: botPrincipalOnline ? "Online" : "Offline",
     botPrincipalPausado: instanciaPausada("principal"),
@@ -315,6 +317,26 @@ async function datosStatus() {
 async function apiStatus(req, res) {
   // Cache de 2s: el panel refresca cada 5s y la base no se satura.
   const datos = await recordar("status", 2000, datosStatus)
+  responder(res, 200, datos)
+}
+
+// Actividad de comandos en vivo.
+//   - Dueño global: ve todos los bots y el grupo donde se usó.
+//   - Dueño de un sub-bot: ve SOLO los comandos de su propio número.
+//   - Sin token ni clave: sin datos (el panel le pide vincular su sub-bot).
+async function apiFeed(req, res) {
+  const admin = esAdmin(req, {})
+  const numero = numeroDeToken(req, {})
+  if (!admin && !numero) {
+    return responder(res, 200, { ok: false, feed: [], top: [], executed: 0, motivo: "vincula-tu-sub-bot" })
+  }
+  // Cache de 5s por dueño: se lee igual aunque el panel refresque seguido.
+  const datos = await recordar(`feed:${admin ? "admin" : numero}`, 5000, async () => ({
+    ok: true,
+    feed: listaEnVivo({ numero: admin ? "" : numero, grupo: true, limite: 25 }),
+    top: topComandos(5),
+    executed: totalEjecutados()
+  }))
   responder(res, 200, datos)
 }
 
@@ -826,6 +848,7 @@ async function manejarRequest(req, res) {
     return responder(res, 200, datos)
   }
   if (pathname === "/api/status" && req.method === "GET") return apiStatus(req, res)
+  if (pathname === "/api/feed" && req.method === "GET") return apiFeed(req, res)
   if (pathname === "/api/me" && req.method === "GET") return apiMe(req, res)
   if (pathname === "/api/pair" && req.method === "POST") return apiPair(req, res)
   if (pathname === "/api/recover/request" && req.method === "POST") return apiRecoverRequest(req, res)
@@ -1158,6 +1181,19 @@ body.admin .admin-block{display:block}
         </table>
       </div>
       <div class="footer-note">Los números se muestran censurados. Tus ajustes y tu sesión se manejan desde «Mi Sub-Bot».</div>
+    </div>
+    <div class="spacer"></div>
+
+    <div class="card" id="feedCard">
+      <h3>▸ Comandos en Vivo (<span id="feedTotal">0</span> ejecutados)</h3>
+      <div class="footer-note">Se ve el comando y la hora, nunca el texto del mensaje. El dueño global ve todos los bots; cada sub-bot ve solo lo suyo. Se borra al reiniciar.</div>
+      <div class="table-wrap">
+        <table class="table">
+          <thead><tr><th>Hora</th><th>Comando</th><th>Bot</th><th>Grupo</th></tr></thead>
+          <tbody id="feedBody"><tr><td colspan="4" style="color:var(--muted)">Sin actividad todavía.</td></tr></tbody>
+        </table>
+      </div>
+      <div class="footer-note" id="feedTop"></div>
     </div>
   </div>
 
@@ -1877,6 +1913,42 @@ document.getElementById('adminOk').addEventListener('click', async function () {
   }
 });
 
+function pintarFeed(d) {
+  var body = document.getElementById('feedBody');
+  if (!body) return;
+  var total = document.getElementById('feedTotal');
+  if (total) total.textContent = (d && d.executed) ? d.executed : 0;
+  var nota = document.getElementById('feedTop');
+  if (nota) {
+    var top = (d && Array.isArray(d.top)) ? d.top : [];
+    nota.textContent = top.length
+      ? 'Más usados: ' + top.map(function (x) { return '.' + x.cmd + ' (' + x.veces + ')'; }).join(' · ')
+      : 'Todavía no hay comandos contados.';
+  }
+  if (!d || d.ok === false) {
+    body.innerHTML = '<tr><td colspan="4" style="color:var(--muted)">Vinculá y conectá tu Sub-Bot para ver tu actividad.</td></tr>';
+    return;
+  }
+  var lista = Array.isArray(d.feed) ? d.feed : [];
+  if (!lista.length) {
+    body.innerHTML = '<tr><td colspan="4" style="color:var(--muted)">Sin actividad todavía.</td></tr>';
+    return;
+  }
+  body.innerHTML = lista.map(function (e) {
+    var hora = new Date(e.t).toLocaleTimeString('es-AR');
+    var quien = (me.isAdminGlobal && e.numero) ? '+' + e.numero : (e.de || 'Principal');
+    return '<tr><td class="mono">' + esc(hora) + '</td><td class="mono">.' + esc(e.cmd) + '</td>' +
+      '<td class="mono">' + esc(quien) + '</td><td>' + esc(e.grupo || '—') + '</td></tr>';
+  }).join('');
+}
+
+async function cargarFeed() {
+  try {
+    var d = await apiGet('/api/feed');
+    pintarFeed(d);
+  } catch (e) { console.error(e); }
+}
+
 setInterval(function () {
   document.querySelectorAll('td[data-since]').forEach(function (td) {
     var since = parseInt(td.dataset.since, 10);
@@ -1890,10 +1962,12 @@ setInterval(function () {
   entradaAdmin();
   route();
   await cargarStatus();
+  await cargarFeed();
   setInterval(async function () {
     await refreshMe();
     await cargarStatus();
   }, 5000);
+  setInterval(cargarFeed, 5000);
 })();
 </script>
 </body>
