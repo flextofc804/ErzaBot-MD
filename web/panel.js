@@ -25,6 +25,7 @@ import {
   guardarInterruptores
 } from "../lib/panelState.js"
 import subbots from "../lib/subbotManager.js"
+import { revisar as revisarEscudo, recordar, blindar, modoAtaque } from "../lib/escudo.js"
 
 const __filename = fileURLToPath(import.meta.url)
 const RAIZ = path.dirname(path.dirname(__filename))
@@ -257,7 +258,7 @@ function migrarEstadoPanel() {
 }
 
 // ---------- API ----------
-async function apiStatus(req, res) {
+async function datosStatus() {
   const sock = getSock()
   const botPrincipalOnline = Boolean(sock && sock.user)
   let lista = []
@@ -286,7 +287,7 @@ async function apiStatus(req, res) {
   const perfiles = db.profiles && typeof db.profiles === "object" ? Object.keys(db.profiles).length : 0
   const chats = db.groups && typeof db.groups === "object" ? Object.keys(db.groups) : []
   const grupos = chats.filter((id) => String(id).endsWith("@g.us")).length
-  responder(res, 200, {
+  return {
     // Campos que usa la web (igual que Minato).
     mainOnline: botPrincipalOnline,
     users: perfiles,
@@ -308,7 +309,13 @@ async function apiStatus(req, res) {
     uptimeSeg: Math.floor((Date.now() - inicioMs) / 1000),
     ramMB: Math.round(process.memoryUsage().rss / 1024 / 1024),
     subbots: subbotsPublicos
-  })
+  }
+}
+
+async function apiStatus(req, res) {
+  // Cache de 2s: el panel refresca cada 5s y la base no se satura.
+  const datos = await recordar("status", 2000, datosStatus)
+  responder(res, 200, datos)
 }
 
 async function apiMe(req, res) {
@@ -770,30 +777,53 @@ async function manejarRequest(req, res) {
   }
   const urlObj = new URL(req.url, "http://" + (req.headers.host || "localhost"))
   const pathname = urlObj.pathname
+
+  // ESCUDO: limite por IP, por ruta y por segundo, bloqueo temporal y modo
+  // bajo ataque. Se aplica antes de tocar cualquier dato.
+  const revision = revisarEscudo(req, pathname)
+  if (!revision.ok) {
+    res.writeHead(revision.estado, {
+      "Content-Type": "application/json; charset=utf-8",
+      "Retry-After": String(revision.retry || 60),
+      "Cache-Control": "no-store"
+    })
+    res.end(JSON.stringify({
+      ok: false,
+      error: revision.estado === 403
+        ? "Acceso bloqueado temporalmente."
+        : "Demasiadas peticiones. Espera un poco."
+    }))
+    return
+  }
+
   recordarDireccion(req)
 
   if (pathname === "/avatar.jpg" && req.method === "GET") return servirAvatar(res)
   // Latido público: la web de Erza (erza.nexurywa.xyz) usa este endpoint para
   // saber si el panel está encendido antes de mostrar el aviso de sin servidor.
   if (pathname === "/api/public" && req.method === "GET") {
-    const sock = getSock()
-    let activos = 0
-    let total = 0
-    try {
-      activos = subbots.conectados()
-      total = subbots.total ? subbots.total() : subbots.listar().length
-    } catch {}
-    return responder(res, 200, {
-      ok: true,
-      name: "Erza",
-      build: "2.1.0",
-      online: Boolean(sock && sock.user),
-      connected: activos,
-      subs: total,
-      maxSubs: MAX_SUBBOTS,
-      uptime: Math.floor((Date.now() - inicioMs) / 1000),
-      at: Date.now()
+    // Cache de 3s (mas largo en modo ataque): miles de latidos no cuestan nada.
+    const datos = await recordar("publico", 3000, async () => {
+      const sock = getSock()
+      let activos = 0
+      let total = 0
+      try {
+        activos = subbots.conectados()
+        total = subbots.total ? subbots.total() : subbots.listar().length
+      } catch {}
+      return {
+        ok: true,
+        name: "Erza",
+        build: "2.1.0",
+        online: Boolean(sock && sock.user),
+        connected: activos,
+        subs: total,
+        maxSubs: MAX_SUBBOTS,
+        uptime: Math.floor((Date.now() - inicioMs) / 1000),
+        at: Date.now()
+      }
     })
+    return responder(res, 200, datos)
   }
   if (pathname === "/api/status" && req.method === "GET") return apiStatus(req, res)
   if (pathname === "/api/me" && req.method === "GET") return apiMe(req, res)
@@ -808,7 +838,10 @@ async function manejarRequest(req, res) {
   if (pathname === "/api/groups/toggle" && req.method === "POST") return apiGroupsToggle(req, res)
 
   if (req.method === "GET") {
-    res.writeHead(200, { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" })
+    res.writeHead(200, {
+      "Content-Type": "text/html; charset=utf-8",
+      "Cache-Control": modoAtaque() ? "public, max-age=60" : "no-store"
+    })
     res.end(HTML_PAGINA)
     return
   }
@@ -1873,11 +1906,31 @@ export function iniciarPanelWeb(sockProvider, comandosProvider) {
   if (servidor) return servidor
   const port = Number(process.env.SERVER_PORT || 3019)
   servidor = http.createServer((req, res) => {
+    blindar(res)
+    // Ninguna peticion puede colgar el servidor: si pasa del tope se corta.
+    const tope = setTimeout(() => {
+      if (res.writableEnded || res.headersSent) return
+      try {
+        responder(res, 503, { ok: false, error: "El panel esta lento. Intenta otra vez." })
+      } catch {
+        try { res.destroy() } catch {}
+      }
+    }, 25000)
+    if (typeof tope.unref === "function") tope.unref()
+    res.on("close", () => clearTimeout(tope))
     manejarRequest(req, res).catch((error) => {
       try {
-        responder(res, 500, { ok: false, error: String(error?.message || error) })
+        if (!res.headersSent) responder(res, 500, { ok: false, error: "Error interno." })
+        else res.end()
       } catch {}
     })
+  })
+  servidor.headersTimeout = 15000
+  servidor.requestTimeout = 25000
+  servidor.keepAliveTimeout = 5000
+  servidor.maxHeadersCount = 60
+  servidor.on("clientError", (err, socket) => {
+    try { socket.destroy() } catch {}
   })
   servidor.listen(port, "0.0.0.0", () => {
     console.log("[PANEL WEB] escuchando en http://0.0.0.0:" + port)
