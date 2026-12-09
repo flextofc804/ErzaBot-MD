@@ -3,6 +3,7 @@ import fs from "fs"
 import path from "path"
 import crypto from "crypto"
 import { fileURLToPath } from "url"
+import { startTunnel } from "./tunnel.js"
 import {
   obtenerDB,
   guardarDB,
@@ -1860,6 +1861,8 @@ export function iniciarPanelWeb(sockProvider, comandosProvider) {
   servidor.listen(port, "0.0.0.0", () => {
     console.log("[PANEL WEB] escuchando en http://0.0.0.0:" + port)
     publicarAlArrancar()
+    // Abre un tunel publico https y publica ese enlace en el gist.
+    startTunnel({ port, onUrl: (url) => publicarEnlace(url) })
   })
   return servidor
 }
