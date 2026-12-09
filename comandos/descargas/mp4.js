@@ -2,6 +2,7 @@ import fs from "fs"
 import path from "path"
 import { panel } from "../../lib/handler.js"
 import { enviarPortada, captionFicha, removeFile } from "../../lib/legacy-bridge.js"
+import { seguirHasta } from "../../lib/tarea-larga.js"
 
 const LIMITE_VIDEO = 50 * 1024 * 1024
 
@@ -35,6 +36,88 @@ function explicarError(mensaje) {
   return "❌ Error al descargar, intentá con otro video"
 }
 
+// Descarga y envia el video. Corre sola: si tarda mas que el corte del
+// manejador, sigue igual y avisa al chat cuando termina (bien o mal).
+async function descargarYEnviar(sock, m, consulta) {
+  let descargado = null
+  try {
+    const { descargarYtCobalt } = await import("../../yt-cobalt.js")
+    const resultado = await descargarYtCobalt("video", consulta, `zenith_mp4_${Date.now()}`)
+    descargado = resultado?.file || null
+
+    let meta = null
+    try {
+      const { zetaCorePlayMeta } = await import("../../youtube.js")
+      meta = await zetaCorePlayMeta(consulta, "video")
+    } catch {}
+    const datos = {
+      videoId: resultado?.videoId || meta?.videoId || "",
+      titulo: meta?.titulo || resultado?.title || "",
+      canal: meta?.canal || "",
+      link: meta?.link || "",
+      likes: meta?.likes || 0,
+      visitas: meta?.visitas || 0,
+      duracion: meta?.duracion || 0,
+      miniatura: meta?.miniatura || ""
+    }
+    // La ficha (canal, titulo, link, likes, visitas, duracion) va SOLO en la portada.
+    const ficha = captionFicha(datos, "video")
+    let portadaEnviada = null
+    if (datos.videoId || datos.miniatura) {
+      try {
+        portadaEnviada = await enviarPortada(sock, m.chat, m.mensaje, datos, "video", ficha)
+      } catch {}
+    }
+
+    const tamano = fs.statSync(resultado.file).size
+    const extension = String(path.extname(resultado.file) || ".mp4")
+
+    // Si no se pudo mandar la portada, la info se manda como texto y el video va sin caption.
+    if (!portadaEnviada && ficha) await m.reply(ficha)
+
+    const enviarComoDocumento = () =>
+      sock.sendMessage(
+        m.chat,
+        {
+          document: { url: resultado.file },
+          mimetype: "video/mp4",
+          fileName: `erzabot_video${extension}`
+        },
+        { quoted: m.mensaje || undefined }
+      )
+
+    try {
+      if (tamano > LIMITE_VIDEO) {
+        await enviarComoDocumento()
+      } else {
+        try {
+          await sock.sendMessage(
+            m.chat,
+            {
+              video: { url: resultado.file },
+              mimetype: resultado.mimeType || "video/mp4"
+            },
+            { quoted: m.mensaje || undefined }
+          )
+        } catch {
+          await enviarComoDocumento()
+        }
+      }
+    } catch (errorEnvio) {
+      // Que el aviso diga que el video bajo bien y lo que fallo fue el envio.
+      const tamanoMB = Math.round((tamano || 0) / 1024 / 1024)
+      throw new Error(`la subida a WhatsApp fallo (${tamanoMB} MB): ${errorEnvio?.message || errorEnvio}`)
+    }
+    m.reaccionar(["✅"]).catch(() => {})
+  } catch (error) {
+    await m.reply(panel("ERROR EN MP4", explicarError(error?.message || error)))
+  } finally {
+    // Si el envio falla o se corta, el archivo se borra igual: dejarlo en
+    // disco era lo que terminaba llenando el servidor.
+    if (descargado) removeFile(descargado)
+  }
+}
+
 export default {
   command: ["mp4", "ytmp4"],
   category: "descargas",
@@ -52,82 +135,8 @@ export default {
 
     m.reaccionar(["⏳", "🎬"]).catch(() => {})
 
-    let descargado = null
-    try {
-      const { descargarYtCobalt } = await import("../../yt-cobalt.js")
-      const resultado = await descargarYtCobalt("video", consulta, `zenith_mp4_${Date.now()}`)
-      descargado = resultado?.file || null
-
-      let meta = null
-      try {
-        const { zetaCorePlayMeta } = await import("../../youtube.js")
-        meta = await zetaCorePlayMeta(consulta, "video")
-      } catch {}
-      const datos = {
-        videoId: resultado?.videoId || meta?.videoId || "",
-        titulo: meta?.titulo || resultado?.title || "",
-        canal: meta?.canal || "",
-        link: meta?.link || "",
-        likes: meta?.likes || 0,
-        visitas: meta?.visitas || 0,
-        duracion: meta?.duracion || 0,
-        miniatura: meta?.miniatura || ""
-      }
-      // La ficha (canal, titulo, link, likes, visitas, duracion) va SOLO en la portada.
-      const ficha = captionFicha(datos, "video")
-      let portadaEnviada = null
-      if (datos.videoId || datos.miniatura) {
-        try {
-          portadaEnviada = await enviarPortada(sock, m.chat, m.mensaje, datos, "video", ficha)
-        } catch {}
-      }
-
-      const tamano = fs.statSync(resultado.file).size
-      const extension = String(path.extname(resultado.file) || ".mp4")
-
-      // Si no se pudo mandar la portada, la info se manda como texto y el video va sin caption.
-      if (!portadaEnviada && ficha) await m.reply(ficha)
-
-      const enviarComoDocumento = () =>
-        sock.sendMessage(
-          m.chat,
-          {
-            document: { url: resultado.file },
-            mimetype: "video/mp4",
-            fileName: `erzabot_video${extension}`
-          },
-          { quoted: m.mensaje || undefined }
-        )
-
-      try {
-        if (tamano > LIMITE_VIDEO) {
-          await enviarComoDocumento()
-        } else {
-          try {
-            await sock.sendMessage(
-              m.chat,
-              {
-                video: { url: resultado.file },
-                mimetype: resultado.mimeType || "video/mp4"
-              },
-              { quoted: m.mensaje || undefined }
-            )
-          } catch {
-            await enviarComoDocumento()
-          }
-        }
-      } catch (errorEnvio) {
-        // Que el aviso diga que el video bajo bien y lo que fallo fue el envio.
-        const tamanoMB = Math.round((tamano || 0) / 1024 / 1024)
-        throw new Error(`la subida a WhatsApp fallo (${tamanoMB} MB): ${errorEnvio?.message || errorEnvio}`)
-      }
-      m.reaccionar(["✅"]).catch(() => {})
-    } catch (error) {
-      await m.reply(panel("ERROR EN MP4", explicarError(error?.message || error)))
-    } finally {
-      // Si el envio falla o se corta, el archivo se borra igual: dejarlo en
-      // disco era lo que terminaba llenando el servidor.
-      if (descargado) removeFile(descargado)
-    }
+    // La descarga arranca aca. Si pasa del tiempo de espera, sigue sola:
+    // el manejador corta el comando a los 3 min y eso mataba la descarga.
+    await seguirHasta(descargarYEnviar(sock, m, consulta))
   }
 }

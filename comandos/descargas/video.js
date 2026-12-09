@@ -1,6 +1,7 @@
 import fs from "fs"
 import { panel } from "../../lib/handler.js"
 import { enviarPortada, captionFicha, searchHistory } from "../../lib/legacy-bridge.js"
+import { seguirHasta } from "../../lib/tarea-larga.js"
 
 const LIMITE_VIDEO = 50 * 1024 * 1024
 
@@ -77,6 +78,115 @@ async function bajarLocal(descargarVideoLocal, consulta, meta, sock, m) {
   return archivo
 }
 
+// Descarga y envia el video. Corre sola: si tarda mas que el corte del
+// manejador, sigue igual y avisa al chat cuando termina (bien o mal).
+async function bajarYEnviar(sock, m, consulta, meta, ficha, portadaEnviada) {
+  try {
+    const { zetaCorePlayDl } = await import("../../youtube.js")
+    const { descargarVideoLocal } = await import("../../lib/descarga-larga.js")
+    let video = null
+    let archivoLocal = null
+    let errorApi = null
+    let errorLocal = null
+
+    // La API va primero para TODO (es rapida y es la que funciona).
+    // Solo para peliculas muy largas (+45 min, que la API no puede
+    // entregar) se va directo a yt-dlp local en el servidor.
+    const duracionSeg = Number(meta?.duracion) || 0
+    if (duracionSeg < DURACION_SIN_API) {
+      try {
+        video = await zetaCorePlayDl(meta, "video")
+      } catch (e) {
+        errorApi = e
+      }
+    }
+    if (!video || !video.length) {
+      // Rescate con yt-dlp local: la API fallo, devolvio basura o el video
+      // es demasiado largo para ella.
+      try {
+        archivoLocal = await bajarLocal(descargarVideoLocal, consulta, meta, sock, m)
+      } catch (e) {
+        errorLocal = e
+      }
+    }
+    if (!video?.length && !archivoLocal) {
+      // El error de yt-dlp suele decir el motivo real (region, verificacion):
+      // se prefiere por encima del error generico de la API.
+      throw errorLocal || errorApi || new Error("no se pudo descargar el video")
+    }
+
+    // Si no se pudo mandar la portada, la info se manda como texto y el video va sin caption.
+    if (!portadaEnviada && ficha) await m.reply(ficha)
+
+    const nombreArchivo = nombreDeArchivo(meta, archivoLocal ? "erzabot_pelicula.mp4" : "erzabot_video.mp4")
+
+    if (archivoLocal) {
+      // Archivo grande en disco: se manda como documento streameando desde
+      // la ruta (sin cargar la pelicula entera en RAM) y se borra al salir.
+      // La subida a WhatsApp de archivos gigantes a veces se corta: se
+      // reintenta hasta 3 veces antes de rendirse.
+      const tamanoMB = Math.round((fs.statSync(archivoLocal).size || 0) / 1024 / 1024)
+      let errorSubida = null
+      try {
+        for (let intento = 1; intento <= 3; intento++) {
+          try {
+            await sock.sendMessage(
+              m.chat,
+              {
+                document: { url: archivoLocal },
+                mimetype: "video/mp4",
+                fileName: nombreArchivo
+              },
+              { quoted: m.mensaje || undefined }
+            )
+            errorSubida = null
+            break
+          } catch (e) {
+            errorSubida = e
+            if (!fs.existsSync(archivoLocal)) break
+            if (intento < 3) await new Promise((r) => setTimeout(r, 4000 * intento))
+          }
+        }
+      } finally {
+        try { fs.rmSync(archivoLocal, { force: true }) } catch {}
+      }
+      if (errorSubida) {
+        const e = new Error(`la subida a WhatsApp fallo (${tamanoMB} MB): ${errorSubida?.message || errorSubida}`)
+        e.subidaFallida = true
+        throw e
+      }
+    } else {
+      const enviarComoDocumento = () =>
+        sock.sendMessage(
+          m.chat,
+          {
+            document: video,
+            mimetype: "video/mp4",
+            fileName: nombreArchivo
+          },
+          { quoted: m.mensaje || undefined }
+        )
+
+      if (video.length > LIMITE_VIDEO) {
+        await enviarComoDocumento()
+      } else {
+        try {
+          await sock.sendMessage(
+            m.chat,
+            { video, mimetype: "video/mp4" },
+            { quoted: m.mensaje || undefined }
+          )
+        } catch {
+          await enviarComoDocumento()
+        }
+      }
+    }
+    m.reaccionar(["✅"]).catch(() => {})
+  } catch (error) {
+    await m.reply(panel("ERROR EN VIDEO", explicarError(error?.message || error)))
+  }
+}
+
 export default {
   command: ["playvideo", "play2", "video"],
   category: "descargas",
@@ -101,14 +211,12 @@ export default {
         if (elegido) consulta = `https://www.youtube.com/watch?v=${elegido.id}`
       }
 
-      const { zetaCorePlayMeta, zetaCorePlayDl } = await import("../../youtube.js")
-      const { descargarVideoLocal } = await import("../../lib/descarga-larga.js")
+      const { zetaCorePlayMeta } = await import("../../youtube.js")
       let meta = null
-      let errorApi = null
       try {
         meta = await zetaCorePlayMeta(consulta, "video")
-      } catch (e) {
-        errorApi = e
+      } catch {
+        meta = null
       }
       if (meta && !meta.videoId && !meta.link) {
         await m.reply(panel("SIN RESULTADOS", "> No encontré ese video, probá con otro nombre"))
@@ -122,103 +230,9 @@ export default {
         portadaEnviada = await enviarPortada(sock, m.chat, m.mensaje, meta, "video", ficha)
       }
 
-      // La API va primero para TODO (es rapida y es la que funciona).
-      // Solo para peliculas muy largas (+45 min, que la API no puede
-      // entregar) se va directo a yt-dlp local en el servidor.
-      const duracionSeg = Number(meta?.duracion) || 0
-      let video = null
-      let archivoLocal = null
-      let errorLocal = null
-
-      if (duracionSeg < DURACION_SIN_API) {
-        try {
-          video = await zetaCorePlayDl(meta, "video")
-        } catch (e) {
-          errorApi = e
-        }
-      }
-      if (!video || !video.length) {
-        // Rescate con yt-dlp local: la API fallo, devolvio basura o el video
-        // es demasiado largo para ella.
-        try {
-          archivoLocal = await bajarLocal(descargarVideoLocal, consulta, meta, sock, m)
-        } catch (e) {
-          errorLocal = e
-        }
-      }
-      if (!video?.length && !archivoLocal) {
-        // El error de yt-dlp suele decir el motivo real (region, verificacion):
-        // se prefiere por encima del error generico de la API.
-        throw errorLocal || errorApi || new Error("no se pudo descargar el video")
-      }
-
-      // Si no se pudo mandar la portada, la info se manda como texto y el video va sin caption.
-      if (!portadaEnviada && ficha) await m.reply(ficha)
-
-      const nombreArchivo = nombreDeArchivo(meta, archivoLocal ? "erzabot_pelicula.mp4" : "erzabot_video.mp4")
-
-      if (archivoLocal) {
-        // Archivo grande en disco: se manda como documento streameando desde
-        // la ruta (sin cargar la pelicula entera en RAM) y se borra al salir.
-        // La subida a WhatsApp de archivos gigantes a veces se corta: se
-        // reintenta hasta 3 veces antes de rendirse.
-        const tamanoMB = Math.round((fs.statSync(archivoLocal).size || 0) / 1024 / 1024)
-        let errorSubida = null
-        try {
-          for (let intento = 1; intento <= 3; intento++) {
-            try {
-              await sock.sendMessage(
-                m.chat,
-                {
-                  document: { url: archivoLocal },
-                  mimetype: "video/mp4",
-                  fileName: nombreArchivo
-                },
-                { quoted: m.mensaje || undefined }
-              )
-              errorSubida = null
-              break
-            } catch (e) {
-              errorSubida = e
-              if (!fs.existsSync(archivoLocal)) break
-              if (intento < 3) await new Promise((r) => setTimeout(r, 4000 * intento))
-            }
-          }
-        } finally {
-          try { fs.rmSync(archivoLocal, { force: true }) } catch {}
-        }
-        if (errorSubida) {
-          const e = new Error(`la subida a WhatsApp fallo (${tamanoMB} MB): ${errorSubida?.message || errorSubida}`)
-          e.subidaFallida = true
-          throw e
-        }
-      } else {
-        const enviarComoDocumento = () =>
-          sock.sendMessage(
-            m.chat,
-            {
-              document: video,
-              mimetype: "video/mp4",
-              fileName: nombreArchivo
-            },
-            { quoted: m.mensaje || undefined }
-          )
-
-        if (video.length > LIMITE_VIDEO) {
-          await enviarComoDocumento()
-        } else {
-          try {
-            await sock.sendMessage(
-              m.chat,
-              { video, mimetype: "video/mp4" },
-              { quoted: m.mensaje || undefined }
-            )
-          } catch {
-            await enviarComoDocumento()
-          }
-        }
-      }
-      m.reaccionar(["✅"]).catch(() => {})
+      // La descarga arranca aca. Si pasa del tiempo de espera, sigue sola:
+      // el manejador corta el comando a los 3 min y eso mataba el .play2.
+      await seguirHasta(bajarYEnviar(sock, m, consulta, meta, ficha, portadaEnviada))
     } catch (error) {
       await m.reply(panel("ERROR EN VIDEO", explicarError(error?.message || error)))
     }
