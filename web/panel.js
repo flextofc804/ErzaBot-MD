@@ -710,6 +710,28 @@ async function manejarRequest(req, res) {
   const pathname = urlObj.pathname
 
   if (pathname === "/avatar.jpg" && req.method === "GET") return servirAvatar(res)
+  // Latido público: la web de Erza (erza.nexurywa.xyz) usa este endpoint para
+  // saber si el panel está encendido antes de mostrar el aviso de sin servidor.
+  if (pathname === "/api/public" && req.method === "GET") {
+    const sock = getSock()
+    let activos = 0
+    let total = 0
+    try {
+      activos = subbots.conectados()
+      total = subbots.total ? subbots.total() : subbots.listar().length
+    } catch {}
+    return responder(res, 200, {
+      ok: true,
+      name: "Erza",
+      build: "2.1.0",
+      online: Boolean(sock && sock.user),
+      connected: activos,
+      subs: total,
+      maxSubs: MAX_SUBBOTS,
+      uptime: Math.floor((Date.now() - inicioMs) / 1000),
+      at: Date.now()
+    })
+  }
   if (pathname === "/api/status" && req.method === "GET") return apiStatus(req, res)
   if (pathname === "/api/me" && req.method === "GET") return apiMe(req, res)
   if (pathname === "/api/pair" && req.method === "POST") return apiPair(req, res)
