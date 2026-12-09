@@ -15,7 +15,7 @@ import { envolverEnvioCanal } from "./lib/canal.js"
 import { cargarComandos, procesarMensaje, comandosDisponibles } from "./lib/handler.js"
 import subbots from "./lib/subbotManager.js"
 import { iniciarPanelWeb } from "./web/panel.js"
-import { logArranque, logEvento, logError, logSistema, logEnvio, logEntrante } from "./lib/logger.js"
+import { logBanner, logArranque, logActivo, logEvento, logError, logSistema, logEnvio, logEntrante } from "./lib/logger.js"
 import { registrarEventosGrupo } from "./lib/eventos-grupo.js"
 
 const RAIZ = path.dirname(fileURLToPath(import.meta.url))
@@ -191,6 +191,7 @@ async function iniciarPrincipal() {
       iniciarHeartbeat(sock)
       const propio = String(sock.user?.id || "").split(":")[0].split("@")[0]
       logEvento("BOT PRINCIPAL", `conectado como +${propio} ✅`, "ok")
+      logActivo({ numero: propio, version: VERSION_BOT, subbots: subbots.total() })
       return
     }
     if (connection !== "close") return
@@ -278,6 +279,7 @@ async function arrancar() {
   process.on("SIGINT", () => cierreOrdenado("SIGINT"))
   process.on("SIGTERM", () => cierreOrdenado("SIGTERM"))
 
+  logBanner()
   fs.mkdirSync(CARPETA_SESIONES, { recursive: true })
   obtenerDB()
   await cargarComandos(CARPETA_COMANDOS)
