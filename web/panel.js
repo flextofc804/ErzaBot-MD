@@ -37,6 +37,40 @@ let getSockFn = () => null
 let getComandosFn = () => []
 let servidor = null
 const inicioMs = Date.now()
+// Dominios permitidos para publicar el enlace (opcional, separados por coma).
+const DOMINIOS_PUBLICOS = String(process.env.PANEL_DOMINIOS || "")
+  .split(",")
+  .map((item) => item.trim().toLowerCase())
+  .filter(Boolean)
+let ultimaPublicada = ""
+
+function direccionPublica(req) {
+  const host = String(req.headers["x-forwarded-host"] || req.headers.host || "")
+    .split(",")[0]
+    .trim()
+    .toLowerCase()
+  if (!host || !host.includes(".")) return ""
+  if (/^(localhost|127\.|0\.0\.0\.0|\[::1\])/.test(host)) return ""
+  if (DOMINIOS_PUBLICOS.length && !DOMINIOS_PUBLICOS.some((dominio) => host === dominio || host.endsWith("." + dominio))) return ""
+  const proto = String(req.headers["x-forwarded-proto"] || "https").split(",")[0].trim().toLowerCase()
+  if (proto !== "https" && proto !== "http") return ""
+  return proto + "://" + host
+}
+
+function publicarEnlace(url) {
+  const base = String(url || "").trim().replace(/\/+$/, "")
+  if (!/^https?:\/\/[^\s]+$/.test(base)) return
+  if (base === ultimaPublicada) return
+  ultimaPublicada = base
+  import("../lib/panelLink.js")
+    .then((modulo) => modulo.publishPanelLink(base))
+    .catch(() => {})
+}
+
+function recordarDireccion(req) {
+  if (!String(req.url || "").startsWith("/api/")) return
+  publicarEnlace(direccionPublica(req))
+}
 
 // ---------- avatar ----------
 // Imagen real: web/avatar.jpg (guardala ahí en el repositorio).
@@ -708,6 +742,7 @@ async function manejarRequest(req, res) {
   }
   const urlObj = new URL(req.url, "http://" + (req.headers.host || "localhost"))
   const pathname = urlObj.pathname
+  recordarDireccion(req)
 
   if (pathname === "/avatar.jpg" && req.method === "GET") return servirAvatar(res)
   // Latido público: la web de Erza (erza.nexurywa.xyz) usa este endpoint para
@@ -1818,6 +1853,8 @@ export function iniciarPanelWeb(sockProvider, comandosProvider) {
   })
   servidor.listen(port, "0.0.0.0", () => {
     console.log("[PANEL WEB] escuchando en http://0.0.0.0:" + port)
+    publicarEnlace(process.env.PANEL_PUBLIC_URL)
+    if (process.env.PANEL_PUBLIC_URL) ultimaPublicada = String(process.env.PANEL_PUBLIC_URL).trim().replace(/\/+$/, "")
   })
   return servidor
 }
