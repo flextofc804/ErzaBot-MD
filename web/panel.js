@@ -1345,7 +1345,9 @@ function aplicarBloqueo() {
   if (lockText) {
     lockText.textContent = me.pausado
       ? 'Tu sub-bot está pausado: dale a Encender para que vuelva a responder. La sesión está intacta.'
-      : 'Vinculá y conectá tu Sub-Bot para desbloquear el control de tus comandos, grupos y sesión.';
+      : (!me.conectado && !me.sesionGuardada && me.autenticado
+        ? 'Tu sesión se cerró desde tu WhatsApp: vinculá tu sub-bot de nuevo para desbloquear el panel.'
+        : 'Vinculá y conectá tu Sub-Bot para desbloquear el control de tus comandos, grupos y sesión.');
   }
   pintarMiBotones();
   var miNum = document.getElementById('miNumero');
@@ -1434,13 +1436,24 @@ async function refreshMe() {
 }
 function actualizarMiSubbot(antes) {
   var badge = document.getElementById('miEstado');
+  // Sesión cerrada = no está conectado, no está pausado y ya no hay sesión
+  // guardada (WhatsApp la cerró desde el teléfono o venció el código).
+  var cerrada = !me.conectado && !me.pausado && !me.sesionGuardada;
   if (badge) {
-    badge.className = 'badge ' + (me.pausado ? 'yellow' : (me.conectado ? 'green' : 'yellow'));
-    badge.textContent = me.pausado ? '⏸️ Pausado' : (me.conectado ? '● Conectado' : '◌ Reconectando');
+    badge.className = 'badge ' + (me.pausado ? 'yellow' : (me.conectado ? 'green' : (cerrada ? 'red' : 'yellow')));
+    badge.textContent = me.pausado
+      ? '⏸️ Pausado'
+      : (me.conectado ? '● Conectado' : (cerrada ? '🔴 Sesión cerrada' : '◌ Reconectando'));
+  }
+  var ayuda = document.getElementById('miAyuda');
+  if (ayuda) {
+    ayuda.textContent = cerrada
+      ? 'Tu sesión se cerró desde tu WhatsApp (o venció el código). No se reconecta sola: vinculá tu sub-bot de nuevo con un código nuevo desde «Generador de Código de Vinculación».'
+      : 'Pausar NO borra tu sesión: al darle Encender vuelve a responder sin vincular de nuevo. Estas acciones afectan SOLO a tu sub-bot.';
   }
   pintarMiBotones();
   if (antes && !me.conectado && !me.pausado && TOKEN) {
-    toast('🔒 Tu sub-bot se desconectó: panel bloqueado');
+    toast(cerrada ? '🔴 Tu sub-bot cerró la sesión: vinculá de nuevo' : '🔒 Tu sub-bot se desconectó: panel bloqueado');
   }
   if (antes !== me.conectado) {
     if (rutaActual() === '/comandos') cargarComandos();
@@ -1463,8 +1476,9 @@ function pintarMaster() {
 function pintarMiBotones() {
   var encender = document.getElementById('miEncender');
   var pausar = document.getElementById('miPausar');
+  var sinSesion = !me.conectado && !me.pausado && !me.sesionGuardada;
   if (encender) encender.classList.toggle('hidden', !me.pausado);
-  if (pausar) pausar.classList.toggle('hidden', Boolean(me.pausado));
+  if (pausar) pausar.classList.toggle('hidden', Boolean(me.pausado) || sinSesion);
 }
 
 // Lista de TODOS los sub-bots (conectados y pausados) para el admin.

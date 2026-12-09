@@ -41,6 +41,7 @@ const MODO_QR = process.env.MODO_QR === "1"
 const SILENCIOSO = process.env.SILENCIOSO === "1"
 const RESPUESTA_JID = process.env.RESPUESTA_JID || `${NUMERO}@s.whatsapp.net`
 const CARPETA_SESION = path.join(RAIZ, "sessions", "subbots", NUMERO)
+const ARCHIVO_SALIDA = path.join(CARPETA_SESION, "salida.json")
 const BACKOFF = [3, 6, 12, 25, 45]
 const TTL_PAIRING_MS = Number(process.env.SUBBOT_PAIRING_TTL_MS || 120000)
 
@@ -80,6 +81,37 @@ function enviarIPC(mensaje) {
   try {
     if (process.send) process.send(mensaje)
   } catch {}
+}
+
+// Deja anotado POR QUÉ se cierra la sesión. El proceso maestro lee este
+// archivo antes de revivir el sub-bot: si la sesión se cerró a propósito
+// (WhatsApp la cerró o venció el código) no se reconecta nunca.
+// Se usa un archivo porque el aviso por IPC se puede perder si el proceso
+// termina justo después de mandarlo.
+function marcarSalida(motivo) {
+  try {
+    fs.mkdirSync(CARPETA_SESION, { recursive: true })
+    fs.writeFileSync(ARCHIVO_SALIDA, JSON.stringify({ motivo, t: Date.now() }), "utf8")
+  } catch {}
+}
+
+// Manda el último aviso al maestro y recién después termina el proceso.
+function salirLimpio(mensaje, motivo = "", codigo = 0) {
+  if (motivo) marcarSalida(motivo)
+  let terminado = false
+  const terminar = () => {
+    if (terminado) return
+    terminado = true
+    process.exit(codigo)
+  }
+  try {
+    if (typeof process.send === "function") {
+      process.send(mensaje, () => setTimeout(terminar, 30))
+      setTimeout(terminar, 700)
+      return
+    }
+  } catch {}
+  terminar()
 }
 
 function rpc(method, args = []) {
@@ -355,17 +387,16 @@ async function conectar(reconexion = false) {
         try {
           fs.rmSync(CARPETA_SESION, { recursive: true, force: true })
         } catch {}
-        enviarIPC({ type: "expired" })
-        process.exit(0)
+        salirLimpio({ type: "expired" }, "expirada")
         return
       }
 
       if (desvinculacion) {
+        logSubbot(`+${NUMERO}`, "sesión cerrada desde el teléfono: se cierra sin reconectar")
         try {
           fs.rmSync(CARPETA_SESION, { recursive: true, force: true })
         } catch {}
-        enviarIPC({ type: "loggedOut" })
-        process.exit(0)
+        salirLimpio({ type: "loggedOut" }, "cerrada")
         return
       }
 
@@ -421,8 +452,7 @@ async function conectar(reconexion = false) {
           try {
             fs.rmSync(CARPETA_SESION, { recursive: true, force: true })
           } catch {}
-          enviarIPC({ type: "expired" })
-          process.exit(0)
+          salirLimpio({ type: "expired" }, "expirada")
         }, TTL_PAIRING_MS)
         return
       } catch (error) {
@@ -438,6 +468,10 @@ async function conectar(reconexion = false) {
 }
 
 async function main() {
+  // Restos de un cierre anterior: no deben confundir al maestro ahora.
+  try {
+    fs.rmSync(ARCHIVO_SALIDA, { force: true })
+  } catch {}
   await cargarComandos(CARPETA_COMANDOS)
   logEvento(`SUB-BOT +${NUMERO}`, `iniciando (modoQR=${MODO_QR}, silencioso=${SILENCIOSO})`, "ok")
   await conectar(false)
