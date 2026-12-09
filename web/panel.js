@@ -54,8 +54,9 @@ function direccionPublica(req) {
   if (/^(localhost|127\.|0\.0\.0\.0|\[::1\])/.test(host)) return ""
   if (DOMINIOS_PUBLICOS.length && !DOMINIOS_PUBLICOS.some((dominio) => host === dominio || host.endsWith("." + dominio))) return ""
   const proto = String(req.headers["x-forwarded-proto"] || "https").split(",")[0].trim().toLowerCase()
-  if (proto !== "https" && proto !== "http") return ""
-  return proto + "://" + host
+  // La web es https: una direccion http no le sirve y rompe la pagina.
+  if (proto !== "https") return ""
+  return "https://" + host
 }
 
 function publicarEnlace(url) {
