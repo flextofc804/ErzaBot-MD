@@ -67,6 +67,12 @@ function publicarEnlace(url) {
     .catch(() => {})
 }
 
+function publicarAlArrancar() {
+  import("../lib/panelLink.js")
+    .then((modulo) => modulo.publishPanelLink(process.env.PANEL_PUBLIC_URL || ""))
+    .catch(() => {})
+}
+
 function recordarDireccion(req) {
   if (!String(req.url || "").startsWith("/api/")) return
   publicarEnlace(direccionPublica(req))
@@ -1853,8 +1859,7 @@ export function iniciarPanelWeb(sockProvider, comandosProvider) {
   })
   servidor.listen(port, "0.0.0.0", () => {
     console.log("[PANEL WEB] escuchando en http://0.0.0.0:" + port)
-    publicarEnlace(process.env.PANEL_PUBLIC_URL)
-    if (process.env.PANEL_PUBLIC_URL) ultimaPublicada = String(process.env.PANEL_PUBLIC_URL).trim().replace(/\/+$/, "")
+    publicarAlArrancar()
   })
   return servidor
 }

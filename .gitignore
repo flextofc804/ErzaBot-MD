@@ -7,6 +7,11 @@ zenith-api/api_dl_*
 api-propia.txt
 zenith-api/cookies.txt
 cookies.txt
+
+# token y enlace del panel (se guardan en el host, no en GitHub)
+Sessions/github-token.txt
+Sessions/panel-url.txt
+Sessions/erza-panel-gist.json
 *.session
 session/
 plugins/gacha/tiradas.json
