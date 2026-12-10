@@ -9,6 +9,9 @@ const LIMITE_VIDEO = 50 * 1024 * 1024
 function explicarError(mensaje) {
   const texto = String(mensaje || "")
   if (texto === "AGE_RESTRICTED") return "Ese video tiene restricción de edad, probá con otro video"
+  if (/payment required|\b402\b/i.test(texto)) {
+    return "💳 La API de descargas está cortada: responde 402 (pago o límite de Vercel).\n> El dueño tiene que revisar la cuenta de Vercel de zeta-core y redeployar"
+  }
   if (texto.includes("Vercel bloqueó") || texto.includes("respondió HTML") || /HTTP 40[13]/.test(texto)) {
     return "⚠️ La API de descargas está bloqueando al bot.\n> Revisá en Vercel: Settings > Deployment Protection > Disabled > Redeploy"
   }
