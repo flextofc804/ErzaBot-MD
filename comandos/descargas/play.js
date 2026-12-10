@@ -1,10 +1,18 @@
+import fs from "fs"
+import path from "path"
 import { panel } from "../../lib/handler.js"
-import { enviarPortada, captionFicha } from "../../lib/legacy-bridge.js"
+import { enviarPortada, captionFicha, removeFile } from "../../lib/legacy-bridge.js"
 
 const LIMITE_MEDIA = 20 * 1024 * 1024
 
 function explicarError(mensaje) {
   const texto = String(mensaje || "")
+  if (/402/i.test(texto) && /yt-dlp/i.test(texto)) {
+    return "💳 La API está cortada (402) y el servidor tampoco pudo bajar de YouTube.\n> El dueño tiene que arreglar la cuenta de Vercel de zeta-core\n> Si YouTube pide verificación, subí cookies.txt a la carpeta del bot"
+  }
+  if (/payment required|\b402\b/i.test(texto)) {
+    return "💳 La API de descargas está cortada: responde 402 (pago o límite de Vercel).\n> El dueño tiene que revisar la cuenta de Vercel de zeta-core y redeployar"
+  }
   if (texto.includes("Vercel bloqueó") || texto.includes("respondió HTML") || /HTTP 40[13]/.test(texto)) {
     return "⚠️ La API de descargas está bloqueando al bot.\n> Revisá en Vercel: Settings > Deployment Protection > Disabled > Redeploy"
   }
@@ -15,7 +23,35 @@ function explicarError(mensaje) {
   if (/restriccion de edad|inicio de sesion|anti-bot/i.test(texto)) return "⚠️ Ese video tiene restricción de edad o verificación anti-bot.\n> Probá con otro video"
   if (/401|DL_KEY/i.test(texto)) return "🔑 La clave del API está desactualizada.\n> Hay que actualizar la DL_KEY en Vercel o en zeta-core.txt"
   if (/timeout|aborted/i.test(texto)) return "⏳ La API tardó demasiado en procesar el video.\n> Probá de nuevo en unos minutos"
+  if (/sign in to confirm|confirm you.?re not a bot/i.test(texto)) {
+    return "🤖 YouTube le está pidiendo verificación al servidor.\n> Subí un cookies.txt a la carpeta del bot y probá de nuevo"
+  }
+  if (/yt-dlp no esta disponible/i.test(texto)) return "🛠️ El servidor no tiene yt-dlp para bajar el audio.\n> Reiniciá el bot para que lo instale solo"
   return "❌ No pude descargar ese audio.\n> Probá con otro video en unos minutos"
+}
+
+function mimetypeDe(archivo) {
+  const ext = String(path.extname(archivo) || "").toLowerCase()
+  if (ext === ".mp3") return "audio/mpeg"
+  if (ext === ".opus" || ext === ".ogg") return "audio/ogg"
+  if (ext === ".webm") return "audio/webm"
+  return "audio/mp4"
+}
+
+// Plan B cuando la API no responde: bajar el audio con yt-dlp en el servidor.
+async function bajarAudioLocal(consulta, meta) {
+  const { descargarAudioLocal } = await import("../../lib/descarga-audio.js")
+  const umbrales = [5, 50]
+  let aviso = 0
+  return await descargarAudioLocal(consulta, {
+    videoId: meta?.videoId,
+    onProgreso: (pct) => {
+      while (umbrales[aviso] !== undefined && pct >= umbrales[aviso]) {
+        aviso++
+        if (aviso === 1) console.log(`[PLAY] bajando audio local: ${Math.floor(pct)}%`)
+      }
+    }
+  })
 }
 
 export default {
@@ -35,26 +71,74 @@ export default {
 
     m.reaccionar(["⏳", "🎧", "🔎"]).catch(() => {})
 
+    let archivoLocal = null
     try {
       const { zetaCorePlayMeta, zetaCorePlayDl } = await import("../../youtube.js")
-      const meta = await zetaCorePlayMeta(consulta, "audio")
-      if (!meta?.videoId && !meta?.link) {
+      let meta = null
+      let errorApi = null
+      let errorLocal = null
+      try {
+        meta = await zetaCorePlayMeta(consulta, "audio")
+      } catch (e) {
+        errorApi = e
+      }
+      if (meta && !meta.videoId && !meta.link) {
         await m.reply(panel("SIN RESULTADOS", "> No encontré ese video, probá con otro nombre"))
         return
       }
 
       // La portada lleva la ficha completa del video; después va solo el audio.
-      const ficha = captionFicha(meta, "audio")
-      let portadaEnviada = null
-      if (meta.videoId || meta.miniatura) {
-        portadaEnviada = await enviarPortada(sock, m.chat, m.mensaje, meta, "audio", ficha)
+      if (meta) {
+        const ficha = captionFicha(meta, "audio")
+        let portadaEnviada = null
+        if (meta.videoId || meta.miniatura) {
+          portadaEnviada = await enviarPortada(sock, m.chat, m.mensaje, meta, "audio", ficha)
+        }
+        if (!portadaEnviada && ficha) await m.reply(ficha)
       }
-      if (!portadaEnviada && ficha) await m.reply(ficha)
 
-      const audio = await zetaCorePlayDl(meta, "audio")
+      // La API primero (es rápida). Si falla, yt-dlp en el servidor.
+      let audio = null
+      if (meta) {
+        try {
+          audio = await zetaCorePlayDl(meta, "audio")
+        } catch (e) {
+          errorApi = e
+        }
+      }
       if (!audio || !audio.length) {
-        await m.reply(panel("ERROR", "> La descarga vino vacía, probá de nuevo"))
-        return
+        try {
+          const local = await bajarAudioLocal(consulta, meta)
+          archivoLocal = local.archivo
+          if (!meta && local.titulo) await m.reply(`🎧 ${local.titulo}`)
+          const mimetype = mimetypeDe(archivoLocal)
+          if (local.tamano > LIMITE_MEDIA) {
+            await sock.sendMessage(
+              m.chat,
+              { document: { url: archivoLocal }, mimetype, fileName: `erzabot_audio${path.extname(archivoLocal) || ".m4a"}` },
+              { quoted: m.mensaje || undefined }
+            )
+          } else {
+            await sock.sendMessage(
+              m.chat,
+              { audio: fs.readFileSync(archivoLocal), mimetype, ptt: false },
+              { quoted: m.mensaje || undefined }
+            )
+          }
+          m.reaccionar(["✅", "🎶"]).catch(() => {})
+          return
+        } catch (e) {
+          errorLocal = e
+        }
+      }
+
+      if (!audio || !audio.length) {
+        if (errorLocal) {
+          // Que el aviso muestre las dos causas: la API y yt-dlp.
+          const apiCaida = /payment required|\b402\b/i.test(String(errorApi?.message || ""))
+          throw new Error(`${apiCaida ? "la API respondio 402 Payment required y " : ""}yt-dlp fallo: ${errorLocal?.message || errorLocal}`)
+        }
+        throw errorApi || new Error("la descarga vino vacía")
       }
 
       if (audio.length > LIMITE_MEDIA) {
@@ -78,6 +162,8 @@ export default {
       m.reaccionar(["✅", "🎶"]).catch(() => {})
     } catch (error) {
       await m.reply(panel("ERROR EN PLAY", explicarError(error?.message || error)))
+    } finally {
+      if (archivoLocal) removeFile(archivoLocal)
     }
   }
 }
