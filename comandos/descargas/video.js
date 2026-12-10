@@ -48,6 +48,9 @@ function explicarError(mensaje) {
     return "✅ La película se descargó bien en el servidor, pero WhatsApp cortó la subida.\n> Probá de nuevo: si sigue fallando, es la conexión del servidor con WhatsApp"
   }
   if (texto === "AGE_RESTRICTED") return "Ese video tiene restricción de edad, probá con otro video"
+  if (/payment required|\b402\b/i.test(texto)) {
+    return "💳 La API de descargas está cortada: responde 402 (pago o límite de Vercel).\n> El dueño tiene que revisar la cuenta de Vercel de zeta-core y redeployar"
+  }
   if (texto.includes("Vercel bloqueó") || texto.includes("respondió HTML") || /HTTP 40[13]/.test(texto)) {
     return "⚠️ La API de descargas está bloqueando al bot.\n> Revisá en Vercel: Settings > Deployment Protection > Disabled > Redeploy"
   }
