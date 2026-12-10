@@ -7,11 +7,6 @@ zenith-api/api_dl_*
 api-propia.txt
 zenith-api/cookies.txt
 cookies.txt
-
-# token y enlace del panel (se guardan en el host, no en GitHub)
-Sessions/github-token.txt
-Sessions/panel-url.txt
-Sessions/erza-panel-gist.json
 *.session
 session/
 plugins/gacha/tiradas.json
@@ -25,10 +20,6 @@ backups/
 # imágenes de menú subidas por cada bot (se generan en el host)
 /assets/menus/
 
-# videos de menú que deja el dueño en la raíz (pesan y son de cada host)
-/menu.mp4
-/menu_video.mp4
-
 # CREDENCIALES: nunca subir sesiones de WhatsApp ni claves de API
 .env
 .env.local
@@ -39,10 +30,14 @@ access_token.txt
 /database.json.tmp
 /database.json.corrupto-*
 /tmp_*
+/tmp/
 
 # fotos/videos de "una sola vez" descargados (se borran solos a los 30 min)
 /temp_viewonce/
 /reels-procesados.json
 /reels-procesados.json.tmp
 /reels-procesados.json.lock
-yt-tmp/
+
+# contador de visitas de la página (se genera solo)
+/visitas.json
+/visitas.json.tmp
