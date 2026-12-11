@@ -7,6 +7,9 @@ const LIMITE_MEDIA = 20 * 1024 * 1024
 
 function explicarError(mensaje) {
   const texto = String(mensaje || "")
+  if (/falta el navegador|puppeteer/i.test(texto)) {
+    return "🖥️ Falta Chrome en el servidor para el proveedor flvto.\n> Corré en la consola del bot:\n> npm i puppeteer\n> npx puppeteer browsers install chrome\n> Y reiniciá el bot"
+  }
   if (/402/i.test(texto) && /yt-dlp/i.test(texto)) {
     return "💳 La API está cortada (402) y el servidor tampoco pudo bajar de YouTube.\n> El dueño tiene que arreglar la cuenta de Vercel de zeta-core\n> Si YouTube pide verificación, subí cookies.txt a la carpeta del bot"
   }
@@ -38,7 +41,16 @@ function mimetypeDe(archivo) {
   return "audio/mp4"
 }
 
-// Plan B cuando la API no responde: bajar el audio con yt-dlp en el servidor.
+// Plan A cuando la API no responde: flvto por scraping con navegador.
+async function bajarAudioFlvto(consulta, meta) {
+  const { descargarConFlvto } = await import("../../lib/flvto.js")
+  const { resolveVideo } = await import("../../youtube.js")
+  const videoId = meta?.videoId || (await resolveVideo(consulta))
+  if (!videoId) throw new Error("no encontre el ID del video")
+  return await descargarConFlvto({ videoId, tipo: "audio" })
+}
+
+// Plan B cuando la API y flvto no responden: bajar el audio con yt-dlp.
 async function bajarAudioLocal(consulta, meta) {
   const { descargarAudioLocal } = await import("../../lib/descarga-audio.js")
   const umbrales = [5, 50]
@@ -77,6 +89,7 @@ export default {
       let meta = null
       let errorApi = null
       let errorLocal = null
+      let errorFlvto = null
       try {
         meta = await zetaCorePlayMeta(consulta, "audio")
       } catch (e) {
@@ -106,37 +119,45 @@ export default {
           errorApi = e
         }
       }
+      // Sin API: primero flvto (scraping con navegador), después yt-dlp.
       if (!audio || !audio.length) {
-        try {
-          const local = await bajarAudioLocal(consulta, meta)
-          archivoLocal = local.archivo
-          if (!meta && local.titulo) await m.reply(`🎧 ${local.titulo}`)
-          const mimetype = mimetypeDe(archivoLocal)
-          if (local.tamano > LIMITE_MEDIA) {
-            await sock.sendMessage(
-              m.chat,
-              { document: { url: archivoLocal }, mimetype, fileName: `erzabot_audio${path.extname(archivoLocal) || ".m4a"}` },
-              { quoted: m.mensaje || undefined }
-            )
-          } else {
-            await sock.sendMessage(
-              m.chat,
-              { audio: fs.readFileSync(archivoLocal), mimetype, ptt: false },
-              { quoted: m.mensaje || undefined }
-            )
+        for (const proveedor of ["flvto", "local"]) {
+          try {
+            const local = proveedor === "flvto" ? await bajarAudioFlvto(consulta, meta) : await bajarAudioLocal(consulta, meta)
+            archivoLocal = local.archivo
+            if (!meta && local.titulo) await m.reply(`🎧 ${local.titulo}`)
+            const mimetype = mimetypeDe(archivoLocal)
+            if (local.tamano > LIMITE_MEDIA) {
+              await sock.sendMessage(
+                m.chat,
+                { document: { url: archivoLocal }, mimetype, fileName: `erzabot_audio${path.extname(archivoLocal) || ".m4a"}` },
+                { quoted: m.mensaje || undefined }
+              )
+            } else {
+              await sock.sendMessage(
+                m.chat,
+                { audio: fs.readFileSync(archivoLocal), mimetype, ptt: false },
+                { quoted: m.mensaje || undefined }
+              )
+            }
+            m.reaccionar(["✅", "🎶"]).catch(() => {})
+            return
+          } catch (e) {
+            if (proveedor === "flvto") errorFlvto = e
+            else errorLocal = e
+            console.log(`[PLAY] proveedor ${proveedor} fallo: ${String(e?.message || e).slice(0, 140)}`)
           }
-          m.reaccionar(["✅", "🎶"]).catch(() => {})
-          return
-        } catch (e) {
-          errorLocal = e
         }
       }
 
       if (!audio || !audio.length) {
-        if (errorLocal) {
-          // Que el aviso muestre las dos causas: la API y yt-dlp.
-          const apiCaida = /payment required|\b402\b/i.test(String(errorApi?.message || ""))
-          throw new Error(`${apiCaida ? "la API respondio 402 Payment required y " : ""}yt-dlp fallo: ${errorLocal?.message || errorLocal}`)
+        if (errorLocal || errorFlvto) {
+          // Que el aviso muestre todas las causas que fallaron.
+          const partes = []
+          if (errorApi) partes.push(`API: ${errorApi?.message || errorApi}`)
+          if (errorFlvto) partes.push(`flvto: ${errorFlvto?.message || errorFlvto}`)
+          if (errorLocal) partes.push(`yt-dlp: ${errorLocal?.message || errorLocal}`)
+          throw new Error(partes.join(" | "))
         }
         throw errorApi || new Error("la descarga vino vacía")
       }
