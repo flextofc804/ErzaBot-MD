@@ -5,9 +5,14 @@ import { enviarPortada, captionFicha, removeFile } from "../../lib/legacy-bridge
 import { seguirHasta } from "../../lib/tarea-larga.js"
 
 const LIMITE_VIDEO = 50 * 1024 * 1024
+// WhatsApp acepta documentos de hasta 2 GB: se deja margen para el cifrado.
+const LIMITE_DOCUMENTO = 1900 * 1024 * 1024
 
 function explicarError(mensaje) {
   const texto = String(mensaje || "")
+  if (/falta el navegador|puppeteer/i.test(texto)) {
+    return "🖥️ Falta Chrome en el servidor para el proveedor flvto.\n> Corré en la consola del bot:\n> npm i puppeteer\n> npx puppeteer browsers install chrome\n> Y reiniciá el bot"
+  }
   if (texto === "AGE_RESTRICTED") return "Ese video tiene restricción de edad, probá con otro video"
   if (/payment required|\b402\b/i.test(texto)) {
     return "💳 La API de descargas está cortada: responde 402 (pago o límite de Vercel).\n> El dueño tiene que revisar la cuenta de Vercel de zeta-core y redeployar"
@@ -44,15 +49,60 @@ function explicarError(mensaje) {
 async function descargarYEnviar(sock, m, consulta) {
   let descargado = null
   try {
-    const { descargarYtCobalt } = await import("../../yt-cobalt.js")
-    const resultado = await descargarYtCobalt("video", consulta, `zenith_mp4_${Date.now()}`)
-    descargado = resultado?.file || null
-
     let meta = null
     try {
       const { zetaCorePlayMeta } = await import("../../youtube.js")
       meta = await zetaCorePlayMeta(consulta, "video")
     } catch {}
+
+    // 1) la API de siempre, 2) flvto por scraping, 3) yt-dlp en el servidor.
+    let resultado = null
+    let errorApi = null
+    let errorFlvto = null
+    let errorLocal = null
+    try {
+      const { descargarYtCobalt } = await import("../../yt-cobalt.js")
+      resultado = await descargarYtCobalt("video", consulta, `zenith_mp4_${Date.now()}`)
+    } catch (e) {
+      errorApi = e
+    }
+    if (!resultado?.file) {
+      try {
+        const { descargarConFlvto } = await import("../../lib/flvto.js")
+        const { resolveVideo } = await import("../../youtube.js")
+        const idVideo = meta?.videoId || (await resolveVideo(consulta))
+        if (!idVideo) throw new Error("no encontre el ID del video")
+        const r = await descargarConFlvto({ videoId: idVideo, tipo: "video", duracion: Number(meta?.duracion) || 0 })
+        if (r.tamano > LIMITE_DOCUMENTO) {
+          try { fs.rmSync(r.archivo, { force: true }) } catch {}
+          throw new Error("el video pesa mas de 2 GB y WhatsApp no acepta documentos tan grandes")
+        }
+        resultado = { file: r.archivo, videoId: idVideo, title: r.titulo }
+      } catch (e) {
+        errorFlvto = e
+        console.log(`[MP4] flvto fallo: ${String(e?.message || e).slice(0, 140)}`)
+      }
+    }
+    if (!resultado?.file) {
+      try {
+        const { descargarVideoLocal } = await import("../../lib/descarga-larga.js")
+        const r = await descargarVideoLocal(consulta, {
+          videoId: meta?.videoId,
+          duracion: Number(meta?.duracion) || 0
+        })
+        resultado = { file: r.archivo, videoId: meta?.videoId || "", title: r.titulo }
+      } catch (e) {
+        errorLocal = e
+      }
+    }
+    if (!resultado?.file) {
+      const partes = []
+      if (errorApi) partes.push(`la API fallo: ${errorApi?.message || errorApi}`)
+      if (errorFlvto) partes.push(`flvto fallo: ${errorFlvto?.message || errorFlvto}`)
+      if (errorLocal) partes.push(`yt-dlp fallo: ${errorLocal?.message || errorLocal}`)
+      throw new Error(partes.join(" y ") || "no se pudo descargar el video")
+    }
+    descargado = resultado.file
     const datos = {
       videoId: resultado?.videoId || meta?.videoId || "",
       titulo: meta?.titulo || resultado?.title || "",
