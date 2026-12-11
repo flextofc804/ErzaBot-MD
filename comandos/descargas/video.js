@@ -4,6 +4,8 @@ import { enviarPortada, captionFicha, searchHistory } from "../../lib/legacy-bri
 import { seguirHasta } from "../../lib/tarea-larga.js"
 
 const LIMITE_VIDEO = 50 * 1024 * 1024
+// WhatsApp acepta documentos de hasta 2 GB: se deja margen para el cifrado.
+const LIMITE_DOCUMENTO = 1900 * 1024 * 1024
 
 // La API entrega videos de hasta ~45 min (~250MB). Solo para peliculas mas
 // largas que eso se salta la API y se baja directo con yt-dlp en el servidor.
@@ -26,6 +28,9 @@ function nombreDeArchivo(meta, porDefecto) {
 
 function explicarError(mensaje) {
   const texto = String(mensaje || "")
+  if (/falta el navegador|puppeteer/i.test(texto)) {
+    return "🖥️ Falta Chrome en el servidor para el proveedor flvto.\n> Corré en la consola del bot:\n> npm i puppeteer\n> npx puppeteer browsers install chrome\n> Y reiniciá el bot"
+  }
   if (/402/i.test(texto) && /yt-dlp/i.test(texto)) {
     return "💳 La API está cortada (402) y YouTube le pide verificación al servidor.\n> El dueño tiene que arreglar la cuenta de Vercel de zeta-core\n> Y subir cookies.txt a la carpeta del bot (panel de archivos)"
   }
@@ -94,6 +99,7 @@ async function bajarYEnviar(sock, m, consulta, meta, ficha, portadaEnviada, erro
     let archivoLocal = null
     let errorApi = null
     let errorLocal = null
+    let errorFlvto = null
 
     // La API va primero para TODO (es rapida y es la que funciona).
     // Solo para peliculas muy largas (+45 min, que la API no puede
@@ -107,8 +113,29 @@ async function bajarYEnviar(sock, m, consulta, meta, ficha, portadaEnviada, erro
       }
     }
     if (!video || !video.length) {
-      // Rescate con yt-dlp local: la API fallo, devolvio basura o el video
-      // es demasiado largo para ella.
+      // Plan A sin API: flvto por scraping con navegador.
+      try {
+        const { descargarConFlvto } = await import("../../lib/flvto.js")
+        const { resolveVideo } = await import("../../youtube.js")
+        const idVideo = meta?.videoId || (await resolveVideo(consulta))
+        if (!idVideo) throw new Error("no encontre el ID del video")
+        const r = await descargarConFlvto({ videoId: idVideo, tipo: "video", duracion: duracionSeg })
+        if (r.tamano > LIMITE_DOCUMENTO) {
+          try { fs.rmSync(r.archivo, { force: true }) } catch {}
+          throw new Error("el video pesa mas de 2 GB y WhatsApp no acepta documentos tan grandes")
+        }
+        archivoLocal = r.archivo
+        if (r.titulo) {
+          meta = meta || {}
+          if (!meta.titulo) meta.titulo = r.titulo
+        }
+      } catch (e) {
+        errorFlvto = e
+        console.log(`[VIDEO] flvto fallo: ${String(e?.message || e).slice(0, 140)}`)
+      }
+    }
+    if (!video?.length && !archivoLocal) {
+      // Rescate con yt-dlp local: la API y flvto fallaron.
       try {
         archivoLocal = await bajarLocal(descargarVideoLocal, consulta, meta, sock, m)
       } catch (e) {
@@ -116,12 +143,16 @@ async function bajarYEnviar(sock, m, consulta, meta, ficha, portadaEnviada, erro
       }
     }
     if (!video?.length && !archivoLocal) {
-      if (errorLocal) {
-        // Que el aviso muestre las dos causas: la API y yt-dlp.
+      if (errorLocal || errorFlvto) {
+        // Que el aviso muestre todas las causas que fallaron.
+        const partes = []
         const apiCaida = /payment required|\b402\b/i.test(`${errorApi?.message || ""} ${errorMeta?.message || ""}`)
-        throw new Error(`${apiCaida ? "la API respondio 402 Payment required y " : ""}yt-dlp fallo: ${errorLocal?.message || errorLocal}`)
+        if (errorApi || apiCaida) partes.push("la API respondio 402 Payment required")
+        if (errorFlvto) partes.push(`flvto fallo: ${errorFlvto?.message || errorFlvto}`)
+        if (errorLocal) partes.push(`yt-dlp fallo: ${errorLocal?.message || errorLocal}`)
+        throw new Error(partes.join(" y "))
       }
-      throw errorApi || new Error("no se pudo descargar el video")
+      throw errorApi || errorMeta || new Error("no se pudo descargar el video")
     }
 
     // Si no se pudo mandar la portada, la info se manda como texto y el video va sin caption.
