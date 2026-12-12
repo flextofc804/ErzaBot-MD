@@ -10,8 +10,8 @@ const LIMITE_DOCUMENTO = 1900 * 1024 * 1024
 
 function explicarError(mensaje) {
   const texto = String(mensaje || "")
-  if (/falta el navegador|puppeteer/i.test(texto)) {
-    return "🖥️ El servidor no tiene Chrome para el proveedor flvto.\n> El bot lo instala solo cuando hace falta: probá de nuevo en unos minutos"
+  if (/YouTube bloqueó|no dejo? bajar|LOGIN_REQUIRED/i.test(texto)) {
+    return "🚫 YouTube no dejó bajar ese video desde el servidor.\n> Probá con otro video"
   }
   if (texto === "AGE_RESTRICTED") return "Ese video tiene restricción de edad, probá con otro video"
   if (/payment required|\b402\b/i.test(texto)) {
@@ -58,10 +58,10 @@ async function descargarYEnviar(sock, m, consulta) {
       meta = await zetaCorePlayMeta(consulta, "video")
     } catch {}
 
-    // 1) la API de siempre, 2) flvto por scraping, 3) yt-dlp en el servidor.
+    // 1) la API de siempre, 2) la descarga propia del bot, 3) yt-dlp.
     let resultado = null
     let errorApi = null
-    let errorFlvto = null
+    let errorPropio = null
     let errorLocal = null
     try {
       const { descargarYtCobalt } = await import("../../yt-cobalt.js")
@@ -70,23 +70,25 @@ async function descargarYEnviar(sock, m, consulta) {
       errorApi = e
     }
     if (!resultado?.file) {
+      // Plan B sin API: descarga directa del propio bot (sin Chrome ni yt-dlp).
       try {
-        const { descargarConFlvto } = await import("../../lib/flvto.js")
+        const { descargarPropio } = await import("../../lib/descarga-propia.js")
         const { resolveVideo } = await import("../../youtube.js")
         const idVideo = meta?.videoId || (await resolveVideo(consulta))
         if (!idVideo) throw new Error("no encontre el ID del video")
-        const r = await descargarConFlvto({ videoId: idVideo, tipo: "video", duracion: Number(meta?.duracion) || 0 })
-        if (r.tamano > LIMITE_DOCUMENTO) {
-          try { fs.rmSync(r.archivo, { force: true }) } catch {}
+        const { archivo: ruta } = await descargarPropio(idVideo, "video")
+        if (fs.statSync(ruta).size > LIMITE_DOCUMENTO) {
+          try { fs.rmSync(ruta, { force: true }) } catch {}
           throw new Error("el video pesa mas de 2 GB y WhatsApp no acepta documentos tan grandes")
         }
-        resultado = { file: r.archivo, videoId: idVideo, title: r.titulo }
+        resultado = { file: ruta, videoId: idVideo, title: "" }
       } catch (e) {
-        errorFlvto = e
-        console.log(`[MP4] flvto fallo: ${String(e?.message || e).slice(0, 140)}`)
+        errorPropio = e
+        console.log(`[MP4] descarga propia fallo: ${String(e?.message || e).slice(0, 140)}`)
       }
     }
     if (!resultado?.file) {
+      // Plan C sin API: yt-dlp en el propio servidor (no necesita Chrome).
       try {
         const { descargarVideoLocal } = await import("../../lib/descarga-larga.js")
         const r = await descargarVideoLocal(consulta, {
@@ -96,12 +98,13 @@ async function descargarYEnviar(sock, m, consulta) {
         resultado = { file: r.archivo, videoId: meta?.videoId || "", title: r.titulo }
       } catch (e) {
         errorLocal = e
+        console.log(`[MP4] yt-dlp fallo: ${String(e?.message || e).slice(0, 140)}`)
       }
     }
     if (!resultado?.file) {
       const partes = []
       if (errorApi) partes.push(`la API fallo: ${errorApi?.message || errorApi}`)
-      if (errorFlvto) partes.push(`flvto fallo: ${errorFlvto?.message || errorFlvto}`)
+      if (errorPropio) partes.push(`descarga propia fallo: ${errorPropio?.message || errorPropio}`)
       if (errorLocal) partes.push(`yt-dlp fallo: ${errorLocal?.message || errorLocal}`)
       throw new Error(partes.join(" y ") || "no se pudo descargar el video")
     }
