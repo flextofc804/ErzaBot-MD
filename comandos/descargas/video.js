@@ -29,13 +29,16 @@ function nombreDeArchivo(meta, porDefecto) {
 function explicarError(mensaje) {
   const texto = String(mensaje || "")
   if (/falta el navegador|puppeteer/i.test(texto)) {
-    return "🖥️ Falta Chrome en el servidor para el proveedor flvto.\n> Corré en la consola del bot:\n> npm i puppeteer\n> npx puppeteer browsers install chrome\n> Y reiniciá el bot"
+    return "🖥️ El servidor no tiene Chrome para el proveedor flvto.\n> El bot lo instala solo cuando hace falta: probá de nuevo en unos minutos"
   }
   if (/402/i.test(texto) && /yt-dlp/i.test(texto)) {
     return "💳 La API está cortada (402) y YouTube le pide verificación al servidor.\n> El dueño tiene que arreglar la cuenta de Vercel de zeta-core\n> Y subir cookies.txt a la carpeta del bot (panel de archivos)"
   }
   if (/not made this video available in your country|available in your country/i.test(texto)) {
     return "🌍 Ese video está bloqueado por región: el que lo subió solo lo habilitó para Latinoamérica y el servidor no está ahí.\n> Probá con otra película"
+  }
+  if (/no tiene video, solo audio/i.test(texto)) {
+    return "🎧 El proveedor devolvió solo el audio, sin video.\n> Probá con otro video o de nuevo en unos minutos"
   }
   if (/no hay espacio/i.test(texto)) {
     return "💾 El servidor no tiene espacio libre para bajar y enviar ese video.\n> Hay que limpiar yt-tmp y la carpeta temporal en el panel de archivos"
@@ -153,6 +156,18 @@ async function bajarYEnviar(sock, m, consulta, meta, ficha, portadaEnviada, erro
         throw new Error(partes.join(" y "))
       }
       throw errorApi || errorMeta || new Error("no se pudo descargar el video")
+    }
+
+    // El archivo tiene que traer video: si vino solo audio, se avisa en vez de
+    // mandar un archivo que no se puede ver.
+    if (archivoLocal) {
+      const { exigirVideo } = await import("../../lib/tipo-media.js")
+      try {
+        await exigirVideo(archivoLocal)
+      } catch (e) {
+        try { fs.rmSync(archivoLocal, { force: true }) } catch {}
+        throw e
+      }
     }
 
     // Si no se pudo mandar la portada, la info se manda como texto y el video va sin caption.
