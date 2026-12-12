@@ -8,7 +8,7 @@ const LIMITE_MEDIA = 20 * 1024 * 1024
 function explicarError(mensaje) {
   const texto = String(mensaje || "")
   if (/falta el navegador|puppeteer/i.test(texto)) {
-    return "🖥️ Falta Chrome en el servidor para el proveedor flvto.\n> Corré en la consola del bot:\n> npm i puppeteer\n> npx puppeteer browsers install chrome\n> Y reiniciá el bot"
+    return "🖥️ El servidor no tiene Chrome para el proveedor flvto.\n> El bot lo instala solo cuando hace falta: probá de nuevo en unos minutos"
   }
   if (/402/i.test(texto) && /yt-dlp/i.test(texto)) {
     return "💳 La API está cortada (402) y el servidor tampoco pudo bajar de YouTube.\n> El dueño tiene que arreglar la cuenta de Vercel de zeta-core\n> Si YouTube pide verificación, subí cookies.txt a la carpeta del bot"
@@ -39,6 +39,13 @@ function mimetypeDe(archivo) {
   if (ext === ".opus" || ext === ".ogg") return "audio/ogg"
   if (ext === ".webm") return "audio/webm"
   return "audio/mp4"
+}
+
+// Algunos proveedores entregan un video cuando se pidio audio: aca se deja
+// siempre un archivo de audio antes de mandarlo.
+async function dejarAudio(archivo) {
+  const { dejarSoloAudio } = await import("../../lib/tipo-media.js")
+  return await dejarSoloAudio(archivo).catch(() => archivo)
 }
 
 // Plan A cuando la API no responde: flvto por scraping con navegador.
@@ -124,10 +131,10 @@ export default {
         for (const proveedor of ["flvto", "local"]) {
           try {
             const local = proveedor === "flvto" ? await bajarAudioFlvto(consulta, meta) : await bajarAudioLocal(consulta, meta)
-            archivoLocal = local.archivo
+            archivoLocal = await dejarAudio(local.archivo)
             if (!meta && local.titulo) await m.reply(`🎧 ${local.titulo}`)
             const mimetype = mimetypeDe(archivoLocal)
-            if (local.tamano > LIMITE_MEDIA) {
+            if (fs.statSync(archivoLocal).size > LIMITE_MEDIA) {
               await sock.sendMessage(
                 m.chat,
                 { document: { url: archivoLocal }, mimetype, fileName: `erzabot_audio${path.extname(archivoLocal) || ".m4a"}` },
