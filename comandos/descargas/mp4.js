@@ -11,7 +11,7 @@ const LIMITE_DOCUMENTO = 1900 * 1024 * 1024
 function explicarError(mensaje) {
   const texto = String(mensaje || "")
   if (/falta el navegador|puppeteer/i.test(texto)) {
-    return "🖥️ Falta Chrome en el servidor para el proveedor flvto.\n> Corré en la consola del bot:\n> npm i puppeteer\n> npx puppeteer browsers install chrome\n> Y reiniciá el bot"
+    return "🖥️ El servidor no tiene Chrome para el proveedor flvto.\n> El bot lo instala solo cuando hace falta: probá de nuevo en unos minutos"
   }
   if (texto === "AGE_RESTRICTED") return "Ese video tiene restricción de edad, probá con otro video"
   if (/payment required|\b402\b/i.test(texto)) {
@@ -22,6 +22,9 @@ function explicarError(mensaje) {
   }
   if (texto.includes("falta la clave") || texto.toLowerCase().includes("clave invalida")) {
     return "⚠️ Falta la clave de descarga en el servidor.\n> Tiene que estar en la línea 3 de zeta-core.txt"
+  }
+  if (/no tiene video, solo audio/i.test(texto)) {
+    return "🎧 El proveedor devolvió solo el audio, sin video.\n> Probá con otro video o de nuevo en unos minutos"
   }
   if (/no hay espacio|ENOSPC|no space left/i.test(texto)) {
     return "💾 El servidor se quedó sin espacio libre para bajar y enviar ese video.\n> El bot ya limpia solo los archivos viejos: probá de nuevo en un minuto\n> Si sigue igual, borrá la carpeta yt-tmp desde el panel de archivos"
@@ -103,6 +106,12 @@ async function descargarYEnviar(sock, m, consulta) {
       throw new Error(partes.join(" y ") || "no se pudo descargar el video")
     }
     descargado = resultado.file
+    // El archivo tiene que traer video: si vino solo audio, se avisa en vez de
+    // mandar un archivo que no se puede ver.
+    {
+      const { exigirVideo } = await import("../../lib/tipo-media.js")
+      await exigirVideo(descargado)
+    }
     const datos = {
       videoId: resultado?.videoId || meta?.videoId || "",
       titulo: meta?.titulo || resultado?.title || "",
