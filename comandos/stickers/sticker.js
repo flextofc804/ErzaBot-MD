@@ -1,5 +1,62 @@
 import { panel, obtenerMetaGrupo, getGroupSettings, getUserEconomy, getUserProfile, getUserGacha, getWarns, addXP, formatCoins, getRarityColor, reaccionar, startTyping, stopTyping, sleep, tempFile, removeFile, searchHistory, ttSearchCooldown, gachaCharacters, config, downloadMediaMessage, getContentType, fs, path, pino, axios, crypto, enviarPortada, decorarPortada, fmtDuracion, fmtVisitas, isNsfwText, normalizeText, menuCategorias, contarUsuariosBot, formatearUptime, fechaHoraArgentina, imageToSticker, videoToSticker, stickerToImage, primerFrameVideo, loadSharp, loadFfmpeg, stickerListo, spackPorNombre, SPACK_PENDIENTES, mandarPackReal, sendAlbumVideos, enviarMenuVisual, elegirSimbolos, estilizarLetra, jidCore, jidVariantSet, jidANumero, numeroLimpioSub, pinSearchCooldown, iniciarSubBot, detenerSubBot, SUBBOTS, PEDIGO_CODIGO, PREFIJOS_BASE } from "../../lib/legacy-bridge.js"
 
+// El media citado (o mandado junto al comando) puede venir envuelto:
+// ver-una-vez, temporal o documento con texto. Hay que abrir el envoltorio
+// antes de buscar la imagen o el video, si no el sticker no se crea.
+const ENVOLTORIOS = [
+  "ephemeralMessage",
+  "viewOnceMessage",
+  "viewOnceMessageV2",
+  "viewOnceMessageV2Extension",
+  "documentWithCaptionMessage"
+]
+
+function desenvolver(contenido) {
+  let actual = contenido || null
+  for (let i = 0; i < 4 && actual; i++) {
+    const envoltorio = ENVOLTORIOS.find((clave) => actual && actual[clave] && actual[clave].message)
+    if (!envoltorio) break
+    actual = actual[envoltorio].message
+  }
+  return actual
+}
+
+// Que trae el mensaje: "imagen", "video", "sticker", "audio" o nada.
+function tipoDe(contenido) {
+  if (!contenido || typeof contenido !== "object") return ""
+  if (contenido.imageMessage) return "imagen"
+  if (contenido.videoMessage) return "video"
+  if (contenido.stickerMessage) return "sticker"
+  const documento = contenido.documentMessage
+  if (documento) {
+    const tipo = String(documento.mimetype || "").toLowerCase()
+    if (tipo === "image/webp") return "sticker"
+    if (tipo.startsWith("image/")) return "imagen"
+    if (tipo.startsWith("video/")) return "video"
+  }
+  if (contenido.audioMessage) return "audio"
+  return ""
+}
+
+function esWebp(buffer) {
+  return (
+    Buffer.isBuffer(buffer) &&
+    buffer.length > 30 &&
+    buffer.subarray(0, 4).toString("latin1") === "RIFF" &&
+    buffer.subarray(8, 12).toString("latin1") === "WEBP"
+  )
+}
+
+function esAnimado(buffer) {
+  return esWebp(buffer) && buffer.includes("ANIM")
+}
+
+// WhatsApp acepta stickers animados hasta 1 MB y estaticos hasta 100 KB.
+function entraEnWhatsApp(buffer) {
+  if (!esWebp(buffer)) return false
+  return buffer.length <= (esAnimado(buffer) ? 1024 * 1024 : 100 * 1024)
+}
+
 export default {
   command: ["sticker","s","stickers"],
   category: "stickers",
@@ -11,48 +68,60 @@ export default {
   async execute(sock, m, args, ctx) {
     const msg = m.mensaje || { key: m.key, message: {} }
     const from = m.chat
-    const sender = m.sender
-    const senderNumber = m.senderNumber
-    const isGroup = m.isGroup
-    const isOwner = m.esOwner
-    const isAdmin = async () => m.esAdmin
-    const isBotAdmin = async () => m.botEsAdmin
     const reply = (texto, extra) => m.reply(texto, extra)
-    const replyWithMention = (texto, menciones) => m.replyMencion(texto, menciones)
-    const text = args.join(" ")
-    const command = "sticker"
-    const quoted = m.quoted
-    const mentioned = m.mentioned
-    const prefix = m.prefix || ctx.prefix
-    const db = ctx.db
-    const saveDB = ctx.guardarDB
-    const getGroupMeta = (s, j) => obtenerMetaGrupo(s, j || from)
 
-if (!quoted && !msg.message.imageMessage && !msg.message.videoMessage) {
-  await reply("Responde a una imagen o video con #sticker")
-  return
-}
-try {
-  const mediaMsg = quoted ? { message: quoted } : msg
-  const buffer = await downloadMediaMessage(mediaMsg, "buffer", {}, { logger: pino({ level: "silent" }) })
-  if (!buffer) {
-    await reply("No pude descargar el media")
-    return
-  }
-  const isVideo = quoted?.videoMessage || msg.message.videoMessage
-  let stickerBuffer = null
-  try {
-    stickerBuffer = isVideo ? await videoToSticker(buffer) : await imageToSticker(buffer)
-  } catch (eVideo) {
-    if (!isVideo) throw eVideo
-    // si el sticker animado del video falla, ultimo recurso: primera
-    // imagen del video como sticker estatico (sharp no lee mp4, hay
-    // que extraer el frame con ffmpeg primero)
-    stickerBuffer = await imageToSticker(await primerFrameVideo(buffer))
-  }
-  await sock.sendMessage(from, { sticker: stickerBuffer }, { quoted: msg })
-} catch (e) {
-  await reply(`Error al crear sticker (${String(e?.message || e).slice(0, 60)})`)
-}
+    const contenidoPropio = desenvolver(msg?.message || {})
+    const contenidoCitado = desenvolver(m.quoted || null)
+    const tipoCitado = tipoDe(contenidoCitado)
+    const tipoPropio = tipoDe(contenidoPropio)
+    const tipo = tipoCitado || tipoPropio
+    const contenido = tipoCitado ? contenidoCitado : contenidoPropio
+    const prefix = m.prefix || ctx?.prefix || "."
+
+    if (!tipo) {
+      await reply(panel("CÓMO HACER UN STICKER", `> Mandá una imagen o un video con el comando *${prefix}s*\n> O respondé a una imagen o video con *${prefix}s*`))
+      return
+    }
+    if (tipo === "audio") {
+      await reply("Eso es un audio. Mandá una imagen o un video para hacer el sticker")
+      return
+    }
+
+    try {
+      const buffer = await downloadMediaMessage({ message: contenido }, "buffer", {}, { logger: pino({ level: "silent" }) })
+      if (!buffer || !buffer.length) {
+        await reply("No pude bajar el archivo. Probá de nuevo")
+        return
+      }
+
+      // Un sticker que ya es webp se manda tal cual: así no pierde la animación.
+      let sticker = esWebp(buffer) && entraEnWhatsApp(buffer) ? buffer : null
+
+      if (!sticker && tipo === "sticker") {
+        sticker = await stickerListo(buffer)
+      }
+      if (!sticker && tipo === "video") {
+        try {
+          sticker = await videoToSticker(buffer)
+        } catch {
+          // Si el video no se puede animar, queda la primera imagen.
+          sticker = await imageToSticker(await primerFrameVideo(buffer))
+        }
+        if (sticker && !entraEnWhatsApp(sticker)) {
+          sticker = await imageToSticker(await primerFrameVideo(buffer))
+        }
+      }
+      if (!sticker && tipo === "imagen") {
+        sticker = await imageToSticker(buffer)
+      }
+      if (!sticker) {
+        await reply("No pude convertir eso en sticker")
+        return
+      }
+
+      await sock.sendMessage(from, { sticker }, { quoted: msg })
+    } catch (e) {
+      await reply(`No pude hacer el sticker (${String(e?.message || e).slice(0, 90)})`)
+    }
   }
 }
