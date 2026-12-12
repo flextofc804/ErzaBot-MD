@@ -28,8 +28,8 @@ function nombreDeArchivo(meta, porDefecto) {
 
 function explicarError(mensaje) {
   const texto = String(mensaje || "")
-  if (/falta el navegador|puppeteer/i.test(texto)) {
-    return "🖥️ El servidor no tiene Chrome para el proveedor flvto.\n> El bot lo instala solo cuando hace falta: probá de nuevo en unos minutos"
+  if (/YouTube bloqueó|no dej[oó] bajar|LOGIN_REQUIRED/i.test(texto)) {
+    return "🚫 YouTube no dejó bajar ese video desde el servidor.\n> Probá con otro video"
   }
   if (/402/i.test(texto) && /yt-dlp/i.test(texto)) {
     return "💳 La API está cortada (402) y YouTube le pide verificación al servidor.\n> El dueño tiene que arreglar la cuenta de Vercel de zeta-core\n> Y subir cookies.txt a la carpeta del bot (panel de archivos)"
@@ -101,12 +101,12 @@ async function bajarYEnviar(sock, m, consulta, meta, ficha, portadaEnviada, erro
     let video = null
     let archivoLocal = null
     let errorApi = null
+    let errorPropio = null
     let errorLocal = null
-    let errorFlvto = null
 
-    // La API va primero para TODO (es rapida y es la que funciona).
+    // La API va primero para TODO (si esta viva es la mas rapida).
     // Solo para peliculas muy largas (+45 min, que la API no puede
-    // entregar) se va directo a yt-dlp local en el servidor.
+    // entregar) se va directo a la descarga propia del bot.
     const duracionSeg = Number(meta?.duracion) || 0
     if (duracionSeg < DURACION_SIN_API) {
       try {
@@ -115,43 +115,40 @@ async function bajarYEnviar(sock, m, consulta, meta, ficha, portadaEnviada, erro
         errorApi = e
       }
     }
-    if (!video || !video.length) {
-      // Plan A sin API: flvto por scraping con navegador.
+    if (!video?.length) {
+      // Plan A sin API: descarga directa del propio bot (sin Chrome ni yt-dlp).
       try {
-        const { descargarConFlvto } = await import("../../lib/flvto.js")
+        const { descargarPropio } = await import("../../lib/descarga-propia.js")
         const { resolveVideo } = await import("../../youtube.js")
         const idVideo = meta?.videoId || (await resolveVideo(consulta))
         if (!idVideo) throw new Error("no encontre el ID del video")
-        const r = await descargarConFlvto({ videoId: idVideo, tipo: "video", duracion: duracionSeg })
-        if (r.tamano > LIMITE_DOCUMENTO) {
-          try { fs.rmSync(r.archivo, { force: true }) } catch {}
+        const { archivo: ruta } = await descargarPropio(idVideo, "video")
+        if (fs.statSync(ruta).size > LIMITE_DOCUMENTO) {
+          try { fs.rmSync(ruta, { force: true }) } catch {}
           throw new Error("el video pesa mas de 2 GB y WhatsApp no acepta documentos tan grandes")
         }
-        archivoLocal = r.archivo
-        if (r.titulo) {
-          meta = meta || {}
-          if (!meta.titulo) meta.titulo = r.titulo
-        }
+        archivoLocal = ruta
       } catch (e) {
-        errorFlvto = e
-        console.log(`[VIDEO] flvto fallo: ${String(e?.message || e).slice(0, 140)}`)
+        errorPropio = e
+        console.log(`[VIDEO] descarga propia fallo: ${String(e?.message || e).slice(0, 140)}`)
       }
     }
     if (!video?.length && !archivoLocal) {
-      // Rescate con yt-dlp local: la API y flvto fallaron.
+      // Plan B sin API: yt-dlp en el propio servidor.
       try {
         archivoLocal = await bajarLocal(descargarVideoLocal, consulta, meta, sock, m)
       } catch (e) {
         errorLocal = e
+        console.log(`[VIDEO] yt-dlp fallo: ${String(e?.message || e).slice(0, 140)}`)
       }
     }
     if (!video?.length && !archivoLocal) {
-      if (errorLocal || errorFlvto) {
+      if (errorPropio || errorLocal) {
         // Que el aviso muestre todas las causas que fallaron.
         const partes = []
         const apiCaida = /payment required|\b402\b/i.test(`${errorApi?.message || ""} ${errorMeta?.message || ""}`)
         if (errorApi || apiCaida) partes.push("la API respondio 402 Payment required")
-        if (errorFlvto) partes.push(`flvto fallo: ${errorFlvto?.message || errorFlvto}`)
+        if (errorPropio) partes.push(`descarga propia fallo: ${errorPropio?.message || errorPropio}`)
         if (errorLocal) partes.push(`yt-dlp fallo: ${errorLocal?.message || errorLocal}`)
         throw new Error(partes.join(" y "))
       }
