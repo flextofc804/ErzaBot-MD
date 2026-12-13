@@ -52,6 +52,14 @@ async function dejarAudio(archivo) {
   return await dejarSoloAudio(archivo).catch(() => archivo)
 }
 
+// Plan con la API NEXURY: entrega el mp3 (o el mp4) ya listo, desde su CDN.
+// Solo se usa si hay key guardada (nexury.txt o NEXURY_API_KEY).
+async function bajarAudioNexury(consulta, meta) {
+  const { nexuryYoutube } = await import("../../lib/nexury.js")
+  const enlace = meta?.link || meta?.videoId ? meta.link || `https://www.youtube.com/watch?v=${meta.videoId}` : consulta
+  return await nexuryYoutube(enlace, "audio")
+}
+
 // Plan A cuando la API no responde: descarga directa del propio bot, sin
 // Chrome ni yt-dlp (pide el player de YouTube y baja el audio).
 async function bajarAudioPropio(consulta, meta) {
@@ -86,6 +94,7 @@ async function bajarYEnviar(sock, m, consulta, ctx) {
     const { zetaCorePlayMeta, zetaCorePlayDl } = await import("../../youtube.js")
     let meta = null
     let errorApi = null
+    let errorNexury = null
     let errorPropio = null
     let errorLocal = null
     try {
@@ -108,8 +117,8 @@ async function bajarYEnviar(sock, m, consulta, ctx) {
       if (!portadaEnviada && ficha) await m.reply(ficha)
     }
 
-    // La API primero (si esta viva es la mas rapida). Despues la descarga
-    // propia del bot y, si falla, yt-dlp.
+    // La API primero (si esta viva es la mas rapida). Despues Nexury, la
+    // descarga propia del bot y, si falla, yt-dlp.
     let audio = null
     if (meta) {
       try {
@@ -119,9 +128,16 @@ async function bajarYEnviar(sock, m, consulta, ctx) {
       }
     }
     if (!audio || !audio.length) {
-      for (const proveedor of ["propio", "local"]) {
+      const { nexuryListo } = await import("../../lib/nexury.js")
+      const planes = [nexuryListo() ? "nexury" : null, "propio", "local"].filter(Boolean)
+      for (const proveedor of planes) {
         try {
-          const local = proveedor === "propio" ? await bajarAudioPropio(consulta, meta) : await bajarAudioLocal(consulta, meta)
+          const local =
+            proveedor === "nexury"
+              ? await bajarAudioNexury(consulta, meta)
+              : proveedor === "propio"
+                ? await bajarAudioPropio(consulta, meta)
+                : await bajarAudioLocal(consulta, meta)
           archivoLocal = await dejarAudio(local.archivo)
           if (!meta && local.titulo) await m.reply(`🎧 ${local.titulo}`)
           const mimetype = mimetypeDe(archivoLocal)
@@ -142,6 +158,7 @@ async function bajarYEnviar(sock, m, consulta, ctx) {
           return
         } catch (e) {
           if (proveedor === "local") errorLocal = e
+          else if (proveedor === "nexury") errorNexury = e
           else errorPropio = e
           console.log(`[PLAY] proveedor ${proveedor} fallo: ${String(e?.message || e).slice(0, 140)}`)
         }
@@ -149,10 +166,11 @@ async function bajarYEnviar(sock, m, consulta, ctx) {
     }
 
     if (!audio || !audio.length) {
-      if (errorPropio || errorLocal) {
+      if (errorNexury || errorPropio || errorLocal) {
         // Que el aviso muestre todas las causas que fallaron.
         const partes = []
         if (errorApi) partes.push(`API: ${errorApi?.message || errorApi}`)
+        if (errorNexury) partes.push(`Nexury: ${errorNexury?.message || errorNexury}`)
         if (errorPropio) partes.push(`descarga propia: ${errorPropio?.message || errorPropio}`)
         if (errorLocal) partes.push(`yt-dlp: ${errorLocal?.message || errorLocal}`)
         throw new Error(partes.join(" | "))
