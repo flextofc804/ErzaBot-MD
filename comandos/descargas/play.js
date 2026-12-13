@@ -60,6 +60,20 @@ async function bajarAudioNexury(consulta, meta) {
   return await nexuryYoutube(enlace, "audio")
 }
 
+// Plan gratuito de YouTube (ytv.xcasper.space): no pide key y el servidor de
+// la API entrega el mp3 ya listo. Funciona aunque YouTube bloquee la IP del
+// hosting, que es lo que rompe la descarga propia y yt-dlp.
+async function bajarAudioXcasper(consulta, meta) {
+  const { xcasperDescargar, videoIdDe } = await import("../../lib/xcasper.js")
+  let id = meta?.videoId || videoIdDe(consulta)
+  if (!id) {
+    const { resolveVideo } = await import("../../youtube.js")
+    id = await resolveVideo(consulta)
+  }
+  if (!id) throw new Error("no encontre el ID del video")
+  return await xcasperDescargar(id, "audio")
+}
+
 // Plan A cuando la API no responde: descarga directa del propio bot, sin
 // Chrome ni yt-dlp (pide el player de YouTube y baja el audio).
 async function bajarAudioPropio(consulta, meta) {
@@ -95,12 +109,23 @@ async function bajarYEnviar(sock, m, consulta, ctx) {
     let meta = null
     let errorApi = null
     let errorNexury = null
+    let errorXcasper = null
     let errorPropio = null
     let errorLocal = null
     try {
       meta = await zetaCorePlayMeta(consulta, "audio")
     } catch (e) {
       errorApi = e
+    }
+    // Si la API de siempre esta caida, la ficha sale de la API gratuita: asi
+    // el comando igual muestra portada y encuentra el video.
+    if (!meta) {
+      try {
+        const { xcasperMeta } = await import("../../lib/xcasper.js")
+        meta = await xcasperMeta(consulta)
+      } catch (e) {
+        if (!errorApi) errorApi = e
+      }
     }
     if (meta && !meta.videoId && !meta.link) {
       await m.reply(panel("SIN RESULTADOS", "> No encontré ese video, probá con otro nombre"))
@@ -117,8 +142,8 @@ async function bajarYEnviar(sock, m, consulta, ctx) {
       if (!portadaEnviada && ficha) await m.reply(ficha)
     }
 
-    // La API primero (si esta viva es la mas rapida). Despues Nexury, la
-    // descarga propia del bot y, si falla, yt-dlp.
+    // La API primero (si esta viva es la mas rapida). Despues Nexury, la API
+    // gratuita xcasper, la descarga propia del bot y, si falla, yt-dlp.
     let audio = null
     if (meta) {
       try {
@@ -129,15 +154,17 @@ async function bajarYEnviar(sock, m, consulta, ctx) {
     }
     if (!audio || !audio.length) {
       const { nexuryListo } = await import("../../lib/nexury.js")
-      const planes = [nexuryListo() ? "nexury" : null, "propio", "local"].filter(Boolean)
+      const planes = [nexuryListo() ? "nexury" : null, "xcasper", "propio", "local"].filter(Boolean)
       for (const proveedor of planes) {
         try {
           const local =
             proveedor === "nexury"
               ? await bajarAudioNexury(consulta, meta)
-              : proveedor === "propio"
-                ? await bajarAudioPropio(consulta, meta)
-                : await bajarAudioLocal(consulta, meta)
+              : proveedor === "xcasper"
+                ? await bajarAudioXcasper(consulta, meta)
+                : proveedor === "propio"
+                  ? await bajarAudioPropio(consulta, meta)
+                  : await bajarAudioLocal(consulta, meta)
           archivoLocal = await dejarAudio(local.archivo)
           if (!meta && local.titulo) await m.reply(`🎧 ${local.titulo}`)
           const mimetype = mimetypeDe(archivoLocal)
@@ -159,6 +186,7 @@ async function bajarYEnviar(sock, m, consulta, ctx) {
         } catch (e) {
           if (proveedor === "local") errorLocal = e
           else if (proveedor === "nexury") errorNexury = e
+          else if (proveedor === "xcasper") errorXcasper = e
           else errorPropio = e
           console.log(`[PLAY] proveedor ${proveedor} fallo: ${String(e?.message || e).slice(0, 140)}`)
         }
@@ -166,11 +194,12 @@ async function bajarYEnviar(sock, m, consulta, ctx) {
     }
 
     if (!audio || !audio.length) {
-      if (errorNexury || errorPropio || errorLocal) {
+      if (errorNexury || errorXcasper || errorPropio || errorLocal) {
         // Que el aviso muestre todas las causas que fallaron.
         const partes = []
         if (errorApi) partes.push(`API: ${errorApi?.message || errorApi}`)
         if (errorNexury) partes.push(`Nexury: ${errorNexury?.message || errorNexury}`)
+        if (errorXcasper) partes.push(`xcasper: ${errorXcasper?.message || errorXcasper}`)
         if (errorPropio) partes.push(`descarga propia: ${errorPropio?.message || errorPropio}`)
         if (errorLocal) partes.push(`yt-dlp: ${errorLocal?.message || errorLocal}`)
         throw new Error(partes.join(" | "))
