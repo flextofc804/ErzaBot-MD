@@ -63,8 +63,6 @@ let pairingTimer = null
 // Una vez que la conexión abrió, la sesión ES buena: ni un cierre raro ni un
 // creds.json a medio escribir pueden hacer que se borre.
 let estuvoConectado = false
-// Último mensaje recibido del proceso maestro (sirve para detectar huérfanos).
-let ultimoContactoMaster = Date.now()
 const metaGrupos = new Map()
 const mensajes = new Map()
 const rpcPendientes = new Map()
@@ -205,7 +203,6 @@ const subbotGestor = {
 
 process.on("message", (msg) => {
   if (!msg || typeof msg !== "object") return
-  ultimoContactoMaster = Date.now()
   if (msg.type === "snapshot" && Array.isArray(msg.lista)) {
     snapshotSubbots.clear()
     for (const sub of msg.lista) {
@@ -260,17 +257,6 @@ process.on("message", (msg) => {
     return
   }
 })
-
-// Red de seguridad: si el maestro desaparece sin cerrar el canal IPC
-// (kill -9, contenedor congelado), este worker queda huérfano con la sesión
-// abierta y el próximo maestro choca con él (código 440) hasta que WhatsApp
-// cierra la sesión. Si no llega nada del maestro en 4 minutos, se cierra.
-setInterval(() => {
-  if (!process.connected) return
-  if (Date.now() - ultimoContactoMaster < 240000) return
-  console.error(`[SUB-BOT +${NUMERO}] sin contacto con el maestro: cerrando para no duplicar la sesión`)
-  apagarLimpio()
-}, 60000).unref()
 
 async function obtenerVersion() {
   try {
@@ -436,7 +422,7 @@ async function conectar(reconexion = false) {
         const disco = leerCredsDisco()
         // Archivo ilegible (se estaba guardando): NO es una sesión sin
         // vincular. Se sale sin avisar "expired" y sin borrar nada; el maestro
-        // reintenta la lectura y vuelve a levantar el sub-bot con su sesión.
+        // vuelve a levantar el sub-bot con su sesión.
         if (disco.existe && !disco.legible) {
           logSubbot(`+${NUMERO}`, "creds.json ilegible al desconectar: se reinicia sin borrar la sesión")
           setTimeout(() => process.exit(0), 600)
