@@ -3,9 +3,6 @@ import { panel } from "../../lib/handler.js"
 import { enviarPortada, captionFicha, searchHistory } from "../../lib/legacy-bridge.js"
 import { seguirHasta } from "../../lib/tarea-larga.js"
 
-// WhatsApp acepta documentos de hasta 2 GB: se deja margen para el cifrado.
-const LIMITE_DOCUMENTO = 1900 * 1024 * 1024
-
 // La API entrega videos de hasta ~45 min (~250MB). Solo para peliculas mas
 // largas que eso se salta la API y se baja directo con yt-dlp en el servidor.
 // Para todo lo demas la API va primero (es rapida) y yt-dlp queda de rescate.
@@ -45,7 +42,7 @@ function explicarError(mensaje) {
   if (/solo acepta documentos de hasta 2 GB|no acepta documentos tan grandes/i.test(texto)) {
     return "📦 Ese video no entra como documento (WhatsApp acepta hasta 2 GB).\n> Probá con uno más corto"
   }
-  if (/demasiado chico|no es un video valido/i.test(texto)) {
+  if (/demasiado chico|no es un video valido|no es un video válido/i.test(texto)) {
     return "⚠️ YouTube devolvió un archivo que no es un video.\n> Probá de nuevo o con otro video"
   }
   if (/descarga pesada en curso/i.test(texto)) {
@@ -131,11 +128,11 @@ async function bajarLocal(descargarVideoLocal, consulta, meta, sock, m) {
 // Descarga y envia el video. Corre sola: si tarda mas que el corte del
 // manejador, sigue igual y avisa al chat cuando termina (bien o mal).
 async function bajarYEnviar(sock, m, consulta, meta, ficha, portadaEnviada, errorMeta) {
+  let archivoLocal = null
   try {
     const { zetaCorePlayDl } = await import("../../youtube.js")
     const { descargarVideoLocal } = await import("../../lib/descarga-larga.js")
-    let video = null
-    let archivoLocal = null
+    const { verificarVideo, verificarVideoBuffer } = await import("../../lib/media-valida.js")
     let errorApi = null
     let errorNexury = null
     let errorXcasper = null
@@ -148,31 +145,33 @@ async function bajarYEnviar(sock, m, consulta, meta, ficha, portadaEnviada, erro
     const duracionSeg = Number(meta?.duracion) || 0
     if (duracionSeg < DURACION_SIN_API) {
       try {
-        video = await zetaCorePlayDl(meta, "video")
+        const buffer = await zetaCorePlayDl(meta, "video")
+        // El video va a disco y se revisa antes de mandarlo: si la API
+        // devolvio un error o un archivo cortado, se descarta y sigue el
+        // proximo plan. Antes se mandaba igual y WhatsApp respondia
+        // "problema con el archivo de video".
+        archivoLocal = await verificarVideoBuffer(buffer)
       } catch (e) {
         errorApi = e
+        console.log(`[VIDEO] API fallo: ${String(e?.message || e).slice(0, 140)}`)
       }
     }
-    if (!video?.length) {
+    if (!archivoLocal) {
       // Plan con la API NEXURY (si hay key): entrega el mp4 ya listo.
       try {
         const { nexuryListo, nexuryYoutube } = await import("../../lib/nexury.js")
         if (nexuryListo()) {
           const enlace = meta?.link || (meta?.videoId ? `https://www.youtube.com/watch?v=${meta.videoId}` : consulta)
           const { archivo: ruta, titulo } = await nexuryYoutube(enlace, "video")
-          if (fs.statSync(ruta).size > LIMITE_DOCUMENTO) {
-            try { fs.rmSync(ruta, { force: true }) } catch {}
-            throw new Error("el video pesa mas de 2 GB y WhatsApp no acepta documentos tan grandes")
-          }
           if (titulo && meta && !meta.titulo) meta.titulo = titulo
-          archivoLocal = ruta
+          archivoLocal = await verificarVideo(ruta)
         }
       } catch (e) {
         errorNexury = e
         console.log(`[VIDEO] Nexury fallo: ${String(e?.message || e).slice(0, 140)}`)
       }
     }
-    if (!video?.length && !archivoLocal) {
+    if (!archivoLocal) {
       // API gratuita de YouTube (ytv.xcasper.space): entrega el mp4 ya listo y
       // no depende de la IP del hosting.
       try {
@@ -182,13 +181,13 @@ async function bajarYEnviar(sock, m, consulta, meta, ficha, portadaEnviada, erro
         if (!idVideo) throw new Error("no encontre el ID del video")
         const { archivo: ruta, titulo } = await xcasperDescargar(idVideo, "video")
         if (titulo && meta && !meta.titulo) meta.titulo = titulo
-        archivoLocal = ruta
+        archivoLocal = await verificarVideo(ruta)
       } catch (e) {
         errorXcasper = e
         console.log(`[VIDEO] xcasper fallo: ${String(e?.message || e).slice(0, 140)}`)
       }
     }
-    if (!video?.length && !archivoLocal) {
+    if (!archivoLocal) {
       // Plan A sin API: descarga directa del propio bot (sin Chrome ni yt-dlp).
       try {
         const { descargarPropio } = await import("../../lib/descarga-propia.js")
@@ -196,26 +195,23 @@ async function bajarYEnviar(sock, m, consulta, meta, ficha, portadaEnviada, erro
         const idVideo = meta?.videoId || (await resolveVideo(consulta))
         if (!idVideo) throw new Error("no encontre el ID del video")
         const { archivo: ruta } = await descargarPropio(idVideo, "video")
-        if (fs.statSync(ruta).size > LIMITE_DOCUMENTO) {
-          try { fs.rmSync(ruta, { force: true }) } catch {}
-          throw new Error("el video pesa mas de 2 GB y WhatsApp no acepta documentos tan grandes")
-        }
-        archivoLocal = ruta
+        // Webm se convierte a mp4 aca: WhatsApp no lo reproduce como video.
+        archivoLocal = await verificarVideo(ruta)
       } catch (e) {
         errorPropio = e
         console.log(`[VIDEO] descarga propia fallo: ${String(e?.message || e).slice(0, 140)}`)
       }
     }
-    if (!video?.length && !archivoLocal) {
+    if (!archivoLocal) {
       // Plan B sin API: yt-dlp en el propio servidor.
       try {
-        archivoLocal = await bajarLocal(descargarVideoLocal, consulta, meta, sock, m)
+        archivoLocal = await verificarVideo(await bajarLocal(descargarVideoLocal, consulta, meta, sock, m))
       } catch (e) {
         errorLocal = e
         console.log(`[VIDEO] yt-dlp fallo: ${String(e?.message || e).slice(0, 140)}`)
       }
     }
-    if (!video?.length && !archivoLocal) {
+    if (!archivoLocal) {
       if (errorNexury || errorXcasper || errorPropio || errorLocal) {
         // Que el aviso muestre todas las causas que fallaron.
         const partes = []
@@ -230,42 +226,23 @@ async function bajarYEnviar(sock, m, consulta, meta, ficha, portadaEnviada, erro
       throw errorApi || errorMeta || new Error("no se pudo descargar el video")
     }
 
-    // El archivo tiene que traer video: si vino solo audio, se avisa en vez de
-    // mandar un archivo que no se puede ver.
-    if (archivoLocal) {
-      const { exigirVideo } = await import("../../lib/tipo-media.js")
-      try {
-        await exigirVideo(archivoLocal)
-      } catch (e) {
-        try { fs.rmSync(archivoLocal, { force: true }) } catch {}
-        throw e
-      }
-    }
-
     // Si no se pudo mandar la portada, la info se manda como texto y el video va sin caption.
     if (!portadaEnviada && ficha) await m.reply(ficha)
 
-    const nombreArchivo = nombreDeArchivo(meta, archivoLocal ? "erzabot_pelicula.mp4" : "erzabot_video.mp4")
-    const tamanoBytes = archivoLocal ? fs.statSync(archivoLocal).size || 0 : video.length || 0
-    const tamanoMB = Math.round(tamanoBytes / 1024 / 1024)
+    const nombreArchivo = nombreDeArchivo(meta, "erzabot_video.mp4")
+    const tamanoMB = Math.round((fs.statSync(archivoLocal).size || 0) / 1024 / 1024)
 
     // El video se manda SIEMPRE como video (se ve y suena en el chat), aunque
     // dure una hora o pese mucho. Nada de mandarlo como simple documento.
     // Solo si WhatsApp rechaza la subida del video se manda como documento,
     // como ultimo recurso, para que la descarga no se pierda.
-    const media = archivoLocal ? { url: archivoLocal } : video
+    const media = { url: archivoLocal }
     let errorSubida = null
     try {
       errorSubida = await mandarVideo(sock, m, media)
       if (errorSubida) {
         console.log(`[VIDEO] video rechazado (${tamanoMB} MB), se manda como documento: ${String(errorSubida?.message || errorSubida).slice(0, 140)}`)
-        errorSubida = await mandarDocumento(
-          sock,
-          m,
-          media,
-          nombreArchivo,
-          archivoLocal ? () => fs.existsSync(archivoLocal) : null
-        )
+        errorSubida = await mandarDocumento(sock, m, media, nombreArchivo, () => fs.existsSync(archivoLocal))
       }
     } finally {
       if (archivoLocal) {
