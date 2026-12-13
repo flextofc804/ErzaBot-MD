@@ -2041,7 +2041,7 @@ export function iniciarPanelWeb(sockProvider, comandosProvider) {
     if (typeof tope.unref === "function") tope.unref()
     res.on("close", () => clearTimeout(tope))
     manejarRequest(req, res).catch((error) => {
-      try { console.error("[PANEL WEB] error no capturado:", error && (error.stack || error.message || error)) } catch {}
+      try { console.error("[PANEL WEB] error no capturado en", req.method, req.url, ":", error && (error.stack || error.message || error)) } catch {}
       try {
         if (!res.headersSent) responder(res, 500, { ok: false, error: "Error interno." })
         else res.end()
