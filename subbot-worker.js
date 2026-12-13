@@ -19,7 +19,11 @@ import { registrarEventosGrupo } from "./lib/eventos-grupo.js"
 process.on("uncaughtException", (err) => console.error("[CRASH EVITADO]", err))
 process.on("unhandledRejection", (reason) => console.error("[PROMESA RECHAZADA]", reason))
 
+let apagandoAhora = false
+
 function apagarLimpio() {
+  if (apagandoAhora) return
+  apagandoAhora = true
   if (heartbeatTimer) clearInterval(heartbeatTimer)
   heartbeatTimer = null
   if (pairingTimer) clearTimeout(pairingTimer)
@@ -27,7 +31,10 @@ function apagarLimpio() {
   try {
     sock?.end(undefined)
   } catch {}
-  process.exit(0)
+  // Se espera antes de salir: Baileys guarda creds.json al cerrar y salir en
+  // el acto dejaba el archivo a medio escribir. El maestro leía ese archivo
+  // roto, creía que la sesión no estaba vinculada y la borraba.
+  setTimeout(() => process.exit(0), 600)
 }
 
 process.on("SIGTERM", apagarLimpio)
@@ -53,6 +60,11 @@ let reconectando = false
 let fallosSesion = 0
 let heartbeatTimer = null
 let pairingTimer = null
+// Una vez que la conexión abrió, la sesión ES buena: ni un cierre raro ni un
+// creds.json a medio escribir pueden hacer que se borre.
+let estuvoConectado = false
+// Último mensaje recibido del proceso maestro (sirve para detectar huérfanos).
+let ultimoContactoMaster = Date.now()
 const metaGrupos = new Map()
 const mensajes = new Map()
 const rpcPendientes = new Map()
@@ -136,13 +148,32 @@ function existeSesionLocal(numero) {
   }
 }
 
-function credsRegistradoEnDisco() {
+// Lee creds.json del disco. "existe" dice si el archivo está; "legible" si se
+// pudo parsear; "vinculada" si el contenido confirma la sesión. Un JSON a
+// medio escribir deja existe=true y legible=false: NO se debe borrar nada.
+function leerCredsDisco() {
   try {
     const datos = JSON.parse(fs.readFileSync(path.join(CARPETA_SESION, "creds.json"), "utf8"))
-    return Boolean(datos?.registered || datos?.me?.id || datos?.me?.lid)
-  } catch {
-    return false
+    return { existe: true, legible: true, vinculada: Boolean(datos?.registered || datos?.me?.id || datos?.me?.lid) }
+  } catch (error) {
+    if (error?.code === "ENOENT") return { existe: false, legible: false, vinculada: false }
+    return { existe: true, legible: false, vinculada: false }
   }
+}
+
+function credsRegistradoEnDisco() {
+  return leerCredsDisco().vinculada
+}
+
+// Reintenta la lectura: Baileys escribe creds.json sin bloqueo y una lectura
+// justo en ese momento devuelve JSON incompleto. Con 6 intentos una sesión
+// buena nunca se confunde con una sin vincular.
+async function sesionVinculadaEnDisco(intentos = 6) {
+  for (let intento = 0; intento < intentos; intento += 1) {
+    if (leerCredsDisco().vinculada) return true
+    if (intento < intentos - 1) await esperar(400)
+  }
+  return false
 }
 
 const subbotGestor = {
@@ -174,6 +205,7 @@ const subbotGestor = {
 
 process.on("message", (msg) => {
   if (!msg || typeof msg !== "object") return
+  ultimoContactoMaster = Date.now()
   if (msg.type === "snapshot" && Array.isArray(msg.lista)) {
     snapshotSubbots.clear()
     for (const sub of msg.lista) {
@@ -228,6 +260,17 @@ process.on("message", (msg) => {
     return
   }
 })
+
+// Red de seguridad: si el maestro desaparece sin cerrar el canal IPC
+// (kill -9, contenedor congelado), este worker queda huérfano con la sesión
+// abierta y el próximo maestro choca con él (código 440) hasta que WhatsApp
+// cierra la sesión. Si no llega nada del maestro en 4 minutos, se cierra.
+setInterval(() => {
+  if (!process.connected) return
+  if (Date.now() - ultimoContactoMaster < 240000) return
+  console.error(`[SUB-BOT +${NUMERO}] sin contacto con el maestro: cerrando para no duplicar la sesión`)
+  apagarLimpio()
+}, 60000).unref()
 
 async function obtenerVersion() {
   try {
@@ -333,6 +376,7 @@ async function conectar(reconexion = false) {
       if (connection === "open") {
         intentos = 0
         fallosSesion = 0
+        estuvoConectado = true
         if (pairingTimer) {
           clearTimeout(pairingTimer)
           pairingTimer = null
@@ -340,20 +384,22 @@ async function conectar(reconexion = false) {
         if (heartbeatTimer) clearInterval(heartbeatTimer)
         let fallosLatido = 0
         heartbeatTimer = setInterval(async () => {
+          // El latido al maestro va primero: si WhatsApp corta la presencia,
+          // el maestro igual sabe que este worker está vivo.
+          enviarIPC({ type: "latido" })
           try {
             await newSock.sendPresenceUpdate("available")
             fallosLatido = 0
-            enviarIPC({ type: "latido" })
           } catch {
             fallosLatido += 1
-            if (fallosLatido >= 4) {
+            if (fallosLatido >= 6) {
               fallosLatido = 0
               try {
                 newSock.end(undefined)
               } catch {}
             }
           }
-        }, 25000)
+        }, 45000)
         enviarIPC({ type: "status", conectado: true })
         logSubbot(`+${NUMERO}`, "conectado correctamente ✅")
         if (yaRegistrada) enviarIPC({ type: "ready", registered: true })
@@ -373,7 +419,11 @@ async function conectar(reconexion = false) {
         await esperar(500)
       }
 
-      const sesionRegistrada = Boolean(newSock.authState?.creds?.registered || newSock.authState?.creds?.me?.id || newSock.authState?.creds?.me?.lid) || credsRegistradoEnDisco()
+      // Se relee creds.json con reintentos: el archivo se escribe sin bloqueo
+      // y una lectura en el momento justo devolvía "sin vincular". Antes eso
+      // borraba una sesión buena y el sub-bot quedaba apagado.
+      const credsEnMemoria = Boolean(newSock.authState?.creds?.registered || newSock.authState?.creds?.me?.id || newSock.authState?.creds?.me?.lid)
+      const sesionRegistrada = credsEnMemoria || estuvoConectado || (await sesionVinculadaEnDisco())
       const cierreReal =
         codigo === DisconnectReason.loggedOut ||
         codigo === 401 ||
@@ -383,6 +433,15 @@ async function conectar(reconexion = false) {
       else if (codigo) fallosSesion = 0
       const desvinculacion = cierreReal || (codigo === DisconnectReason.badSession && fallosSesion >= 3)
       if (!sesionRegistrada) {
+        const disco = leerCredsDisco()
+        // Archivo ilegible (se estaba guardando): NO es una sesión sin
+        // vincular. Se sale sin avisar "expired" y sin borrar nada; el maestro
+        // reintenta la lectura y vuelve a levantar el sub-bot con su sesión.
+        if (disco.existe && !disco.legible) {
+          logSubbot(`+${NUMERO}`, "creds.json ilegible al desconectar: se reinicia sin borrar la sesión")
+          setTimeout(() => process.exit(0), 600)
+          return
+        }
         logSubbot(`+${NUMERO}`, `sesión no vinculada (${codigo ?? "sin código"}): deteniendo sin reintentar`)
         try {
           fs.rmSync(CARPETA_SESION, { recursive: true, force: true })
