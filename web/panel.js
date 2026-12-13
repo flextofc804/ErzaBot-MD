@@ -33,7 +33,7 @@ const RAIZ = path.dirname(path.dirname(__filename))
 const WEB_DIR = path.join(RAIZ, "web")
 // La clave del dueño global sale del entorno (.env / variables del host).
 // Si no está definida se usa la de siempre para no romper el acceso.
-const PANEL_PASS = String(process.env.PANEL_PASS || "erza-2026")
+const PANEL_PASS = String(process.env.PANEL_PASS || "")
 const MAX_SUBBOTS = 30
 const TTL_RECUPERACION_MS = 5 * 60 * 1000
 let getSockFn = () => null
@@ -154,8 +154,16 @@ function responder(res, status, obj) {
 }
 
 function esAdmin(req, body) {
-  const clave = (body && body.pass) || req.headers["x-panel-pass"] || ""
-  return String(clave) === PANEL_PASS
+  if (!PANEL_PASS) return false
+  const clave = String((body && body.pass) || req.headers["x-panel-pass"] || "")
+  try {
+    const a = Buffer.from(clave)
+    const b = Buffer.from(PANEL_PASS)
+    if (a.length !== b.length) return false
+    return crypto.timingSafeEqual(a, b)
+  } catch {
+    return false
+  }
 }
 
 function getSock() {
@@ -167,6 +175,16 @@ function getSock() {
 }
 
 const rateLimitMap = new Map()
+function ipReal(req) {
+  const xff = String(req.headers?.["x-forwarded-for"] || "").split(",")[0].trim()
+  if (xff) return xff
+  return req.socket?.remoteAddress || "unknown"
+}
+function enmascararNumero(valor) {
+  const d = String(valor ?? "").replace(/[^0-9]/g, "")
+  if (d.length <= 4) return "****"
+  return "***" + d.slice(-4)
+}
 function rateLimitOk(ip, maximo = 3) {
   const ahora = Date.now()
   const ventana = 2 * 60 * 1000
@@ -388,7 +406,7 @@ async function apiMe(req, res) {
 }
 
 async function apiPair(req, res) {
-  const ip = req.socket?.remoteAddress || "unknown"
+  const ip = ipReal(req)
   if (!rateLimitOk(ip)) {
     responder(res, 429, { ok: false, error: "Demasiadas solicitudes. Esperá 2 minutos." })
     return
@@ -439,7 +457,7 @@ async function apiPair(req, res) {
 // Recuperar acceso en otro navegador: el PROPIO sub-bot manda un código de 6
 // dígitos por WhatsApp (chat con uno mismo).
 async function apiRecoverRequest(req, res) {
-  const ip = req.socket?.remoteAddress || "unknown"
+  const ip = ipReal(req)
   if (!rateLimitOk(ip, 5)) {
     responder(res, 429, { ok: false, error: "Demasiadas solicitudes. Esperá 2 minutos." })
     return
@@ -482,7 +500,7 @@ async function apiRecoverRequest(req, res) {
 }
 
 async function apiRecoverVerify(req, res) {
-  const ip = req.socket?.remoteAddress || "unknown"
+  const ip = ipReal(req)
   if (!rateLimitOk(ip, 8)) {
     responder(res, 429, { ok: false, error: "Demasiados intentos. Esperá 2 minutos." })
     return
@@ -796,6 +814,22 @@ async function manejarRequest(req, res) {
     })
     res.end()
     return
+  }
+  const secretoOrigen = String(process.env.ORIGIN_SECRET || "").trim()
+  if (secretoOrigen) {
+    const recibido = String(req.headers?.["x-origin-secret"] || "").trim()
+    let ok = false
+    try {
+      const a = Buffer.from(recibido)
+      const b = Buffer.from(secretoOrigen)
+      ok = a.length === b.length && crypto.timingSafeEqual(a, b)
+    } catch {
+      ok = false
+    }
+    if (!ok) {
+      responder(res, 403, { ok: false, error: "Origen no autorizado" })
+      return
+    }
   }
   const urlObj = new URL(req.url, "http://" + (req.headers.host || "localhost"))
   const pathname = urlObj.pathname
