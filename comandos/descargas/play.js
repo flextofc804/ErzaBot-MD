@@ -4,37 +4,28 @@ import { panel } from "../../lib/handler.js"
 import { enviarPortada, captionFicha, removeFile } from "../../lib/legacy-bridge.js"
 import { seguirHasta } from "../../lib/tarea-larga.js"
 
+// El comando solo usa APIs (Nexury y zeta-core). No hace scraping, ni descarga
+// directa, ni yt-dlp: lo que pide la API es lo que se manda.
 const LIMITE_MEDIA = 20 * 1024 * 1024
 
 function explicarError(mensaje) {
   const texto = String(mensaje || "")
-  if (/wget|enotfound|econnrefused|network|fetch failed/i.test(texto)) {
-    return "🌐 El servidor no tiene salida a internet para bajar el audio.\n> Probá de nuevo en unos minutos"
+  if (/falta la key de Nexury/i.test(texto)) {
+    return "🔑 Falta la key de la API en el servidor.\n> El dueño tiene que revisar NEXURY_API_KEY en config.js"
   }
-  if (/YouTube bloqueó|no dejo? bajar|LOGIN_REQUIRED|no est[aá] disponible|restriccion de edad|AGE_CHECK/i.test(texto)) {
-    return "🚫 YouTube no dejó bajar ese video desde el servidor.\n> Probá con otro video o con otra canción"
+  if (/Nexury.*plan Free|PLAN_REQUERIDO/i.test(texto)) {
+    return "💳 La key de Nexury no tiene las descargas habilitadas.\n> El dueño tiene que activar el plan que incluye descargas"
   }
-  if (/402/i.test(texto) && /yt-dlp/i.test(texto)) {
-    return "💳 La API está cortada (402) y YouTube no dejó bajar el audio al servidor.\n> Probá de nuevo en unos minutos\n> Si sigue, subí un cookies.txt a la carpeta del bot"
+  if (/enotfound|econnrefused|network|fetch failed|timeout|aborted/i.test(texto)) {
+    return "🌐 La API no respondió. El servidor no tiene salida o tardó demasiado.\n> Probá de nuevo en unos minutos"
   }
-  if (/payment required|\b402\b/i.test(texto)) {
-    return "💳 La API de descargas está cortada: responde 402 (pago o límite de Vercel).\n> El dueño tiene que revisar la cuenta de Vercel de zeta-core y redeployar"
+  if (/no encontré|no encontre|sin resultados/i.test(texto)) {
+    return "🔎 No encontré ese video. Probá con otro nombre"
   }
-  if (texto.includes("Vercel bloqueó") || texto.includes("respondió HTML") || /HTTP 40[13]/.test(texto)) {
-    return "⚠️ La API de descargas está bloqueando al bot.\n> Revisá en Vercel: Settings > Deployment Protection > Disabled > Redeploy"
+  if (/no es audio|no es un archivo valido|vino vacio|no es valido|texto en lugar/i.test(texto)) {
+    return "⚠️ La API devolvió un archivo que no es audio.\n> Probá de nuevo o con otra canción"
   }
-  if (texto.includes("falta la clave") || texto.toLowerCase().includes("clave invalida")) {
-    return "⚠️ Falta la clave de descarga en el servidor.\n> Tiene que estar en la línea 3 de zeta-core.txt"
-  }
-  if (texto.includes("IP_BLOQUEADA")) return "⚠️ La IP del servidor está bloqueada temporalmente por YouTube.\n> Probá de nuevo en 1 o 2 minutos"
-  if (/restriccion de edad|inicio de sesion|anti-bot/i.test(texto)) return "⚠️ Ese video tiene restricción de edad o verificación anti-bot.\n> Probá con otro video"
-  if (/401|DL_KEY/i.test(texto)) return "🔑 La clave del API está desactualizada.\n> Hay que actualizar la DL_KEY en Vercel o en zeta-core.txt"
-  if (/timeout|aborted/i.test(texto)) return "⏳ La descarga tardó demasiado.\n> Probá de nuevo en unos minutos"
-  if (/sign in to confirm|confirm you.?re not a bot/i.test(texto)) {
-    return "🤖 YouTube le está pidiendo verificación al servidor.\n> Subí un cookies.txt a la carpeta del bot y probá de nuevo"
-  }
-  if (/yt-dlp no esta disponible/i.test(texto)) return "🛠️ El servidor no tiene yt-dlp para bajar el audio.\n> Reiniciá el bot para que lo instale solo"
-  return "❌ No pude descargar ese audio.\n> Probá con otro video en unos minutos"
+  return "❌ La API no pudo descargar ese audio.\n> Probá con otra canción en unos minutos"
 }
 
 function mimetypeDe(archivo) {
@@ -52,81 +43,22 @@ async function dejarAudio(archivo) {
   return await dejarSoloAudio(archivo).catch(() => archivo)
 }
 
-// Plan con la API NEXURY: entrega el mp3 (o el mp4) ya listo, desde su CDN.
-// Solo se usa si hay key guardada (nexury.txt o NEXURY_API_KEY).
-async function bajarAudioNexury(consulta, meta) {
-  const { nexuryYoutube } = await import("../../lib/nexury.js")
-  const enlace = meta?.link || meta?.videoId ? meta.link || `https://www.youtube.com/watch?v=${meta.videoId}` : consulta
-  return await nexuryYoutube(enlace, "audio")
-}
-
-// Plan gratuito de YouTube (ytv.xcasper.space): no pide key y el servidor de
-// la API entrega el mp3 ya listo. Funciona aunque YouTube bloquee la IP del
-// hosting, que es lo que rompe la descarga propia y yt-dlp.
-async function bajarAudioXcasper(consulta, meta) {
-  const { xcasperDescargar, videoIdDe } = await import("../../lib/xcasper.js")
-  let id = meta?.videoId || videoIdDe(consulta)
-  if (!id) {
-    const { resolveVideo } = await import("../../youtube.js")
-    id = await resolveVideo(consulta)
-  }
-  if (!id) throw new Error("no encontre el ID del video")
-  return await xcasperDescargar(id, "audio")
-}
-
-// Plan A cuando la API no responde: descarga directa del propio bot, sin
-// Chrome ni yt-dlp (pide el player de YouTube y baja el audio).
-async function bajarAudioPropio(consulta, meta) {
-  const { descargarPropio } = await import("../../lib/descarga-propia.js")
-  const { resolveVideo } = await import("../../youtube.js")
-  const videoId = meta?.videoId || (await resolveVideo(consulta))
-  if (!videoId) throw new Error("no encontre el ID del video")
-  return await descargarPropio(videoId, "audio")
-}
-
-// Plan B cuando la API no responde: bajar el audio con yt-dlp en el servidor.
-async function bajarAudioLocal(consulta, meta) {
-  const { descargarAudioLocal } = await import("../../lib/descarga-audio.js")
-  const umbrales = [5, 50]
-  let aviso = 0
-  return await descargarAudioLocal(consulta, {
-    videoId: meta?.videoId,
-    onProgreso: (pct) => {
-      while (umbrales[aviso] !== undefined && pct >= umbrales[aviso]) {
-        aviso++
-        if (aviso === 1) console.log(`[PLAY] bajando audio local: ${Math.floor(pct)}%`)
-      }
-    }
-  })
-}
-
 // Baja y envia el audio. Corre sola: si tarda mas que el corte del manejador,
 // sigue igual y avisa al chat cuando termina (bien o mal).
 async function bajarYEnviar(sock, m, consulta, ctx) {
   let archivoLocal = null
   try {
     const { zetaCorePlayMeta, zetaCorePlayDl } = await import("../../youtube.js")
-    const { revisarAudioBuffer, verificarAudio } = await import("../../lib/media-valida.js")
+    const { bufferAArchivo, revisarAudioBuffer, verificarAudio } = await import("../../lib/media-valida.js")
+    const { nexuryYoutube } = await import("../../lib/nexury.js")
+
+    // La ficha sale de la API de siempre. Si esa API esta caida, no se rompe
+    // nada: el audio igual se pide por su nombre y Nexury devuelve el titulo.
     let meta = null
-    let errorApi = null
-    let errorNexury = null
-    let errorXcasper = null
-    let errorPropio = null
-    let errorLocal = null
     try {
       meta = await zetaCorePlayMeta(consulta, "audio")
     } catch (e) {
-      errorApi = e
-    }
-    // Si la API de siempre esta caida, la ficha sale de la API gratuita: asi
-    // el comando igual muestra portada y encuentra el video.
-    if (!meta) {
-      try {
-        const { xcasperMeta } = await import("../../lib/xcasper.js")
-        meta = await xcasperMeta(consulta)
-      } catch (e) {
-        if (!errorApi) errorApi = e
-      }
+      console.log(`[PLAY] la API de la ficha fallo: ${String(e?.message || e).slice(0, 140)}`)
     }
     if (meta && !meta.videoId && !meta.link) {
       await m.reply(panel("SIN RESULTADOS", "> No encontré ese video, probá con otro nombre"))
@@ -143,91 +75,52 @@ async function bajarYEnviar(sock, m, consulta, ctx) {
       if (!portadaEnviada && ficha) await m.reply(ficha)
     }
 
-    // La API primero (si esta viva es la mas rapida). Despues Nexury, la API
-    // gratuita xcasper, la descarga propia del bot y, si falla, yt-dlp.
-    let audio = null
-    if (meta) {
+    const enlace = meta?.link || (meta?.videoId ? `https://www.youtube.com/watch?v=${meta.videoId}` : consulta)
+    let errorNexury = null
+    let errorApi = null
+
+    // 1) API Nexury: entrega el mp3 ya listo desde su CDN.
+    try {
+      const { archivo, titulo } = await nexuryYoutube(enlace, "audio")
+      archivoLocal = await verificarAudio(await dejarAudio(archivo))
+      if (!meta && titulo) await m.reply(`🎧 ${titulo}`)
+    } catch (e) {
+      errorNexury = e
+      archivoLocal = null
+      console.log(`[PLAY] Nexury fallo: ${String(e?.message || e).slice(0, 140)}`)
+    }
+
+    // 2) API zeta-core (la de siempre), solo si la primera fallo.
+    if (!archivoLocal && meta) {
       try {
-        audio = await zetaCorePlayDl(meta, "audio")
-        // Si la API devolvio un error o un archivo cortado, no se manda: se
-        // descarta y sigue el proximo plan.
-        revisarAudioBuffer(audio)
+        const buffer = await zetaCorePlayDl(meta, "audio")
+        revisarAudioBuffer(buffer)
+        archivoLocal = await verificarAudio(await dejarAudio(await bufferAArchivo(buffer, ".mp3")))
       } catch (e) {
         errorApi = e
-        audio = null
-        console.log(`[PLAY] API fallo: ${String(e?.message || e).slice(0, 140)}`)
-      }
-    }
-    if (!audio || !audio.length) {
-      const { nexuryListo } = await import("../../lib/nexury.js")
-      const planes = [nexuryListo() ? "nexury" : null, "xcasper", "propio", "local"].filter(Boolean)
-      for (const proveedor of planes) {
-        try {
-          const local =
-            proveedor === "nexury"
-              ? await bajarAudioNexury(consulta, meta)
-              : proveedor === "xcasper"
-                ? await bajarAudioXcasper(consulta, meta)
-                : proveedor === "propio"
-                  ? await bajarAudioPropio(consulta, meta)
-                  : await bajarAudioLocal(consulta, meta)
-          archivoLocal = await verificarAudio(await dejarAudio(local.archivo))
-          if (!meta && local.titulo) await m.reply(`🎧 ${local.titulo}`)
-          const mimetype = mimetypeDe(archivoLocal)
-          if (fs.statSync(archivoLocal).size > LIMITE_MEDIA) {
-            await sock.sendMessage(
-              m.chat,
-              { document: { url: archivoLocal }, mimetype, fileName: `erzabot_audio${path.extname(archivoLocal) || ".m4a"}` },
-              { quoted: m.mensaje || undefined }
-            )
-          } else {
-            await sock.sendMessage(
-              m.chat,
-              { audio: fs.readFileSync(archivoLocal), mimetype, ptt: false },
-              { quoted: m.mensaje || undefined }
-            )
-          }
-          m.reaccionar(["✅", "🎶"]).catch(() => {})
-          return
-        } catch (e) {
-          if (proveedor === "local") errorLocal = e
-          else if (proveedor === "nexury") errorNexury = e
-          else if (proveedor === "xcasper") errorXcasper = e
-          else errorPropio = e
-          console.log(`[PLAY] proveedor ${proveedor} fallo: ${String(e?.message || e).slice(0, 140)}`)
-        }
+        archivoLocal = null
+        console.log(`[PLAY] la API de descarga fallo: ${String(e?.message || e).slice(0, 140)}`)
       }
     }
 
-    if (!audio || !audio.length) {
-      if (errorNexury || errorXcasper || errorPropio || errorLocal) {
-        // Que el aviso muestre todas las causas que fallaron.
-        const partes = []
-        if (errorApi) partes.push(`API: ${errorApi?.message || errorApi}`)
-        if (errorNexury) partes.push(`Nexury: ${errorNexury?.message || errorNexury}`)
-        if (errorXcasper) partes.push(`xcasper: ${errorXcasper?.message || errorXcasper}`)
-        if (errorPropio) partes.push(`descarga propia: ${errorPropio?.message || errorPropio}`)
-        if (errorLocal) partes.push(`yt-dlp: ${errorLocal?.message || errorLocal}`)
-        throw new Error(partes.join(" | "))
-      }
-      throw errorApi || new Error("la descarga vino vacía")
+    if (!archivoLocal) {
+      const partes = []
+      if (errorNexury) partes.push(`Nexury: ${errorNexury?.message || errorNexury}`)
+      if (errorApi) partes.push(`API: ${errorApi?.message || errorApi}`)
+      throw new Error(partes.join(" | ") || "la API no devolvio el audio")
     }
 
-    if (audio.length > LIMITE_MEDIA) {
+    const mimetype = mimetypeDe(archivoLocal)
+    if (fs.statSync(archivoLocal).size > LIMITE_MEDIA) {
       await sock.sendMessage(
         m.chat,
-        {
-          document: audio,
-          mimetype: "audio/mpeg",
-          fileName: "erzabot_audio.mp3",
-          caption: `${ctx.prefix}play · audio largo enviado como documento`
-        },
+        { document: { url: archivoLocal }, mimetype, fileName: `erzabot_audio${path.extname(archivoLocal) || ".mp3"}` },
         { quoted: m.mensaje || undefined }
       )
     } else {
       await sock.sendMessage(
         m.chat,
-        { audio, mimetype: "audio/mpeg", ptt: false },
+        { audio: fs.readFileSync(archivoLocal), mimetype, ptt: false },
         { quoted: m.mensaje || undefined }
       )
     }
@@ -240,7 +133,7 @@ async function bajarYEnviar(sock, m, consulta, ctx) {
 }
 
 export default {
-  command: ["play", "audio", "mp3", "playaudio", "ytaudio", "song", "musica"],
+  command: ["play"],
   category: "descargas",
   group: false,
   admin: false,
