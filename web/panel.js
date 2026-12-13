@@ -495,6 +495,7 @@ async function apiRecoverRequest(req, res) {
     await subbots.enviarTexto(numero, numero + "@s.whatsapp.net", texto)
     responder(res, 200, { ok: true, enviado: true, vence: Date.now() + TTL_RECUPERACION_MS })
   } catch (error) {
+    console.error("[PANEL WEB] ruta fallo:", req.method, req.url, "->", String(error?.stack || error?.message || error))
     responder(res, 500, { ok: false, error: String(error?.message || error) })
   }
 }
@@ -527,6 +528,7 @@ async function apiRecoverVerify(req, res) {
       numeroCensurado: mascararNumero(numero)
     })
   } catch (error) {
+    console.error("[PANEL WEB] ruta fallo:", req.method, req.url, "->", String(error?.stack || error?.message || error))
     responder(res, 500, { ok: false, error: String(error?.message || error) })
   }
 }
@@ -667,6 +669,7 @@ async function apiCommandsGet(req, res, urlObj) {
       locked: true
     })
   } catch (error) {
+    console.error("[PANEL WEB] ruta fallo:", req.method, req.url, "->", String(error?.stack || error?.message || error))
     responder(res, 500, { ok: false, error: String(error?.message || error) })
   }
 }
@@ -706,6 +709,7 @@ async function apiCommandsToggle(req, res) {
     apagarComandoInstancia("principal", comando, !enabled)
     responder(res, 200, { ok: true, command: comando, enabled, scope: "principal" })
   } catch (error) {
+    console.error("[PANEL WEB] ruta fallo:", req.method, req.url, "->", String(error?.stack || error?.message || error))
     responder(res, 500, { ok: false, error: String(error?.message || error) })
   }
 }
@@ -765,6 +769,7 @@ async function apiGroupsGet(req, res, urlObj) {
       locked: !(scope.admin || scope.conectado)
     })
   } catch (error) {
+    console.error("[PANEL WEB] ruta fallo:", req.method, req.url, "->", String(error?.stack || error?.message || error))
     responder(res, 500, { ok: false, error: String(error?.message || error) })
   }
 }
@@ -801,6 +806,7 @@ async function apiGroupsToggle(req, res) {
     apagarGrupoInstancia("principal", groupId, !enabled)
     responder(res, 200, { ok: true, groupId, enabled, scope: "principal" })
   } catch (error) {
+    console.error("[PANEL WEB] ruta fallo:", req.method, req.url, "->", String(error?.stack || error?.message || error))
     responder(res, 500, { ok: false, error: String(error?.message || error) })
   }
 }
