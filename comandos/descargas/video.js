@@ -102,6 +102,7 @@ async function bajarYEnviar(sock, m, consulta, meta, ficha, portadaEnviada, erro
     let archivoLocal = null
     let errorApi = null
     let errorNexury = null
+    let errorXcasper = null
     let errorPropio = null
     let errorLocal = null
 
@@ -136,6 +137,22 @@ async function bajarYEnviar(sock, m, consulta, meta, ficha, portadaEnviada, erro
       }
     }
     if (!video?.length && !archivoLocal) {
+      // API gratuita de YouTube (ytv.xcasper.space): entrega el mp4 ya listo y
+      // no depende de la IP del hosting.
+      try {
+        const { xcasperDescargar, videoIdDe } = await import("../../lib/xcasper.js")
+        const { resolveVideo } = await import("../../youtube.js")
+        const idVideo = meta?.videoId || videoIdDe(consulta) || (await resolveVideo(consulta))
+        if (!idVideo) throw new Error("no encontre el ID del video")
+        const { archivo: ruta, titulo } = await xcasperDescargar(idVideo, "video")
+        if (titulo && meta && !meta.titulo) meta.titulo = titulo
+        archivoLocal = ruta
+      } catch (e) {
+        errorXcasper = e
+        console.log(`[VIDEO] xcasper fallo: ${String(e?.message || e).slice(0, 140)}`)
+      }
+    }
+    if (!video?.length && !archivoLocal) {
       // Plan A sin API: descarga directa del propio bot (sin Chrome ni yt-dlp).
       try {
         const { descargarPropio } = await import("../../lib/descarga-propia.js")
@@ -163,12 +180,13 @@ async function bajarYEnviar(sock, m, consulta, meta, ficha, portadaEnviada, erro
       }
     }
     if (!video?.length && !archivoLocal) {
-      if (errorNexury || errorPropio || errorLocal) {
+      if (errorNexury || errorXcasper || errorPropio || errorLocal) {
         // Que el aviso muestre todas las causas que fallaron.
         const partes = []
         const apiCaida = /payment required|\b402\b/i.test(`${errorApi?.message || ""} ${errorMeta?.message || ""}`)
         if (errorApi || apiCaida) partes.push("la API respondio 402 Payment required")
         if (errorNexury) partes.push(`Nexury fallo: ${errorNexury?.message || errorNexury}`)
+        if (errorXcasper) partes.push(`xcasper fallo: ${errorXcasper?.message || errorXcasper}`)
         if (errorPropio) partes.push(`descarga propia fallo: ${errorPropio?.message || errorPropio}`)
         if (errorLocal) partes.push(`yt-dlp fallo: ${errorLocal?.message || errorLocal}`)
         throw new Error(partes.join(" y "))
@@ -291,6 +309,15 @@ export default {
         meta = await zetaCorePlayMeta(consulta, "video")
       } catch (e) {
         errorMeta = e
+      }
+      // Si la API de siempre esta caida, la ficha sale de la API gratuita.
+      if (!meta) {
+        try {
+          const { xcasperMeta } = await import("../../lib/xcasper.js")
+          meta = await xcasperMeta(consulta)
+        } catch (e) {
+          if (!errorMeta) errorMeta = e
+        }
       }
       if (meta && !meta.videoId && !meta.link) {
         await m.reply(panel("SIN RESULTADOS", "> No encontré ese video, probá con otro nombre"))
