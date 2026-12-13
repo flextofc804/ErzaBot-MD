@@ -1,15 +1,9 @@
 import { panel, obtenerMetaGrupo, getGroupSettings, getUserEconomy, getUserProfile, getUserGacha, getWarns, addXP, formatCoins, getRarityColor, reaccionar, startTyping, stopTyping, sleep, tempFile, removeFile, searchHistory, ttSearchCooldown, gachaCharacters, config, downloadMediaMessage, getContentType, fs, path, pino, axios, crypto, enviarPortada, decorarPortada, fmtDuracion, fmtVisitas, isNsfwText, normalizeText, menuCategorias, contarUsuariosBot, formatearUptime, fechaHoraArgentina, imageToSticker, videoToSticker, stickerToImage, primerFrameVideo, loadSharp, loadFfmpeg, stickerListo, spackPorNombre, SPACK_PENDIENTES, mandarPackReal, sendAlbumVideos, enviarMenuVisual, elegirSimbolos, estilizarLetra, jidCore, jidVariantSet, jidANumero, numeroLimpioSub, pinSearchCooldown, iniciarSubBot, detenerSubBot, SUBBOTS, PEDIGO_CODIGO, PREFIJOS_BASE } from "../../lib/legacy-bridge.js"
+import { buscarPinterest, mediaDeLinkPinterest, bajarItemPinterest, esLinkPinterest } from "../../lib/pinterest-media.js"
+import { verificarVideo } from "../../lib/media-valida.js"
 
-// Cada pin existe en varios tamaños; se prueban todos hasta que uno responda.
-function variantesPin(url) {
-  const base = String(url || "").replace(/\/(?:originals|736x|564x|474x)\//, "/TAMANO/")
-  if (!base.includes("/TAMANO/")) return [String(url || "")]
-  return ["736x", "564x", "474x", "originals"].map((tamano) => base.replace("/TAMANO/", `/${tamano}/`))
-}
-
-function clavePin(url) {
-  return String(url || "").split("/").pop()
-}
+// Cuantos resultados se mandan como maximo (WhatsApp acepta hasta 10 por album).
+const MAX_ITEMS = 5
 
 export default {
   command: ["pinterest","pin"],
@@ -18,7 +12,7 @@ export default {
   admin: false,
   botAdmin: false,
   owner: false,
-  description: "Migrado de index-legacy.js (pinterest, pin)",
+  description: "Busca y descarga fotos y videos de Pinterest",
   async execute(sock, m, args, ctx) {
     const msg = m.mensaje || { key: m.key, message: {} }
     const from = m.chat
@@ -39,12 +33,13 @@ export default {
     const saveDB = ctx.guardarDB
     const getGroupMeta = (s, j) => obtenerMetaGrupo(s, j || from)
 
-const pinQuery = text.trim().slice(0, 100)
+const pinQuery = text.trim().slice(0, 200)
 if (!pinQuery) {
-  await reply("📌 Escribí qué querés buscar:\n#pin gatos graciosos")
+  await reply("📌 Escribí qué querés buscar:\n#pin gatos graciosos\n\nTambién sirve un link de Pinterest:\n#pin https://www.pinterest.com/pin/123456789/")
   return
 }
-if (isNsfwText(pinQuery)) {
+const esLink = esLinkPinterest(pinQuery)
+if (!esLink && isNsfwText(pinQuery)) {
   await reply("⚠️ No puedo buscar contenido +18, explícito o violento. Probá con otra búsqueda.")
   return
 }
@@ -54,107 +49,94 @@ if (pinTs - (pinSearchCooldown.get(from) || 0) < 8000) {
   return
 }
 pinSearchCooldown.set(from, pinTs)
-const { zetaCorePin } = await import("../../youtube.js")
 const [sPin1, sPin2] = elegirSimbolos(2)
-await reply(`${sPin1} \u0f3a ݁⋆ ۶ৎ ݁˖ . ݁ ᥫ᭡ ⋆࣪ ִֶָ ݁. ♱ \u0f3b\n\n${estilizarLetra("Descargando imagenes...")} \u27e1 ݁⋆\n\n${sPin2} \u300c ${pinQuery} \u300d \u02da \u0d18\u29cb\u22c6`)
+await reply(`${sPin1} \u0f3a ݁⋆ ۶ৎ ݁˖ . ݁ ᥫ᭡ ⋆࣪ ִֶָ ݁. ♱ \u0f3b\n\n${estilizarLetra(esLink ? "Descargando de Pinterest..." : "Buscando fotos y videos...")} \u27e1 ݁⋆\n\n${sPin2} \u300c ${pinQuery.slice(0, 80)} \u300d \u02da \u0d18\u29cb\u22c6`)
+
 try {
-  let imagenes = []
+  let items = []
+  // 1) Busqueda en Pinterest (trae fotos y videos) o el link puntual.
   try {
-    const resultados = await zetaCorePin(pinQuery, 5)
-    imagenes = resultados.filter((r) => !isNsfwText(r.titulo)).map((r) => r.imagen)
-  } catch (zetaError) {
-    console.log("pin: ZETA-CORE falló →", zetaError?.message || zetaError)
+    items = esLink ? await mediaDeLinkPinterest(pinQuery, MAX_ITEMS) : await buscarPinterest(pinQuery, MAX_ITEMS)
+  } catch (pinError) {
+    console.log("pin: Pinterest no respondió →", pinError?.message || pinError)
   }
-  if (!imagenes.length) {
-    const pinRes = await fetch(`https://www.pinterest.com/search/pins/?q=${encodeURIComponent(pinQuery)}`, {
-      headers: { "User-Agent": "Mozilla/5.0 (Linux; Android 10; SM-G975F) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36" },
-      signal: AbortSignal.timeout(20000)
-    })
-    if (!pinRes.ok) throw new Error(`Pinterest respondió HTTP ${pinRes.status}`)
-    const html = await pinRes.text()
-    const marker = '<script id="__PWS_INITIAL_PROPS__" type="application/json">'
-    const markerIdx = html.indexOf(marker)
-    const fuente = markerIdx >= 0 ? html.slice(markerIdx + marker.length, html.indexOf("</script>", markerIdx)) : html
+  // 2) Si Pinterest no devolvió nada, se usan las imágenes de la API ZETA-CORE.
+  if (!items.length && !esLink) {
     try {
-      const pinJson = JSON.parse(fuente)
-      const pins = pinJson?.initialReduxState?.pins || {}
-      for (const p of Object.values(pins)) {
-        const img = String(p?.images?.["736x"]?.url || p?.images?.orig?.url || "")
-        if (!/^https:\/\/i\.pinimg\.com\//.test(img)) continue
-        if (isNsfwText(String(p?.description || p?.gridTitle || p?.title || ""))) continue
-        imagenes.push(img)
-        if (imagenes.length >= 5) break
-      }
-    } catch (pinJsonError) {
-      console.log("pin: JSON embebido no usable →", pinJsonError?.message || pinJsonError)
-    }
-    if (!imagenes.length) {
-      const pinRegex = /https:\/\/i\.pinimg\.com\/(?:originals|736x|564x|474x)\/[0-9a-f/]+\.(?:jpg|png|jpeg|webp)/g
-      const vistos = new Set()
-      imagenes = []
-      for (const encontrada of fuente.match(pinRegex) || []) {
-        // 474x, 564x y 736x del mismo pin son la misma imagen: se cuenta una sola vez.
-        const clave = clavePin(encontrada)
-        if (vistos.has(clave)) continue
-        vistos.add(clave)
-        imagenes.push(encontrada)
-        if (imagenes.length >= 5) break
-      }
+      const { zetaCorePin } = await import("../../youtube.js")
+      const resultados = await zetaCorePin(pinQuery, MAX_ITEMS)
+      items = resultados
+        .filter((r) => !isNsfwText(r.titulo))
+        .map((r) => ({ tipo: "imagen", url: r.imagen, titulo: r.titulo }))
+    } catch (zetaError) {
+      console.log("pin: ZETA-CORE falló →", zetaError?.message || zetaError)
     }
   }
-  const unicas = new Set()
-  imagenes = imagenes.filter((url) => {
-    const clave = clavePin(url)
-    if (!clave || unicas.has(clave)) return false
-    unicas.add(clave)
-    return true
-  }).slice(0, 5)
-  if (!imagenes.length) {
-    await reply(`😐 No encontré imágenes de Pinterest para "${pinQuery}". Probá con otras palabras.`)
+  items = items.filter((i) => i?.url && !isNsfwText(i.titulo)).slice(0, MAX_ITEMS)
+  if (!items.length) {
+    await reply(
+      esLink
+        ? "😐 No pude leer ese pin. Copiá el link desde Pinterest o buscá por palabras: #pin gatos"
+        : `😐 No encontré fotos ni videos de Pinterest para "${pinQuery}". Probá con otras palabras.`
+    )
     return
   }
-  const pinBajados = []
-  for (let i = 0; i < imagenes.length; i++) {
-    const candidatas = variantesPin(imagenes[i])
-    for (const candidata of candidatas) {
-      try {
-        const pinResp = await fetch(candidata, {
-          headers: { "User-Agent": "Mozilla/5.0 (Linux; Android 10; SM-G975F) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36" },
-          signal: AbortSignal.timeout(20000)
-        })
-        const tipo = pinResp.headers.get("content-type") || ""
-        if (!pinResp.ok || !tipo.startsWith("image/")) throw new Error(`HTTP ${pinResp.status} ${tipo}`)
-        const buf = Buffer.from(await pinResp.arrayBuffer())
-        if (buf.length < 5120) throw new Error("imagen vacía")
-        const extension = tipo.includes("webp") ? "webp" : tipo.includes("png") ? "png" : "jpg"
-        const pinFile = tempFile(extension)
-        fs.writeFileSync(pinFile, buf)
-        pinBajados.push({ kind: "image", file: pinFile, caption: "" })
-        // Antes había un return acá: cortaba el comando y nunca se enviaban las fotos.
-        break
-      } catch (imgError) {
-        console.log(`pin: imagen ${i + 1} falló (${candidata.slice(28, 60)}) →`, imgError?.message || imgError)
+
+  // 3) Descarga. Los videos se revisan antes de mandarlos (WhatsApp rechaza
+  // archivos cortados o que no son video).
+  const bajados = []
+  const fallidos = []
+  for (const item of items) {
+    try {
+      const bajado = await bajarItemPinterest(item)
+      if (bajado.kind === "video") {
+        try {
+          await verificarVideo(bajado.file)
+        } catch (videoError) {
+          removeFile(bajado.file)
+          throw videoError
+        }
       }
+      bajados.push({ ...bajado, caption: "" })
+    } catch (itemError) {
+      fallidos.push(item.tipo)
+      console.log(`pin: ${item.tipo} no se pudo bajar (${String(item.url).slice(0, 60)}) →`, itemError?.message || itemError)
     }
   }
-  if (!pinBajados.length) {
-    await reply("⚠️ No pude descargar las imágenes. Probá de nuevo en un rato.")
+  if (!bajados.length) {
+    await reply("⚠️ No pude descargar el contenido. Probá de nuevo en un rato.")
     return
   }
+
+  // 4) Envío: álbum (fotos y videos juntos) y, si falla, de a uno.
+  let enviados = 0
   try {
-    await sendAlbumVideos(sock, from, pinBajados)
-    reaccionar(sock, from, msg, ["✅"]).catch(() => {})
+    await sendAlbumVideos(sock, from, bajados)
+    enviados = bajados.length
   } catch (albumError) {
     console.log("pin: álbum no soportado, mandando de a uno →", albumError?.message || albumError)
-    for (const item of pinBajados) {
+    for (const item of bajados) {
       try {
-        await sock.sendMessage(from, { image: { url: item.file } }, { quoted: msg })
+        const contenido = item.kind === "video"
+          ? { video: { url: item.file }, mimetype: "video/mp4" }
+          : { image: { url: item.file } }
+        await sock.sendMessage(from, contenido, { quoted: msg })
+        enviados++
       } catch (sendError) {
-        console.log("pin: error al enviar imagen →", sendError?.message || sendError)
+        console.log("pin: error al enviar →", sendError?.message || sendError)
       }
     }
   }
-  for (const item of pinBajados) removeFile(item.file)
+  for (const item of bajados) removeFile(item.file)
+
+  if (enviados) {
+    reaccionar(sock, from, msg, ["✅"]).catch(() => {})
+  }
+  if (!enviados) {
+    await reply("⚠️ Pinterest dio el contenido pero WhatsApp no lo pudo enviar. Probá otra búsqueda.")
+  } else if (fallidos.length) {
+    await reply(`ℹ️ Mandé ${enviados} de ${items.length}. ${fallidos.length} no se pudo descargar.`)
+  }
 } catch (e) {
   await reply(`⚠️ La búsqueda falló.\nMotivo técnico: ${String(e?.message || e).slice(0, 150)}`)
 }
