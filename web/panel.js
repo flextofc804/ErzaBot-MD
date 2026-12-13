@@ -2041,6 +2041,7 @@ export function iniciarPanelWeb(sockProvider, comandosProvider) {
     if (typeof tope.unref === "function") tope.unref()
     res.on("close", () => clearTimeout(tope))
     manejarRequest(req, res).catch((error) => {
+      try { console.error("[PANEL WEB] error no capturado:", error && (error.stack || error.message || error)) } catch {}
       try {
         if (!res.headersSent) responder(res, 500, { ok: false, error: "Error interno." })
         else res.end()
@@ -2056,6 +2057,8 @@ export function iniciarPanelWeb(sockProvider, comandosProvider) {
   })
   servidor.listen(port, "0.0.0.0", () => {
     console.log("[PANEL WEB] escuchando en http://0.0.0.0:" + port)
+    console.log("[PANEL WEB] ORIGIN_SECRET:", process.env.ORIGIN_SECRET ? "definido" : "VACIO (no se verifica origen)")
+    console.log("[PANEL WEB] PANEL_PASS:", process.env.PANEL_PASS ? "definido" : "VACIO (admin deshabilitado)")
     publicarAlArrancar()
     // Abre un tunel publico https y publica ese enlace en el gist.
     startTunnel({ port, onUrl: (url) => publicarEnlace(url) })
