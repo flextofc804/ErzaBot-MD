@@ -101,6 +101,7 @@ async function bajarYEnviar(sock, m, consulta, meta, ficha, portadaEnviada, erro
     let video = null
     let archivoLocal = null
     let errorApi = null
+    let errorNexury = null
     let errorPropio = null
     let errorLocal = null
 
@@ -116,6 +117,25 @@ async function bajarYEnviar(sock, m, consulta, meta, ficha, portadaEnviada, erro
       }
     }
     if (!video?.length) {
+      // Plan con la API NEXURY (si hay key): entrega el mp4 ya listo.
+      try {
+        const { nexuryListo, nexuryYoutube } = await import("../../lib/nexury.js")
+        if (nexuryListo()) {
+          const enlace = meta?.link || (meta?.videoId ? `https://www.youtube.com/watch?v=${meta.videoId}` : consulta)
+          const { archivo: ruta, titulo } = await nexuryYoutube(enlace, "video")
+          if (fs.statSync(ruta).size > LIMITE_DOCUMENTO) {
+            try { fs.rmSync(ruta, { force: true }) } catch {}
+            throw new Error("el video pesa mas de 2 GB y WhatsApp no acepta documentos tan grandes")
+          }
+          if (titulo && meta && !meta.titulo) meta.titulo = titulo
+          archivoLocal = ruta
+        }
+      } catch (e) {
+        errorNexury = e
+        console.log(`[VIDEO] Nexury fallo: ${String(e?.message || e).slice(0, 140)}`)
+      }
+    }
+    if (!video?.length && !archivoLocal) {
       // Plan A sin API: descarga directa del propio bot (sin Chrome ni yt-dlp).
       try {
         const { descargarPropio } = await import("../../lib/descarga-propia.js")
@@ -143,11 +163,12 @@ async function bajarYEnviar(sock, m, consulta, meta, ficha, portadaEnviada, erro
       }
     }
     if (!video?.length && !archivoLocal) {
-      if (errorPropio || errorLocal) {
+      if (errorNexury || errorPropio || errorLocal) {
         // Que el aviso muestre todas las causas que fallaron.
         const partes = []
         const apiCaida = /payment required|\b402\b/i.test(`${errorApi?.message || ""} ${errorMeta?.message || ""}`)
         if (errorApi || apiCaida) partes.push("la API respondio 402 Payment required")
+        if (errorNexury) partes.push(`Nexury fallo: ${errorNexury?.message || errorNexury}`)
         if (errorPropio) partes.push(`descarga propia fallo: ${errorPropio?.message || errorPropio}`)
         if (errorLocal) partes.push(`yt-dlp fallo: ${errorLocal?.message || errorLocal}`)
         throw new Error(partes.join(" y "))
