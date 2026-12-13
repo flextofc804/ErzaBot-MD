@@ -27,6 +27,7 @@ access_token.txt
 /subbots/
 /sessions/
 /zeta-core.txt
+/nexury.txt
 /database.json.tmp
 /database.json.corrupto-*
 /tmp_*
@@ -41,3 +42,4 @@ access_token.txt
 # contador de visitas de la página (se genera solo)
 /visitas.json
 /visitas.json.tmp
+yt-tmp/
