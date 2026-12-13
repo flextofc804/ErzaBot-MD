@@ -1,8 +1,9 @@
 // .s2 con link: baja el video de TikTok, Instagram, Facebook, X o YouTube.
 // Devuelve { buffer, linkSocial } y nunca tira: si todo falla, buffer va null.
 //
-// Orden: NEXURY (si hay key) -> zeta-core -> scraping directo -> descarga
-// propia del bot (solo YouTube) -> fetch directo (otros links).
+// Orden: NEXURY (si hay key) -> zeta-core -> scraping directo -> xcasper
+// (YouTube, gratis y sin key) -> descarga propia del bot (solo YouTube) ->
+// fetch directo (otros links).
 
 import fs from "fs"
 
@@ -59,7 +60,18 @@ async function deScraping(url) {
   return null
 }
 
-// 4) YouTube sin API: descarga directa del propio bot (InnerTube).
+// 4) YouTube con la API gratuita xcasper (funciona aunque YouTube bloquee la
+// IP del hosting; entrega el mp4 ya listo).
+async function deXcasper(url) {
+  const yt = await import("../../youtube.js")
+  const { xcasperDescargar, videoIdDe } = await import("../../lib/xcasper.js")
+  const idVideo = videoIdDe(url) || (await yt.resolveVideo(url))
+  if (!idVideo) return null
+  const r = await xcasperDescargar(idVideo, "video")
+  return r.archivo
+}
+
+// 5) YouTube sin API: descarga directa del propio bot (InnerTube).
 async function deYoutubePropio(url) {
   const yt = await import("../../youtube.js")
   const { descargarPropio } = await import("../../lib/descarga-propia.js")
@@ -83,7 +95,12 @@ export async function videoDeLink(ctx, urlVideo) {
             ["scraping directo", () => deScraping(urlVideo)]
           ]
         : []),
-      ...(esYouTube ? [["descarga propia", () => deYoutubePropio(urlVideo)]] : [])
+      ...(esYouTube
+        ? [
+            ["xcasper", () => deXcasper(urlVideo)],
+            ["descarga propia", () => deYoutubePropio(urlVideo)]
+          ]
+        : [])
     ]
     for (const [nombre, plan] of planes) {
       try {
