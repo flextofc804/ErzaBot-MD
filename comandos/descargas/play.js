@@ -106,6 +106,7 @@ async function bajarYEnviar(sock, m, consulta, ctx) {
   let archivoLocal = null
   try {
     const { zetaCorePlayMeta, zetaCorePlayDl } = await import("../../youtube.js")
+    const { revisarAudioBuffer, verificarAudio } = await import("../../lib/media-valida.js")
     let meta = null
     let errorApi = null
     let errorNexury = null
@@ -148,8 +149,13 @@ async function bajarYEnviar(sock, m, consulta, ctx) {
     if (meta) {
       try {
         audio = await zetaCorePlayDl(meta, "audio")
+        // Si la API devolvio un error o un archivo cortado, no se manda: se
+        // descarta y sigue el proximo plan.
+        revisarAudioBuffer(audio)
       } catch (e) {
         errorApi = e
+        audio = null
+        console.log(`[PLAY] API fallo: ${String(e?.message || e).slice(0, 140)}`)
       }
     }
     if (!audio || !audio.length) {
@@ -165,7 +171,7 @@ async function bajarYEnviar(sock, m, consulta, ctx) {
                 : proveedor === "propio"
                   ? await bajarAudioPropio(consulta, meta)
                   : await bajarAudioLocal(consulta, meta)
-          archivoLocal = await dejarAudio(local.archivo)
+          archivoLocal = await verificarAudio(await dejarAudio(local.archivo))
           if (!meta && local.titulo) await m.reply(`🎧 ${local.titulo}`)
           const mimetype = mimetypeDe(archivoLocal)
           if (fs.statSync(archivoLocal).size > LIMITE_MEDIA) {
