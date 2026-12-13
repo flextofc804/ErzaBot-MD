@@ -3,7 +3,6 @@ import { panel } from "../../lib/handler.js"
 import { enviarPortada, captionFicha, searchHistory } from "../../lib/legacy-bridge.js"
 import { seguirHasta } from "../../lib/tarea-larga.js"
 
-const LIMITE_VIDEO = 50 * 1024 * 1024
 // WhatsApp acepta documentos de hasta 2 GB: se deja margen para el cifrado.
 const LIMITE_DOCUMENTO = 1900 * 1024 * 1024
 
@@ -72,6 +71,43 @@ function explicarError(mensaje) {
   if (/401|DL_KEY/i.test(texto)) return "🔑 La clave del API está desactualizada.\n> Hay que actualizar la DL_KEY en Vercel o en zeta-core.txt"
   if (/timeout|aborted/i.test(texto)) return "⏳ La API tardó demasiado en procesar el video.\n> Probá de nuevo en unos minutos"
   return "❌ No pude descargar ese video, probá con otro"
+}
+
+// Manda el video como video normal (se ve y suena en el chat). Si WhatsApp
+// rechaza la subida, reintenta una vez y devuelve el error.
+async function mandarVideo(sock, m, media) {
+  for (let intento = 1; intento <= 2; intento++) {
+    try {
+      await sock.sendMessage(
+        m.chat,
+        { video: media, mimetype: "video/mp4" },
+        { quoted: m.mensaje || undefined }
+      )
+      return null
+    } catch (e) {
+      if (intento === 2) return e
+      await new Promise((r) => setTimeout(r, 4000 * intento))
+    }
+  }
+  return null
+}
+
+// Ultimo recurso: manda el video como documento para que igual llegue.
+async function mandarDocumento(sock, m, media, nombreArchivo, existeArchivo) {
+  for (let intento = 1; intento <= 3; intento++) {
+    try {
+      await sock.sendMessage(
+        m.chat,
+        { document: media, mimetype: "video/mp4", fileName: nombreArchivo },
+        { quoted: m.mensaje || undefined }
+      )
+      return null
+    } catch (e) {
+      if (intento === 3 || (existeArchivo && !existeArchivo())) return e
+      await new Promise((r) => setTimeout(r, 4000 * intento))
+    }
+  }
+  return null
 }
 
 // Baja el video con yt-dlp en el propio servidor y avisa el progreso al chat.
@@ -210,67 +246,36 @@ async function bajarYEnviar(sock, m, consulta, meta, ficha, portadaEnviada, erro
     if (!portadaEnviada && ficha) await m.reply(ficha)
 
     const nombreArchivo = nombreDeArchivo(meta, archivoLocal ? "erzabot_pelicula.mp4" : "erzabot_video.mp4")
+    const tamanoBytes = archivoLocal ? fs.statSync(archivoLocal).size || 0 : video.length || 0
+    const tamanoMB = Math.round(tamanoBytes / 1024 / 1024)
 
-    if (archivoLocal) {
-      // Archivo grande en disco: se manda como documento streameando desde
-      // la ruta (sin cargar la pelicula entera en RAM) y se borra al salir.
-      // La subida a WhatsApp de archivos gigantes a veces se corta: se
-      // reintenta hasta 3 veces antes de rendirse.
-      const tamanoMB = Math.round((fs.statSync(archivoLocal).size || 0) / 1024 / 1024)
-      let errorSubida = null
-      try {
-        for (let intento = 1; intento <= 3; intento++) {
-          try {
-            await sock.sendMessage(
-              m.chat,
-              {
-                document: { url: archivoLocal },
-                mimetype: "video/mp4",
-                fileName: nombreArchivo
-              },
-              { quoted: m.mensaje || undefined }
-            )
-            errorSubida = null
-            break
-          } catch (e) {
-            errorSubida = e
-            if (!fs.existsSync(archivoLocal)) break
-            if (intento < 3) await new Promise((r) => setTimeout(r, 4000 * intento))
-          }
-        }
-      } finally {
+    // El video se manda SIEMPRE como video (se ve y suena en el chat), aunque
+    // dure una hora o pese mucho. Nada de mandarlo como simple documento.
+    // Solo si WhatsApp rechaza la subida del video se manda como documento,
+    // como ultimo recurso, para que la descarga no se pierda.
+    const media = archivoLocal ? { url: archivoLocal } : video
+    let errorSubida = null
+    try {
+      errorSubida = await mandarVideo(sock, m, media)
+      if (errorSubida) {
+        console.log(`[VIDEO] video rechazado (${tamanoMB} MB), se manda como documento: ${String(errorSubida?.message || errorSubida).slice(0, 140)}`)
+        errorSubida = await mandarDocumento(
+          sock,
+          m,
+          media,
+          nombreArchivo,
+          archivoLocal ? () => fs.existsSync(archivoLocal) : null
+        )
+      }
+    } finally {
+      if (archivoLocal) {
         try { fs.rmSync(archivoLocal, { force: true }) } catch {}
       }
-      if (errorSubida) {
-        const e = new Error(`la subida a WhatsApp fallo (${tamanoMB} MB): ${errorSubida?.message || errorSubida}`)
-        e.subidaFallida = true
-        throw e
-      }
-    } else {
-      const enviarComoDocumento = () =>
-        sock.sendMessage(
-          m.chat,
-          {
-            document: video,
-            mimetype: "video/mp4",
-            fileName: nombreArchivo
-          },
-          { quoted: m.mensaje || undefined }
-        )
-
-      if (video.length > LIMITE_VIDEO) {
-        await enviarComoDocumento()
-      } else {
-        try {
-          await sock.sendMessage(
-            m.chat,
-            { video, mimetype: "video/mp4" },
-            { quoted: m.mensaje || undefined }
-          )
-        } catch {
-          await enviarComoDocumento()
-        }
-      }
+    }
+    if (errorSubida) {
+      const e = new Error(`la subida a WhatsApp fallo (${tamanoMB} MB): ${errorSubida?.message || errorSubida}`)
+      e.subidaFallida = true
+      throw e
     }
     m.reaccionar(["✅"]).catch(() => {})
   } catch (error) {
