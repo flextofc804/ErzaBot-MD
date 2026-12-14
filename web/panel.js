@@ -824,9 +824,6 @@ async function apiGroupsToggle(req, res) {
 }
 
 async function manejarRequest(req, res) {
-  // Log de cada peticion que llega al panel (sirve para confirmar que el
-  // tunel/proxy entrega trafico al bot).
-  console.log("[PANEL WEB] peticion:", req.method, req.url, "desde", req.headers?.["x-forwarded-for"] || req.socket?.remoteAddress || "")
   if (req.method === "OPTIONS") {
     res.writeHead(204, {
       "Access-Control-Allow-Origin": "*",
