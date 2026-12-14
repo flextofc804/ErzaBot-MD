@@ -2,6 +2,7 @@ import http from "http"
 import fs from "fs"
 import path from "path"
 import crypto from "crypto"
+import net from "net"
 import { fileURLToPath } from "url"
 import { startTunnel } from "./tunnel.js"
 import {
@@ -29,6 +30,8 @@ import { revisar as revisarEscudo, recordar, blindar, modoAtaque } from "../lib/
 import { listaEnVivo, topComandos, totalEjecutados } from "../lib/actividad.js"
 
 const __filename = fileURLToPath(import.meta.url)
+const __dirname = path.dirname(__filename)
+const ajustes = { turnstileSecretos: [], turnstileSitio: "", webUrl: "", webOrigenes: [] }
 const RAIZ = path.dirname(path.dirname(__filename))
 const WEB_DIR = path.join(RAIZ, "web")
 // La clave del dueño global sale del entorno (.env / variables del host).
@@ -823,6 +826,1889 @@ async function apiGroupsToggle(req, res) {
   }
 }
 
+
+const PAIR_GLOBAL_MAX = 20
+const PANEL_TOKEN_DAYS = 90
+const ACCOUNTS_FILE = path.resolve('./Sessions/panel-accounts.json')
+const ACCOUNT_TOKEN_DAYS = 30
+const ACCOUNT_FAIL_WINDOW = 10 * 60 * 1000
+const ACCOUNT_MAX_FAILS = 8
+const ACCOUNT_USER_MAX_FAILS = 8
+const ACCOUNT_USER_LOCK_MS = 15 * 60 * 1000
+const OPEN_REGISTER = !/^(0|false|no)$/i.test(String(process.env.PANEL_OPEN_REGISTER ?? '1').trim())
+// Cuenta nueva con Google, GitHub o Discord. Se apaga con PANEL_OAUTH_REGISTER=0.
+const OAUTH_REGISTER = !/^(0|false|no)$/i.test(String(process.env.PANEL_OAUTH_REGISTER ?? '1').trim())
+// El correo del dueño entra como administrador. Se cambia con PANEL_OAUTH_OWNER.
+const OAUTH_OWNER = String(process.env.PANEL_OAUTH_OWNER || 'jostin207oficialmanitoxd@gmail.com').trim().toLowerCase()
+const ROLE_LIMITS = { admin: MAX_SUBS, premium: 3, user: 1 }
+const ROLE_LABELS = { admin: 'Administrador', premium: 'Premium', user: 'Usuario' }
+const BOT_NAME = String(process.env.PANEL_BOT_NAME || 'Erza').trim()
+const WEB_FILE = path.resolve('./Sessions/panel-web.json')
+const TURNSTILE_FILE = path.resolve('./Sessions/turnstile.txt')
+
+function loadWebConfig() {
+  let file = {}
+  try {
+    file = JSON.parse(fs.readFileSync(WEB_FILE, 'utf8')) || {}
+  } catch {}
+  const url = String(process.env.PANEL_WEB_URL || file.url || ajustes.webUrl || '').trim().replace(/\/+$/, '')
+  const list = [
+    ...String(process.env.PANEL_WEB_ORIGINS || '').split(','),
+    ...(Array.isArray(file.origins) ? file.origins : []),
+    ...(Array.isArray(ajustes.webOrigenes) ? ajustes.webOrigenes : [])
+  ]
+  const origins = []
+  for (const item of list) {
+    const value = cleanOrigin(item)
+    if (value && !origins.includes(value)) origins.push(value)
+  }
+  const own = cleanOrigin(url)
+  if (own && !origins.includes(own)) origins.push(own)
+  return { url: /^https:\/\/[^\s]+$/.test(url) ? url : '', origins }
+}
+
+function cleanOrigin(value) {
+  try {
+    const url = new URL(String(value || '').trim())
+    if (url.protocol !== 'https:') return ''
+    return url.origin.toLowerCase()
+  } catch {
+    return ''
+  }
+}
+
+const WEB = loadWebConfig()
+const WEB_TRUSTED = WEB.url ? [cleanOrigin(WEB.url)].filter(Boolean) : []
+
+const API_FILE = path.resolve('./Sessions/panel-api.json')
+const API_MAX_FAILS = 12
+const API_FAIL_WINDOW = 10 * 60 * 1000
+const API_FAIL_MAX_IPS = 2000
+const API_REQUEST_WINDOW = 60000
+const API_REQUEST_MAX = 120
+const apiTokens = new Map()
+const apiFails = new Map()
+const apiCalls = new Map()
+
+const PUBLIC_FILES = new Map([
+  ['/', ['index.html', 'text/html; charset=utf-8']],
+  ['/index.html', ['index.html', 'text/html; charset=utf-8']],
+  ['/style.css', ['style.css', 'text/css; charset=utf-8']],
+  ['/app.js', ['app.js', 'text/javascript; charset=utf-8']],
+  ['/changelog', ['changelog.html', 'text/html; charset=utf-8']],
+  ['/changelog.html', ['changelog.html', 'text/html; charset=utf-8']],
+])
+
+const SECURITY_HEADERS = {
+  'X-Content-Type-Options': 'nosniff',
+  'X-Robots-Tag': 'noindex, nofollow, noarchive',
+  'Referrer-Policy': 'no-referrer',
+  'Permissions-Policy': 'geolocation=(), microphone=(), camera=()',
+  'Content-Security-Policy': "default-src 'self'; img-src 'self' https: data:; style-src 'self'; script-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'self'",
+  'Strict-Transport-Security': 'max-age=31536000; includeSubDomains'
+}
+
+const HUB_HEADERS = {
+  'Content-Security-Policy': "default-src 'self'; img-src 'self' https: data: blob:; media-src 'self' https: blob:; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://cdnjs.cloudflare.com; font-src 'self' data: https://fonts.gstatic.com https://cdnjs.cloudflare.com; script-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net https://cdnjs.cloudflare.com; connect-src 'self' https:; frame-src 'self' https:; base-uri 'none'; form-action 'self'"
+}
+
+const requests = new Map()
+const byNumber = new Map()
+const cooldowns = new Map()
+const ipHits = new Map()
+const apiHits = new Map()
+const access = new Map()
+const accounts = new Map()
+const acctFails = new Map()
+const acctUserFails = new Map()
+const regHits = new Map()
+const groupCache = new Map()
+const feed = []
+const consoleLines = new Map()
+const CONSOLE_MAX = 200
+const mainLines = []
+const invites = new Map()
+const mainFails = new Map()
+const pairGlobal = []
+const mainCode = { owner: null, link: '' }
+let consoleSeq = 0
+let botsMin = null
+let botsMax = 0
+let mainSince = 0
+let bootedAt = Date.now()
+
+function turnstileSecrets() {
+  const lista = []
+  const env = String(process.env.PANEL_TURNSTILE_SECRET || process.env.TURNSTILE_SECRET || '').trim()
+  if (env) lista.push(...env.split(/[\s,;]+/).filter(Boolean))
+  try {
+    const archivo = String(fs.readFileSync(TURNSTILE_FILE, 'utf8')).trim()
+    if (archivo) lista.push(...archivo.split(/[\s,;]+/).filter(Boolean))
+  } catch {}
+  if (Array.isArray(ajustes.turnstileSecretos)) {
+    for (const valor of ajustes.turnstileSecretos) {
+      const texto = String(valor || '').trim()
+      if (texto) lista.push(...texto.split(/[\s,;]+/).filter(Boolean))
+    }
+  }
+  return [...new Set(lista)]
+}
+
+async function turnstileOk(token, req) {
+  const secrets = turnstileSecrets()
+  if (!secrets.length) return false
+  const value = String(token || '').trim()
+  if (!value || value.length > 2048) return false
+  for (const secret of secrets) {
+    try {
+      const form = new URLSearchParams({ secret, response: value, remoteip: clientIp(req) })
+      const res = await fetch('https://challenges.cloudflare.com/turnstile/v0/siteverify', {
+        method: 'POST',
+        body: form,
+        signal: AbortSignal.timeout(8000)
+      })
+      if (!res.ok) continue
+      const data = await res.json()
+      if (data && data.success) return true
+    } catch {}
+  }
+  return false
+}
+
+const challenges = new Map()
+const CHALLENGE_TTL = 5 * 60 * 1000
+const CHALLENGE_ZEROS = 3
+
+function newChallenge() {
+  const now = Date.now()
+  for (const [key, item] of challenges) {
+    if (now - item.at > CHALLENGE_TTL) challenges.delete(key)
+  }
+  if (challenges.size > 5000) challenges.clear()
+  const id = crypto.randomBytes(18).toString('hex')
+  challenges.set(id, { at: now, zeros: CHALLENGE_ZEROS })
+  return { id, zeros: CHALLENGE_ZEROS }
+}
+
+function challengeOk(value) {
+  const id = String(value?.id || '')
+  const item = challenges.get(id)
+  if (!item) return false
+  if (Date.now() - item.at > CHALLENGE_TTL) {
+    challenges.delete(id)
+    return false
+  }
+  const number = String(value?.n ?? '')
+  if (!/^\d{1,12}$/.test(number)) return false
+  const digest = crypto.createHash('sha256').update(`${id}:${number}`).digest('hex')
+  if (!digest.startsWith('0'.repeat(item.zeros))) return false
+  challenges.delete(id)
+  return true
+}
+
+function digitsOf(value) {
+  return String(value || '').replace(/\D/g, '')
+}
+
+function normalizePhone(input) {
+  let s = digitsOf(input)
+  if (!s) return ''
+  if (s.startsWith('0')) s = s.replace(/^0+/, '')
+  if (s.length === 10 && s.startsWith('3')) s = '57' + s
+  if (s.startsWith('52') && !s.startsWith('521') && s.length >= 12) s = '521' + s.slice(2)
+  if (s.startsWith('54') && !s.startsWith('549') && s.length >= 11) s = '549' + s.slice(2)
+  return s
+}
+
+const COUNTRY_DIGITS = {
+  1: [11, 11], 34: [11, 11], 39: [11, 13], 44: [12, 12], 49: [12, 13],
+  51: [11, 11], 52: [12, 13], 53: [10, 10], 54: [12, 13], 55: [12, 13],
+  56: [11, 11], 57: [12, 12], 58: [12, 12], 591: [11, 11], 593: [12, 12],
+  595: [12, 12], 598: [11, 11], 502: [11, 11], 503: [11, 11], 504: [11, 11],
+  505: [11, 11], 506: [11, 11], 507: [11, 11], 509: [11, 11]
+}
+
+function phoneProblem(number) {
+  const keys = Object.keys(COUNTRY_DIGITS).sort((a, b) => b.length - a.length)
+  for (const key of keys) {
+    if (!number.startsWith(key)) continue
+    const [min, max] = COUNTRY_DIGITS[key]
+    if (number.length >= min && number.length <= max) return ''
+    if (number.length < min) {
+      const falta = min - number.length
+      return `A ese número le falta ${falta} dígito${falta === 1 ? '' : 's'}. Con el código de país ${key} debe tener ${min} números en total.`
+    }
+    const sobran = number.length - max
+    return `Ese número tiene ${sobran} dígito${sobran === 1 ? '' : 's'} de más. Con el código de país ${key} debe tener ${max} números en total.`
+  }
+  return ''
+}
+
+function firstIp(value) {
+  const raw = String(value || '').split(',')[0].trim().replace(/^::ffff:/, '')
+  return net.isIP(raw) ? raw : ''
+}
+
+function clientIp(req) {
+  const peer = String(req.socket.remoteAddress || '').replace(/^::ffff:/, '')
+  if (peer === '127.0.0.1' || peer === '::1' || !peer) {
+    const real = firstIp(req.headers['cf-connecting-ip']) || firstIp(req.headers['x-forwarded-for'])
+    if (real) return real
+  }
+  return net.isIP(peer) ? peer : 'unknown'
+}
+
+function privateHost(hostname) {
+  const host = String(hostname || '').toLowerCase().replace(/^\[|\]$/g, '')
+  if (!host) return true
+  if (host === 'localhost' || host.endsWith('.localhost') || host.endsWith('.local') || host.endsWith('.internal') || host.endsWith('.home.arpa')) return true
+  const parts = host.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/)
+  if (parts) {
+    const a = Number(parts[1])
+    const b = Number(parts[2])
+    if (a === 0 || a === 10 || a === 127) return true
+    if (a === 169 && b === 254) return true
+    if (a === 172 && b >= 16 && b <= 31) return true
+    if (a === 192 && b === 168) return true
+    if (a === 100 && b >= 64 && b <= 127) return true
+    if (a >= 224) return true
+    return false
+  }
+  if (host.includes(':')) {
+    if (host === '::1' || host === '::' || host.startsWith('fe80') || host.startsWith('fc') || host.startsWith('fd') || host.startsWith('::ffff:')) return true
+    return false
+  }
+  return false
+}
+
+function maskNumber(number) {
+  return String(number).replace(/^(\d{2})\d+(\d{2})$/, '$1****$2')
+}
+
+function maskText(text) {
+  return String(text ?? '').replace(/\d{8,}/g, match => maskNumber(match))
+}
+
+function pushConsole(number, entry = {}) {
+  const key = digitsOf(number)
+  if (!key) return
+  const line = {
+    id: ++consoleSeq,
+    at: Number(entry.at) || Date.now(),
+    kind: entry.text ? 'sys' : 'cmd',
+    command: entry.command ? cleanText(entry.command, 32).toLowerCase() : '',
+    group: entry.group ? maskText(cleanText(entry.group, 60)) : '',
+    chat: entry.chat === 'direct' ? 'direct' : 'group',
+    user: entry.user ? maskNumber(digitsOf(entry.user)) : '',
+    text: entry.text ? maskText(cleanText(entry.text, 180)) : ''
+  }
+  const list = consoleLines.get(key) || []
+  list.push(line)
+  if (list.length > CONSOLE_MAX) list.splice(0, list.length - CONSOLE_MAX)
+  consoleLines.set(key, list)
+  if (consoleLines.size > 200) consoleLines.delete(consoleLines.keys().next().value)
+  const mainNumber = mainNumberDigits()
+  if (mainNumber && key === mainNumber) {
+    mainLines.push(line)
+    if (mainLines.length > 300) mainLines.splice(0, mainLines.length - 300)
+  }
+}
+
+function mainNumberDigits() {
+  return digitsOf(String(global.client?.user?.id || '').split(':')[0])
+}
+
+function mainSession() {
+  const sock = global.client
+  const user = sock?.user
+  const number = mainNumberDigits()
+  const conf = global.db?.data?.settings?.[botJidOf(number)]
+  const online = Boolean(user?.id)
+  if (online && !mainSince) mainSince = Date.now()
+  if (!online) mainSince = 0
+  const chats = global.db?.data?.chats
+  const groups = chats && typeof chats === 'object' ? Object.keys(chats).filter(id => id.endsWith('@g.us')).length : 0
+  const users = global.db?.data?.users && typeof global.db.data.users === 'object' ? Object.keys(global.db.data.users).length : 0
+  return {
+    number: number ? maskNumber(number) : '',
+    name: user?.name ? maskText(cleanText(user.name, 40)) : '',
+    online,
+    executed: Number(conf?.commandsejecut) || 0,
+    connectedAt: mainSince,
+    uptime: Math.floor((Date.now() - bootedAt) / 1000),
+    lastAt: mainLines.length ? mainLines[mainLines.length - 1].at : 0,
+    lines: mainLines.length,
+    groups,
+    users,
+    subs: countSubs()
+  }
+}
+
+function sessionInfo(number) {
+  const key = digitsOf(number)
+  const entry = subEntry(key)
+  const sock = entry?.sock
+  const conf = global.db?.data?.settings?.[botJidOf(key)]
+  const list = consoleLines.get(key) || []
+  return {
+    number: maskNumber(key),
+    online: Boolean(sock?.user?.id),
+    linked: sessionLinked(key),
+    stopped: Boolean(global.subBotDisabled?.has(key)),
+    profileName: sock?.user?.name ? maskText(sock.user.name) : '',
+    executed: Number(conf?.commandsejecut) || 0,
+    connectedAt: Number(entry?.connectedAt) || Number(entry?.startedAt) || 0,
+    lastAt: list.length ? list[list.length - 1].at : 0,
+    lines: list.length
+  }
+}
+
+function hashToken(token) {
+  return crypto.createHash('sha256').update(String(token)).digest('hex')
+}
+
+function loadAccess() {
+  try {
+    const raw = JSON.parse(fs.readFileSync(ACCESS_FILE, 'utf8'))
+    if (raw && typeof raw === 'object') {
+      for (const [key, value] of Object.entries(raw)) {
+        if (!/^[a-f0-9]{64}$/.test(key) || !value) continue
+        if (value.role === 'main' && value.who) {
+          access.set(key, {
+            role: 'main',
+            who: value.who === 'owner' ? 'owner' : 'guest',
+            at: Number(value.at) || Date.now(),
+            exp: Number(value.exp) || 0
+          })
+          continue
+        }
+        if (value.role === 'account' && value.user) {
+          access.set(key, {
+            role: 'account',
+            user: String(value.user),
+            at: Number(value.at) || Date.now(),
+            exp: Number(value.exp) || 0
+          })
+          continue
+        }
+        if (value.number) {
+          access.set(key, { number: digitsOf(value.number), at: Number(value.at) || Date.now() })
+        }
+      }
+    }
+  } catch {}
+}
+
+function loadMainCode() {
+  try {
+    const raw = JSON.parse(fs.readFileSync(MAIN_FILE, 'utf8'))
+    if (raw?.owner?.salt && raw?.owner?.hash) {
+      mainCode.owner = { salt: String(raw.owner.salt), hash: String(raw.owner.hash) }
+    }
+    if (typeof raw?.link === 'string' && /^[a-f0-9]{32,128}$/.test(raw.link)) mainCode.link = raw.link
+  } catch {}
+}
+
+function saveMainCode() {
+  try {
+    fs.mkdirSync(path.dirname(MAIN_FILE), { recursive: true })
+    fs.writeFileSync(MAIN_FILE, JSON.stringify(mainCode), { mode: 0o600 })
+    try { fs.chmodSync(MAIN_FILE, 0o600) } catch {}
+  } catch {}
+}
+
+function secretHash(code, salt) {
+  return crypto.scryptSync(String(code), salt, 32).toString('hex')
+}
+
+function sameSecret(a, b) {
+  const first = Buffer.from(String(a))
+  const second = Buffer.from(String(b))
+  if (!first.length || first.length !== second.length) return false
+  return crypto.timingSafeEqual(first, second)
+}
+
+function checkOwnerCode(code) {
+  if (!code) return false
+  if (MAIN_KEY && sameSecret(MAIN_KEY, code)) return true
+  if (mainCode.owner && sameSecret(secretHash(code, mainCode.owner.salt), mainCode.owner.hash)) return true
+  return false
+}
+
+function checkGuestCode(code) {
+  if (!code) return false
+  if (GUEST_KEY && sameSecret(GUEST_KEY, code)) return true
+  const item = invites.get(String(code).toUpperCase())
+  if (!item) return false
+  if (Date.now() - item.at > INVITE_MS) {
+    invites.delete(String(code).toUpperCase())
+    return false
+  }
+  invites.delete(String(code).toUpperCase())
+  return true
+}
+
+function cleanUser(value) {
+  return String(value || '').toLowerCase().replace(/[^a-z0-9._-]/g, '').slice(0, 16)
+}
+
+function loadAccounts() {
+  try {
+    const raw = JSON.parse(fs.readFileSync(ACCOUNTS_FILE, 'utf8'))
+    if (!raw || typeof raw !== 'object') return
+    for (const [name, value] of Object.entries(raw)) {
+      const key = cleanUser(name)
+      if (key.length < 3 || !value?.salt || !value?.hash) continue
+      const role = ROLE_LIMITS[value.role] ? value.role : 'user'
+      accounts.set(key, {
+        salt: String(value.salt),
+        hash: String(value.hash),
+        role,
+        limit: Math.min(MAX_SUBS, Math.max(1, Number(value.limit) || ROLE_LIMITS[role])),
+        until: Number(value.until) || 0,
+        numbers: Array.isArray(value.numbers) ? [...new Set(value.numbers.map(digitsOf).filter(Boolean))].slice(0, MAX_SUBS) : [],
+        passkeys: Array.isArray(value.passkeys)
+          ? value.passkeys
+            .filter(item => item && typeof item.id === 'string' && item.key && typeof item.key === 'object')
+            .slice(0, PASSKEY_MAX)
+          : [],
+        email: String(value.email || '').toLowerCase().slice(0, 120),
+        proveedor: String(value.proveedor || '').slice(0, 20),
+        ip: String(value.ip || ''),
+        at: Number(value.at) || Date.now()
+      })
+    }
+  } catch {}
+}
+
+function saveAccounts() {
+  try {
+    fs.mkdirSync(path.dirname(ACCOUNTS_FILE), { recursive: true })
+    const out = {}
+    for (const [name, value] of accounts) out[name] = value
+    fs.writeFileSync(ACCOUNTS_FILE, JSON.stringify(out), { mode: 0o600 })
+    try { fs.chmodSync(ACCOUNTS_FILE, 0o600) } catch {}
+  } catch {}
+}
+
+function setAccountPassword(account, password) {
+  const salt = crypto.randomBytes(16).toString('hex')
+  account.salt = salt
+  account.hash = secretHash(password, salt)
+}
+
+const PASSKEY_CHALLENGES = new Map()
+const PASSKEY_TTL = 3 * 60 * 1000
+const PASSKEY_MAX = 5
+
+function b64u(value) {
+  return Buffer.from(value).toString('base64url')
+}
+
+function desdeB64u(value) {
+  return Buffer.from(String(value || ''), 'base64url')
+}
+
+function origenWebAuthn(req) {
+  const crudo = String(req.headers.origin || '').trim()
+  if (!crudo) return null
+  try {
+    const url = new URL(crudo)
+    const privado = url.hostname === 'localhost' || url.hostname === '127.0.0.1'
+    if (url.protocol !== 'https:' && !privado) return null
+    const partes = url.hostname.split('.')
+    const rpId = net.isIP(url.hostname)
+      ? url.hostname
+      : (partes.length > 2 ? partes.slice(-2).join('.') : url.hostname)
+    return { origin: url.origin, rpId }
+  } catch {
+    return null
+  }
+}
+
+function cborDecodificar(buffer) {
+  let offset = 0
+  const leer = () => {
+    const inicial = buffer[offset++]
+    if (inicial === undefined) throw new Error('Datos de huella incompletos.')
+    const mayor = inicial >> 5
+    const menor = inicial & 31
+    let largo = menor
+    if (menor === 24) largo = buffer[offset++]
+    else if (menor === 25) { largo = buffer.readUInt16BE(offset); offset += 2 }
+    else if (menor === 26) { largo = buffer.readUInt32BE(offset); offset += 4 }
+    else if (menor === 27) { largo = Number(buffer.readBigUInt64BE(offset)); offset += 8 }
+    if (mayor === 0) return largo
+    if (mayor === 1) return -1 - largo
+    if (mayor === 2) { const valor = buffer.subarray(offset, offset + largo); offset += largo; return valor }
+    if (mayor === 3) { const valor = buffer.subarray(offset, offset + largo).toString('utf8'); offset += largo; return valor }
+    if (mayor === 4) { const lista = []; for (let i = 0; i < largo; i++) lista.push(leer()); return lista }
+    if (mayor === 5) {
+      const mapa = {}
+      for (let i = 0; i < largo; i++) {
+        const clave = leer()
+        mapa[String(clave)] = leer()
+      }
+      return mapa
+    }
+    if (mayor === 7) return null
+    throw new Error('Formato de huella no soportado.')
+  }
+  return leer()
+}
+
+function llaveDesdeCose(cose) {
+  const tipo = Number(cose['1'])
+  if (tipo !== 2 || Number(cose['3']) !== -7 || Number(cose['-1']) !== 1) {
+    throw new Error('La huella debe usar una llave P-256.')
+  }
+  return { kty: 'EC', crv: 'P-256', x: b64u(cose['-2']), y: b64u(cose['-3']) }
+}
+
+function leerAuthData(authData) {
+  if (!Buffer.isBuffer(authData) || authData.length < 37) {
+    throw new Error('Los datos de la huella están incompletos.')
+  }
+  const rpIdHash = authData.subarray(0, 32)
+  const flags = authData[32]
+  const counter = authData.readUInt32BE(33)
+  let credencial = null
+  let llave = null
+  if ((flags & 0x40) !== 0) {
+    const largoTipo = authData.readUInt16BE(53)
+    credencial = authData.subarray(55, 55 + largoTipo)
+    llave = llaveDesdeCose(cborDecodificar(authData.subarray(55 + largoTipo)))
+  }
+  return { rpIdHash, flags, counter, credencial, llave }
+}
+
+function limpiarRetos() {
+  const ahora = Date.now()
+  for (const [clave, valor] of PASSKEY_CHALLENGES) {
+    if (ahora - valor.at > PASSKEY_TTL) PASSKEY_CHALLENGES.delete(clave)
+  }
+}
+
+function crearReto(req, user, tipo) {
+  const origen = origenWebAuthn(req)
+  if (!origen) throw new Error('La huella solo funciona desde el panel con HTTPS.')
+  limpiarRetos()
+  const reto = b64u(crypto.randomBytes(32))
+  PASSKEY_CHALLENGES.set(reto, { user, tipo, ...origen, at: Date.now() })
+  return { reto, ...origen }
+}
+
+function tomarReto(reto, tipo, user) {
+  const clave = String(reto || '')
+  const guardado = PASSKEY_CHALLENGES.get(clave)
+  PASSKEY_CHALLENGES.delete(clave)
+  if (!guardado || guardado.tipo !== tipo || guardado.user !== user) {
+    throw new Error('La verificación expiró. Inténtalo otra vez.')
+  }
+  if (Date.now() - guardado.at > PASSKEY_TTL) {
+    throw new Error('La verificación expiró. Inténtalo otra vez.')
+  }
+  return guardado
+}
+
+function datosCliente(payload) {
+  try {
+    return JSON.parse(desdeB64u(payload).toString('utf8'))
+  } catch {
+    throw new Error('La respuesta de la huella no es válida.')
+  }
+}
+
+function huellaRegistrada(account, id) {
+  const lista = Array.isArray(account.passkeys) ? account.passkeys : []
+  return lista.find(item => item && item.id === id) || null
+}
+
+function adminCount() {
+  let total = 0
+  for (const account of accounts.values()) if (account.role === 'admin') total++
+  return total
+}
+
+function createAccount(name, password, role, days, number, ip = '') {
+  const key = cleanUser(name)
+  const rank = ROLE_LIMITS[role] ? role : 'user'
+  const account = {
+    salt: '',
+    hash: '',
+    role: rank,
+    limit: ROLE_LIMITS[rank],
+    until: Number(days) > 0 ? Date.now() + Number(days) * 86400000 : 0,
+    numbers: [],
+    passkeys: [],
+    ip: String(ip || ''),
+    at: Date.now()
+  }
+  setAccountPassword(account, password)
+  accounts.set(key, account)
+  const digits = digitsOf(number)
+  if (digits) account.numbers.push(digits)
+  saveAccounts()
+  return account
+}
+
+function accountPayload(name) {
+  const account = accounts.get(name)
+  if (!account) return null
+  const used = account.numbers.length
+  const daysLeft = account.until ? Math.max(0, Math.ceil((account.until - Date.now()) / 86400000)) : 0
+  return {
+    user: name,
+    role: account.role,
+    roleLabel: ROLE_LABELS[account.role],
+    limit: account.limit,
+    used,
+    over: used > account.limit,
+    numbers: account.numbers.map((item, index) => ({ index, number: maskNumber(item) })),
+    passkeys: (account.passkeys || []).map((item, index) => ({ index, id: item.id, label: item.label || `Huella ${index + 1}`, at: item.at || 0 })),
+    hasPasskey: Boolean(account.passkeys && account.passkeys.length),
+    until: account.until,
+    daysLeft,
+    expired: Boolean(account.until && account.until < Date.now())
+  }
+}
+
+function accountList() {
+  return [...accounts.keys()].sort().map(name => accountPayload(name))
+}
+
+function pendingFor(name, number) {
+  let total = 0
+  for (const item of requests.values()) {
+    if (item.account !== name || item.number === number) continue
+    if (item.status === 'waiting' || item.status === 'code') total++
+  }
+  return total
+}
+
+function accountNumberOwner(digits) {
+  for (const [name, account] of accounts) {
+    if (account.numbers.includes(digits)) return name
+  }
+  return ''
+}
+
+function accountSession(req) {
+  const found = tokenOf(req)
+  if (!found?.entry || found.entry.role !== 'account') return null
+  if (found.entry.exp && found.entry.exp < Date.now()) {
+    access.delete(hashToken(found.token))
+    saveAccess()
+    return null
+  }
+  if (!accounts.has(found.entry.user)) return null
+  if (found.entry.exp && found.entry.exp - Date.now() < 30 * 86400000) {
+    found.entry.exp = Date.now() + ACCOUNT_TOKEN_DAYS * 86400000
+    saveAccess()
+  }
+  return found.entry
+}
+
+function issueAccountToken(name) {
+  const token = crypto.randomBytes(32).toString('hex')
+  access.set(hashToken(token), {
+    role: 'account',
+    user: name,
+    at: Date.now(),
+    exp: Date.now() + ACCOUNT_TOKEN_DAYS * 86400000
+  })
+  saveAccess()
+  return token
+}
+
+function dropAccountTokens(name) {
+  let changed = false
+  for (const [key, value] of access) {
+    if (value.role === 'account' && value.user === name) {
+      access.delete(key)
+      changed = true
+    }
+  }
+  if (changed) saveAccess()
+  return changed
+}
+
+function assignSubbot(name, number) {
+  const account = accounts.get(name)
+  const digits = digitsOf(number)
+  if (!account || !digits || account.numbers.includes(digits)) return
+  account.numbers.push(digits)
+  saveAccounts()
+}
+
+// Libera el cupo de un numero cuando su sesion ya no existe.
+function releaseAccountNumber(number) {
+  const key = digitsOf(number)
+  if (!key) return 0
+  let changed = 0
+  for (const account of accounts.values()) {
+    const before = account.numbers.length
+    account.numbers = account.numbers.filter(item => item !== key)
+    if (account.numbers.length !== before) changed++
+  }
+  if (changed) saveAccounts()
+  return changed
+}
+
+function isPendingNumber(key) {
+  for (const item of requests.values()) {
+    if (item.number === key && (item.status === 'waiting' || item.status === 'code')) return true
+  }
+  return false
+}
+
+// Un numero sin sesion guardada no debe ocupar el cupo de la cuenta.
+function pruneDeadNumbers(account) {
+  if (!account || !Array.isArray(account.numbers)) return
+  const keep = account.numbers.filter(key => sessionLinked(key) || isPendingNumber(key))
+  if (keep.length !== account.numbers.length) {
+    account.numbers = keep
+    saveAccounts()
+  }
+}
+
+function sessionGone(number) {
+  const key = digitsOf(number)
+  if (!key) return
+  releaseAccountNumber(key)
+  groupCache.delete(key)
+  addFeed(`La sesión de +${maskNumber(key)} se cerró desde WhatsApp`)
+}
+
+function accountFailWait(req) {
+  const ip = clientIp(req)
+  const item = acctFails.get(ip)
+  if (!item) return 0
+  if (Date.now() - item.at > ACCOUNT_FAIL_WINDOW) {
+    acctFails.delete(ip)
+    return 0
+  }
+  return item.count >= ACCOUNT_MAX_FAILS ? Math.ceil((ACCOUNT_FAIL_WINDOW - (Date.now() - item.at)) / 1000) : 0
+}
+
+function noteAccountFail(req) {
+  const ip = clientIp(req)
+  const item = acctFails.get(ip)
+  if (!item || Date.now() - item.at > ACCOUNT_FAIL_WINDOW) {
+    if (acctFails.size >= MAIN_FAIL_MAX_IPS) {
+      for (const [key, value] of acctFails) {
+        if (Date.now() - value.at > ACCOUNT_FAIL_WINDOW) acctFails.delete(key)
+      }
+      if (acctFails.size >= MAIN_FAIL_MAX_IPS) acctFails.delete(acctFails.keys().next().value)
+    }
+    acctFails.set(ip, { count: 1, at: Date.now() })
+    return
+  }
+  item.count++
+}
+
+function accountUserWait(name) {
+  const item = acctUserFails.get(name)
+  if (!item) return 0
+  if (item.lockUntil && item.lockUntil > Date.now()) {
+    return Math.ceil((item.lockUntil - Date.now()) / 1000)
+  }
+  if (Date.now() - item.at > ACCOUNT_USER_LOCK_MS) {
+    acctUserFails.delete(name)
+    return 0
+  }
+  return 0
+}
+
+function noteAccountUserFail(name) {
+  const item = acctUserFails.get(name)
+  if (!item || Date.now() - item.at > ACCOUNT_USER_LOCK_MS) {
+    if (acctUserFails.size >= 5000) acctUserFails.delete(acctUserFails.keys().next().value)
+    acctUserFails.set(name, { count: 1, at: Date.now(), lockUntil: 0 })
+    return
+  }
+  item.count++
+  item.at = Date.now()
+  if (item.count >= ACCOUNT_USER_MAX_FAILS) {
+    item.lockUntil = Date.now() + ACCOUNT_USER_LOCK_MS
+  }
+}
+
+function clearAccountUserFails(name) {
+  acctUserFails.delete(name)
+}
+
+function corsFor(req) {
+  const origin = allowedOrigin(req.headers.origin)
+  if (!origin) return null
+  return {
+    'Access-Control-Allow-Origin': origin,
+    'Access-Control-Allow-Credentials': 'true',
+    'Access-Control-Allow-Headers': 'Content-Type, Authorization, X-Panel-Key, X-API-Token',
+    'Access-Control-Allow-Methods': 'GET, POST, OPTIONS, PATCH, DELETE',
+    'Access-Control-Max-Age': '600',
+    Vary: 'Origin'
+  }
+}
+
+function sameOrigin(req) {
+  const origin = String(req.headers.origin || '').trim()
+  if (!origin) return true
+  if (allowedOrigin(origin)) return true
+  const host = String(req.headers.host || '').toLowerCase()
+  try {
+    const from = new URL(origin).host.toLowerCase()
+    if (host && from === host) return true
+    const base = publicBase()
+    if (base && from === new URL(base).host.toLowerCase()) return true
+  } catch {}
+  return false
+}
+
+function loadApiTokens() {
+  for (const item of String(process.env.PANEL_API_TOKEN || '').split(',')) {
+    const value = item.trim()
+    if (value.length >= 24) apiTokens.set(hashToken(value), { label: 'env', at: Date.now() })
+  }
+  try {
+    const raw = JSON.parse(fs.readFileSync(API_FILE, 'utf8')) || {}
+    const list = Array.isArray(raw) ? raw : (Array.isArray(raw.tokens) ? raw.tokens : [])
+    for (const item of list) {
+      const label = cleanText(item?.label, 24) || 'web'
+      const hash = String(item?.hash || '').trim().toLowerCase()
+      if (/^[a-f0-9]{64}$/.test(hash)) {
+        apiTokens.set(hash, { label, at: Date.now() })
+        continue
+      }
+      const token = String(item?.token || '').trim()
+      if (token.length >= 24) apiTokens.set(hashToken(token), { label, at: Date.now() })
+    }
+  } catch {}
+}
+
+function bootstrapApi() {
+  if (apiTokens.size) return
+  const token = crypto.randomBytes(32).toString('hex')
+  apiTokens.set(hashToken(token), { label: 'web', at: Date.now() })
+  try {
+    fs.writeFileSync(API_FILE, JSON.stringify({ tokens: [{ label: 'web', hash: hashToken(token), at: Date.now() }] }, null, 2))
+  } catch {}
+  console.log('[ PANEL ] API privada creada para la web del dominio.')
+  console.log('[ PANEL ] Token de la API, en 4 partes (se juntan sin espacios):')
+  for (const part of token.match(/.{16}/g) || []) console.log(`[ PANEL ]   ${part}`)
+  console.log('[ PANEL ] Guárdalo en el gestor de la web. Si lo pierdes, borra Sessions/panel-api.json y reinicia el bot.')
+}
+
+function apiTokenOf(req) {
+  const header = String(req.headers.authorization || '').trim()
+  const bearer = header.replace(/^Bearer\s+/i, '').trim()
+  const raw = bearer || String(req.headers['x-api-token'] || '').trim()
+  return /^[A-Za-z0-9_-]{24,200}$/.test(raw) ? raw : ''
+}
+
+function apiAuth(req) {
+  const raw = apiTokenOf(req)
+  if (!raw) return null
+  return apiTokens.get(hashToken(raw)) || null
+}
+
+function apiFailWait(req) {
+  const ip = clientIp(req)
+  const item = apiFails.get(ip)
+  if (!item) return 0
+  if (Date.now() - item.at > API_FAIL_WINDOW) {
+    apiFails.delete(ip)
+    return 0
+  }
+  return item.count >= API_MAX_FAILS ? Math.ceil((API_FAIL_WINDOW - (Date.now() - item.at)) / 1000) : 0
+}
+
+function noteApiFail(req) {
+  const ip = clientIp(req)
+  const item = apiFails.get(ip)
+  if (!item || Date.now() - item.at > API_FAIL_WINDOW) {
+    if (apiFails.size >= API_FAIL_MAX_IPS) {
+      for (const [key, value] of apiFails) {
+        if (Date.now() - value.at > API_FAIL_WINDOW) apiFails.delete(key)
+      }
+      if (apiFails.size >= API_FAIL_MAX_IPS) apiFails.delete(apiFails.keys().next().value)
+    }
+    apiFails.set(ip, { count: 1, at: Date.now() })
+    return
+  }
+  item.count++
+}
+
+function apiLimited(req) {
+  const ip = clientIp(req)
+  const now = Date.now()
+  const list = (apiCalls.get(ip) || []).filter(ts => now - ts < API_REQUEST_WINDOW)
+  if (list.length >= API_REQUEST_MAX) {
+    apiCalls.set(ip, list)
+    return true
+  }
+  list.push(now)
+  apiCalls.set(ip, list)
+  if (apiCalls.size > 4000) apiCalls.delete(apiCalls.keys().next().value)
+  return false
+}
+
+function apiId(number) {
+  const key = digitsOf(number)
+  if (!key) return ''
+  return crypto.createHash('sha256').update(`nexury:${key}`).digest('hex').slice(0, 16)
+}
+
+function apiSubbotKeys() {
+  const list = []
+  try {
+    if (!fs.existsSync(SUBS_DIR)) return list
+    for (const dir of fs.readdirSync(SUBS_DIR)) {
+      const key = digitsOf(dir)
+      if (!key || key !== dir) continue
+      if (!fs.existsSync(path.join(SUBS_DIR, dir, 'creds.json'))) continue
+      list.push(key)
+    }
+  } catch {}
+  return list
+}
+
+function apiFind(id) {
+  const wanted = String(id || '').trim().toLowerCase()
+  if (!/^[a-f0-9]{16}$/.test(wanted)) return ''
+  return apiSubbotKeys().find(key => apiId(key) === wanted) || ''
+}
+
+function apiSummary(number) {
+  const key = digitsOf(number)
+  const info = sessionInfo(key)
+  const conf = global.db?.data?.settings?.[botJidOf(key)]
+  const since = Number(info.connectedAt) || 0
+  return {
+    id: apiId(key),
+    number: maskNumber(key),
+    online: Boolean(info.online),
+    linked: Boolean(info.linked),
+    stopped: Boolean(info.stopped),
+    namebot: conf?.namebot || 'Minato',
+    botname: conf?.botname || 'MinatoBot-MD',
+    connectedAt: since,
+    lastAt: Number(info.lastAt) || 0,
+    lines: Number(info.lines) || 0,
+    executed: Number(info.executed) || 0,
+    uptime: since ? Math.max(0, Math.floor((Date.now() - since) / 1000)) : 0
+  }
+}
+
+function apiDetail(number) {
+  const key = digitsOf(number)
+  const conf = global.db?.data?.settings?.[botJidOf(key)] || {}
+  const list = consoleLines.get(key) || []
+  return {
+    ok: true,
+    build: BUILD,
+    subbot: apiSummary(key),
+    settings: {
+      namebot: conf.namebot || 'Minato',
+      botname: conf.botname || 'MinatoBot-MD',
+      banner: conf.banner || '',
+      icon: conf.icon || '',
+      currency: conf.currency || 'Ryō',
+      link: conf.link || '',
+      prefix: Array.isArray(conf.prefix) ? conf.prefix : (typeof conf.prefix === 'string' ? [conf.prefix] : ['/', '!', '.', '#']),
+      self: Boolean(conf.self),
+      channelId: conf.id || '',
+      channelName: conf.nameid || ''
+    },
+    lines: list.slice(-80)
+  }
+}
+
+function apiInfo() {
+  const main = mainSession()
+  return {
+    ok: true,
+    api: 1,
+    name: BOT_NAME,
+    build: BUILD,
+    time: Date.now(),
+    uptime: Math.floor((Date.now() - bootedAt) / 1000),
+    main: { online: Boolean(main.online), number: main.number, name: main.name, subs: Number(main.subs) || 0 },
+    subs: countSubs(),
+    maxSubs: MAX_SUBS
+  }
+}
+
+function apiRemove(number) {
+  const key = digitsOf(number)
+  if (!key) return false
+  try { stopSubBot(key) } catch {}
+  try { global.subBotDisabled?.delete(key) } catch {}
+  let revoked = 0
+  for (const [token, value] of access) {
+    if (value.number === key) {
+      access.delete(token)
+      revoked++
+    }
+  }
+  if (revoked) saveAccess()
+  groupCache.delete(key)
+  consoleLines.delete(key)
+  try { fs.rmSync(path.join(SUBS_DIR, key), { recursive: true, force: true }) } catch {}
+  for (const [id, item] of requests) {
+    if (item.number === key) requests.delete(id)
+  }
+  byNumber.delete(key)
+  cooldowns.delete(key)
+  releaseAccountNumber(key)
+  addFeed(`Sesión borrada: +${maskNumber(key)}`)
+  return true
+}
+
+async function apiSettings(number, payload) {
+  const key = digitsOf(number)
+  const botJid = botJidOf(key)
+  const conf = ensureSettings(botJid)
+  if (!conf) return { code: 503, body: { ok: false, error: 'La base de datos no está lista.' } }
+  const notes = []
+  if ('namebot' in payload) {
+    const value = cleanText(payload.namebot, 30)
+    if (!value) return { code: 400, body: { ok: false, error: 'El nombre corto no puede quedar vacío.' } }
+    conf.namebot = value
+  }
+  if ('botname' in payload) {
+    const value = cleanText(payload.botname, 40)
+    if (!value) return { code: 400, body: { ok: false, error: 'El nombre del bot no puede quedar vacío.' } }
+    conf.botname = value
+  }
+  if ('banner' in payload) {
+    const value = cleanUrl(payload.banner)
+    if (value === null) return { code: 400, body: { ok: false, error: 'El banner debe ser un enlace http o https.' } }
+    if (value) conf.banner = value
+  }
+  if ('icon' in payload) {
+    const value = cleanUrl(payload.icon)
+    if (value === null) return { code: 400, body: { ok: false, error: 'El icono debe ser un enlace http o https.' } }
+    if (value) conf.icon = value
+  }
+  if ('currency' in payload) {
+    const value = cleanText(payload.currency, 16)
+    if (value) conf.currency = value
+  }
+  if ('link' in payload) {
+    const value = cleanUrl(payload.link)
+    if (value === null) return { code: 400, body: { ok: false, error: 'Ese enlace no es válido.' } }
+    if (value) conf.link = value
+  }
+  if ('channelId' in payload) {
+    let value = cleanText(payload.channelId, 120)
+    const link = value.match(/whatsapp\.com\/channel\/([A-Za-z0-9]+)/i)
+    if (link) value = link[1]
+    if (/^\d{10,}$/.test(value)) value = `${value}@newsletter`
+    if (value && !/^[A-Za-z0-9._-]+@newsletter$/.test(value)) {
+      return { code: 400, body: { ok: false, error: 'Ese canal no es válido. Pega el enlace del canal o su ID.' } }
+    }
+    if (value) conf.id = value
+  }
+  if ('channelName' in payload) {
+    const value = cleanText(payload.channelName, 60)
+    if (value) conf.nameid = value
+  }
+  if ('prefix' in payload) {
+    const list = cleanPrefix(payload.prefix)
+    if (!list.length) return { code: 400, body: { ok: false, error: 'Deja al menos un prefijo.' } }
+    conf.prefix = list
+  }
+  if ('self' in payload) conf.self = Boolean(payload.self)
+
+  global.db?.markDirty?.()
+  try { global.db?.save?.() } catch {}
+  saveSessionData(key)
+
+  const sock = subEntry(key)?.sock
+  if (sock?.user?.id) {
+    if ('botname' in payload) {
+      try {
+        await sock.updateProfileName(conf.botname.slice(0, 25))
+      } catch {
+        notes.push('El nombre se guardó, pero WhatsApp no aceptó el cambio de perfil ahora.')
+      }
+    }
+    if ('icon' in payload) {
+      try {
+        await sock.updateProfilePicture(sock.user.id, { url: conf.icon })
+      } catch {
+        notes.push('El icono se guardó para los menús, pero la foto de perfil no se pudo cambiar.')
+      }
+    }
+  } else if ('icon' in payload || 'botname' in payload) {
+    notes.push('Tu subbot está desconectado: los cambios se aplican cuando vuelva a estar en línea.')
+  }
+
+  return { code: 200, body: { ...apiDetail(key), notes } }
+}
+
+async function handleApi(req, res, pathname) {
+  if (!apiTokens.size) {
+    return sendJson(res, 503, { ok: false, error: 'La API privada todavía no está activada. Reinicia el bot para crear su token.' })
+  }
+  if (apiLimited(req)) return sendJson(res, 429, { ok: false, error: 'Demasiadas peticiones. Espera un momento.' })
+  const auth = apiAuth(req)
+  if (!auth) {
+    const wait = apiFailWait(req)
+    if (wait) return sendJson(res, 429, { ok: false, error: `Demasiados intentos. Espera ${Math.ceil(wait / 60)} minutos.` })
+    noteApiFail(req)
+    return sendJson(res, 401, { ok: false, error: 'Token de la API no válido.' })
+  }
+  apiFails.delete(clientIp(req))
+  const parts = pathname.replace(/\/+$/, '').split('/').filter(Boolean)
+  if (parts.length === 2) {
+    if (req.method !== 'GET') return sendJson(res, 405, { ok: false, error: 'Método no permitido.' })
+    return sendJson(res, 200, apiInfo())
+  }
+  if (parts[2] !== 'subbots') return sendJson(res, 404, { ok: false, error: 'Ruta no encontrada.' })
+  if (parts.length === 3) {
+    if (req.method !== 'GET') return sendJson(res, 405, { ok: false, error: 'Método no permitido.' })
+    return sendJson(res, 200, { ok: true, build: BUILD, maxSubs: MAX_SUBS, subbots: apiSubbotKeys().map(key => apiSummary(key)) })
+  }
+  const number = apiFind(parts[3])
+  if (!number) return sendJson(res, 404, { ok: false, error: 'Ese subbot no existe en este bot.' })
+  const action = String(parts[4] || '').toLowerCase()
+  if (action === 'power') {
+    if (req.method !== 'POST') return sendJson(res, 405, { ok: false, error: 'Método no permitido.' })
+    const payload = await readJson(req, res)
+    if (!payload) return
+    const on = payload.on === true || payload.action === 'on'
+    if (on) {
+      if (!sessionLinked(number)) return sendJson(res, 409, { ok: false, error: 'Ese número no tiene sesión guardada. Pide un código para vincularlo primero.' })
+      if (!global.client?.user?.id) return sendJson(res, 503, { ok: false, error: 'El principal todavía no está conectado. Prueba en un minuto.' })
+      global.subBotDisabled?.delete(number)
+      pushConsole(number, { text: 'Encendido desde el panel' })
+      addFeed(`Subbot encendido: +${maskNumber(number)}`)
+      Promise.resolve()
+        .then(() => startSubBot(null, global.client, '', false, number, '', {}, false, {}, false))
+        .catch(() => {})
+      return sendJson(res, 200, { ok: true, subbot: apiSummary(number) })
+    }
+    const stopped = stopSubBot(number)
+    pushConsole(number, { text: 'Apagado desde el panel. La sesión y los ajustes siguen guardados.' })
+    addFeed(`Subbot apagado: +${maskNumber(number)}`)
+    return sendJson(res, 200, { ok: true, stopped, subbot: apiSummary(number) })
+  }
+  if (action) return sendJson(res, 404, { ok: false, error: 'Ruta no encontrada.' })
+  if (req.method === 'GET') return sendJson(res, 200, apiDetail(number))
+  if (req.method === 'PATCH') {
+    const payload = await readJson(req, res)
+    if (!payload) return
+    const result = await apiSettings(number, payload)
+    return sendJson(res, result.code, result.body)
+  }
+  if (req.method === 'DELETE') {
+    const payload = await readJson(req, res)
+    if (!payload) return
+    if (String(payload.confirm || '') !== apiId(number)) {
+      return sendJson(res, 400, { ok: false, error: 'Confirma la sesión para cerrarla.' })
+    }
+    apiRemove(number)
+    return sendJson(res, 200, { ok: true, removed: apiId(number) })
+  }
+  return sendJson(res, 405, { ok: false, error: 'Método no permitido.' })
+}
+
+function countSubs() {
+  try {
+    if (!fs.existsSync(SUBS_DIR)) return 0
+    return fs.readdirSync(SUBS_DIR).filter(dir => fs.existsSync(path.join(SUBS_DIR, dir, 'creds.json'))).length
+  } catch {
+    return 0
+  }
+}
+
+function subEntry(number) {
+  return global.subBotInstances?.get(String(number)) || null
+}
+
+function connectedBots() {
+  const subs = global.subBotInstances?.size || 0
+  const main = global.client?.user?.id ? 1 : 0
+  return subs + main
+}
+
+function trackBots() {
+  const total = connectedBots()
+  if (botsMin === null || total < botsMin) botsMin = total
+  if (total > botsMax) botsMax = total
+}
+
+function addFeed(text) {
+  feed.unshift({ text, at: Date.now() })
+  if (feed.length > 12) feed.length = 12
+}
+
+function topCommands() {
+  const stats = global.db?.data?.stats?.commands
+  if (!stats || typeof stats !== 'object') return []
+  return Object.entries(stats)
+    .filter(([, n]) => Number(n) > 0)
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 6)
+    .map(([name, uses]) => ({ name, uses: Number(uses) }))
+}
+
+function totalCommandsRun() {
+  const settings = global.db?.data?.settings
+  if (!settings || typeof settings !== 'object') return 0
+  return Object.values(settings).reduce((sum, item) => sum + (Number(item?.commandsejecut) || 0), 0)
+}
+
+function serverStats() {
+  const data = global.db?.data || {}
+  const users = data.users && typeof data.users === 'object' ? Object.keys(data.users).length : 0
+  const chats = data.chats && typeof data.chats === 'object' ? Object.keys(data.chats) : []
+  const groups = chats.filter(id => id.endsWith('@g.us')).length
+  trackBots()
+  return {
+    users,
+    groups,
+    bots: connectedBots(),
+    botsMin: botsMin ?? 0,
+    botsMax,
+    subs: countSubs(),
+    maxSubs: MAX_SUBS,
+    mainOnline: Boolean(global.client?.user?.id),
+    uptime: Math.floor((Date.now() - bootedAt) / 1000),
+    top: topCommands(),
+    executed: totalCommandsRun(),
+    feed,
+    locked: Boolean(PANEL_KEY),
+    build: BUILD
+  }
+}
+
+function sendJson(res, code, payload) {
+  const body = JSON.stringify(payload)
+  res.writeHead(code, {
+    ...SECURITY_HEADERS,
+    'Content-Type': 'application/json; charset=utf-8',
+    'Cache-Control': 'no-store, no-cache, must-revalidate, max-age=0',
+    Pragma: 'no-cache',
+    Expires: '0',
+    'X-Panel-Build': BUILD,
+    'Content-Length': Buffer.byteLength(body)
+  })
+  res.end(body)
+}
+
+function sendText(res, code, text, type = 'text/plain; charset=utf-8', extraHeaders = null) {
+  res.writeHead(code, {
+    ...SECURITY_HEADERS,
+    ...(extraHeaders || {}),
+    'Content-Type': type,
+    'Cache-Control': (extraHeaders && extraHeaders['Cache-Control']) || 'no-store, no-cache, must-revalidate, max-age=0',
+    Pragma: 'no-cache',
+    'X-Panel-Build': BUILD
+  })
+  res.end(text)
+}
+
+function readBody(req, limit = BODY_LIMIT) {
+  return new Promise((resolve, reject) => {
+    let size = 0
+    const chunks = []
+    req.on('data', chunk => {
+      size += chunk.length
+      if (size > limit) {
+        reject(new Error('cuerpo demasiado grande'))
+        req.destroy()
+        return
+      }
+      chunks.push(chunk)
+    })
+    req.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')))
+    req.on('error', reject)
+  })
+}
+
+async function readJson(req, res) {
+  try {
+    const raw = await readBody(req)
+    return raw ? JSON.parse(raw) : {}
+  } catch {
+    sendJson(res, 400, { ok: false, error: 'Solicitud inválida.' })
+    return null
+  }
+}
+
+const TIPOS_ASSET = {
+  '.css': 'text/css; charset=utf-8',
+  '.js': 'text/javascript; charset=utf-8',
+  '.woff2': 'font/woff2',
+  '.woff': 'font/woff',
+  '.ttf': 'font/ttf',
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.webp': 'image/webp',
+  '.svg': 'image/svg+xml',
+  '.ico': 'image/x-icon',
+  '.json': 'application/json; charset=utf-8'
+}
+
+const PREFIJOS_APIHUB = ['/js/', '/css/', '/fa/', '/fonts/', '/media/']
+
+function proxyApi(req, res) {
+  let destino
+  try {
+    destino = new URL(req.url || '/', baseApiInterna())
+  } catch {
+    return sendJson(res, 502, { ok: false, error: 'La direccion de la API no es valida.' })
+  }
+  const peticion = http.request({
+    hostname: destino.hostname,
+    port: destino.port || 80,
+    path: destino.pathname + destino.search,
+    method: req.method,
+    headers: { ...req.headers, host: destino.host }
+  }, (respuesta) => {
+    res.writeHead(respuesta.statusCode || 502, respuesta.headers)
+    respuesta.pipe(res)
+  })
+  peticion.on('error', () => {
+    try { sendJson(res, 502, { ok: false, error: 'La API no responde. Revisa que el servidor de api.nexury este encendido.' }) } catch {}
+  })
+  req.pipe(peticion)
+}
+
+// Lee la sesion de la API (cookie nx_sesion) para entrar con Google, GitHub o Discord.
+function perfilSocial(req) {
+  const cookie = String(req.headers.cookie || '').split(';').map(parte => parte.trim()).find(parte => parte.startsWith('nx_sesion='))
+  if (!cookie) return Promise.resolve(null)
+  let destino
+  try { destino = new URL('/api/auth/me', baseApiInterna()) } catch { return Promise.resolve(null) }
+  return new Promise((resolve) => {
+    let listo = false
+    const terminar = (valor) => { if (!listo) { listo = true; resolve(valor) } }
+    const peticion = http.request({
+      hostname: destino.hostname,
+      port: destino.port || 80,
+      path: destino.pathname + destino.search,
+      method: 'GET',
+      headers: { cookie, accept: 'application/json' }
+    }, (respuesta) => {
+      let texto = ''
+      respuesta.setEncoding('utf8')
+      respuesta.on('data', (parte) => {
+        texto += parte
+        if (texto.length > 20000) { respuesta.destroy(); terminar(null) }
+      })
+      respuesta.on('end', () => {
+        try {
+          const datos = JSON.parse(texto)
+          const usuario = datos && datos.data && datos.data.usuario
+          if (!datos || !datos.status || !usuario || !usuario.email) return terminar(null)
+          terminar({
+            email: String(usuario.email).toLowerCase().trim().slice(0, 120),
+            nombre: String(usuario.nombre || '').slice(0, 60),
+            proveedor: String(usuario.proveedor || '').slice(0, 20)
+          })
+        } catch { terminar(null) }
+      })
+    })
+    peticion.on('error', () => terminar(null))
+    peticion.setTimeout(8000, () => { peticion.destroy(); terminar(null) })
+    peticion.end()
+  })
+}
+
+const EXT_ASSET_SEGURO = new Set([
+  '.js', '.css', '.png', '.jpg', '.jpeg', '.gif', '.webp', '.svg', '.ico',
+  '.woff', '.woff2', '.ttf', '.otf', '.eot'
+])
+
+const RUTAS_PRIVADAS = [
+  '/Sessions', '/core', '/cmds', '/config', '/scripts', '/node_modules',
+  '/.git', '/.env', '/web', '/lib', '/src', '/tmp', '/package.json',
+  '/package-lock.json', '/boot.js', '/main.js', '/index.js', '/settings.js',
+  '/README.md', '/LICENSE', '/panel.js', '/db.json'
+]
+
+function rutaPrivada(pathname) {
+  const ruta = String(pathname || '')
+  if (ruta.includes('..') || ruta.includes('\\') || ruta.includes('\0') || ruta.includes('%')) return true
+  return RUTAS_PRIVADAS.some(base => ruta === base || ruta.startsWith(base + '/') || ruta.startsWith(base + '.'))
+}
+
+function serveStatic(res, urlPath, extraHeaders = null) {
+  const target = PUBLIC_FILES.get(urlPath)
+  if (!target) return sendText(res, 404, '404')
+  fs.readFile(path.join(PUBLIC_DIR, target[0]), (err, data) => {
+    if (err) return sendText(res, 404, '404')
+    res.writeHead(200, {
+      ...SECURITY_HEADERS,
+      ...(extraHeaders || {}),
+      'Content-Type': target[1],
+      'Cache-Control': 'no-store, no-cache, must-revalidate, max-age=0',
+      Pragma: 'no-cache',
+      Expires: '0',
+      'X-Panel-Build': BUILD
+    })
+    res.end(data)
+  })
+}
+
+function pruneRequests() {
+  const now = Date.now()
+  for (const [id, item] of requests) {
+    if (now - item.at > PAIR_TTL_MS) requests.delete(id)
+  }
+  for (const [number, id] of byNumber) {
+    if (!requests.has(id)) byNumber.delete(number)
+  }
+}
+
+function publicRequest(id) {
+  const item = requests.get(id)
+  if (!item) return null
+  const now = Date.now()
+  const out = {
+    id,
+    number: maskNumber(item.number),
+    status: item.status,
+    code: item.status === 'code' ? item.code : null,
+    botName: item.botName ? maskText(item.botName) : null,
+    error: item.error || null,
+    retryIn: Math.max(0, Math.ceil((RETRY_MS - (now - (cooldowns.get(item.number) || 0))) / 1000)),
+    secondsLeft: Math.max(0, Math.floor((PAIR_TTL_MS - (now - item.at)) / 1000))
+  }
+  if (item.status === 'linked' && item.token) out.token = item.token
+  return out
+}
+
+function limitApi(req) {
+  const ip = clientIp(req)
+  const now = Date.now()
+  const hits = (apiHits.get(ip) || []).filter(ts => now - ts < API_WINDOW_MS)
+  if (hits.length >= API_MAX_REQUESTS) return false
+  hits.push(now)
+  apiHits.set(ip, hits)
+  if (apiHits.size > 1500) apiHits.delete(apiHits.keys().next().value)
+  return true
+}
+async function handleAccount(req, res) {
+  if (req.method === 'GET') {
+    const session = accountSession(req)
+    const me = session ? accountPayload(session.user) : null
+    if (!me) {
+      return sendJson(res, 200, { ok: true, authed: false, configured: accounts.size > 0, me: null, users: [] })
+    }
+    return sendJson(res, 200, {
+      ok: true,
+      authed: true,
+      configured: true,
+      me,
+      users: me.role === 'admin' ? accountList() : []
+    })
+  }
+  if (req.method !== 'POST') return sendJson(res, 405, { ok: false, error: 'Método no permitido.' })
+
+  const payload = await readJson(req, res)
+  if (!payload) return
+  const action = cleanText(payload.action, 20)
+
+  if (action === 'login' || action === 'register' || action === 'oauth') {
+    const origin = String(req.headers.origin || '').trim().toLowerCase().replace(/\/$/, '')
+    const permitidos = ['', 'https://nexurywa.xyz', 'https://www.nexurywa.xyz', 'https://minato.nexurywa.xyz', 'https://erza.nexurywa.xyz', 'null']
+    if (!permitidos.includes(origin)) {
+      return sendJson(res, 403, { ok: false, error: 'El acceso solo está disponible desde el dominio principal.' })
+    }
+  }
+
+  if (action === 'oauth') {
+    const perfil = await perfilSocial(req)
+    if (!perfil) {
+      return sendJson(res, 401, { ok: false, error: 'Tu sesión de Google, GitHub o Discord venció. Entra otra vez.' })
+    }
+    let name = ''
+    for (const [clave, cuenta] of accounts) {
+      if (cuenta.email && cuenta.email === perfil.email) { name = clave; break }
+    }
+    if (!name) {
+      if (!OAUTH_REGISTER) {
+        return sendJson(res, 403, { ok: false, error: 'El registro está cerrado. El dueño del panel crea las cuentas.' })
+      }
+      const base = cleanUser(String(perfil.email.split('@')[0] || '')) || 'usuario'
+      let intento = base
+      let numero = 1
+      while (accounts.has(intento) && numero < 200) {
+        intento = `${base}${numero++}`.slice(0, 16)
+      }
+      if (accounts.has(intento)) {
+        return sendJson(res, 409, { ok: false, error: 'No se pudo crear un usuario para tu cuenta. Pide al dueño del panel que te cree uno.' })
+      }
+      const rango = perfil.email === OAUTH_OWNER ? 'admin' : 'user'
+      createAccount(intento, crypto.randomBytes(24).toString('hex'), rango, 0, '', clientIp(req))
+      const nueva = accounts.get(intento)
+      nueva.email = perfil.email
+      nueva.proveedor = perfil.proveedor
+      saveAccounts()
+      addFeed(`Cuenta nueva con ${perfil.proveedor}: ${intento}`)
+      name = intento
+    }
+    const cuenta = accounts.get(name)
+    if (cuenta.until && cuenta.until < Date.now()) {
+      return sendJson(res, 403, { ok: false, error: 'Tu cuenta está en pausa. Escríbenos para activarla.' })
+    }
+    const token = issueAccountToken(name)
+    addFeed(`Entró la cuenta ${name} con ${perfil.proveedor}`)
+    const me = accountPayload(name)
+    return sendJson(res, 200, { ok: true, token, me, users: me.role === 'admin' ? accountList() : [] })
+  }
+
+  if (action === 'login') {
+    const wait = accountFailWait(req)
+    if (wait) return sendJson(res, 429, { ok: false, error: `Demasiados intentos. Espera ${Math.ceil(wait / 60)} minutos.` })
+    if (!accounts.size) return sendJson(res, 400, { ok: false, error: 'Todavía no hay cuentas creadas en este panel.' })
+    const name = cleanUser(payload.user)
+    const password = String(payload.password || '')
+    const account = name ? accounts.get(name) : null
+    const userWait = name ? accountUserWait(name) : 0
+    if (userWait) {
+      return sendJson(res, 429, { ok: false, error: `Demasiados intentos con ese usuario. Espera ${Math.ceil(userWait / 60)} minutos.` })
+    }
+    if (!account || !password || !sameSecret(secretHash(password, account.salt), account.hash)) {
+      noteAccountFail(req)
+      if (name) noteAccountUserFail(name)
+      return sendJson(res, 401, { ok: false, error: 'Usuario o clave incorrectos.' })
+    }
+    if (account.until && account.until < Date.now()) {
+      return sendJson(res, 403, { ok: false, error: 'Tu cuenta está en pausa. Escríbenos para activarla.' })
+    }
+    if ((account.passkeys || []).length) {
+      const { reto, rpId } = crearReto(req, name, 'login')
+      return sendJson(res, 200, {
+        ok: true,
+        twoFactor: true,
+        challenge: reto,
+        rpId,
+        user: name,
+        allow: account.passkeys.map(item => item.id)
+      })
+    }
+    acctFails.delete(clientIp(req))
+    clearAccountUserFails(name)
+    const token = issueAccountToken(name)
+    addFeed(`Entró la cuenta ${name}`)
+    const me = accountPayload(name)
+    return sendJson(res, 200, { ok: true, token, me, users: me.role === 'admin' ? accountList() : [] })
+  }
+
+  if (action === 'webauthn-options-login') {
+    const name = cleanUser(payload.user)
+    const account = name ? accounts.get(name) : null
+    if (!account || !(account.passkeys || []).length) {
+      return sendJson(res, 404, { ok: false, error: 'Esa cuenta no tiene huella registrada.' })
+    }
+    const { reto, rpId } = crearReto(req, name, 'login')
+    return sendJson(res, 200, {
+      ok: true,
+      challenge: reto,
+      rpId,
+      allow: account.passkeys.map(item => item.id)
+    })
+  }
+
+  if (action === 'webauthn-login') {
+    const name = cleanUser(payload.user)
+    const account = name ? accounts.get(name) : null
+    const wait = accountFailWait(req)
+    if (wait) return sendJson(res, 429, { ok: false, error: `Demasiados intentos. Espera ${Math.ceil(wait / 60)} minutos.` })
+    if (!account || !(account.passkeys || []).length) {
+      noteAccountFail(req)
+      return sendJson(res, 401, { ok: false, error: 'Usuario o clave incorrectos.' })
+    }
+    try {
+      const reto = tomarReto(payload.challenge, 'login', name)
+      const guardada = huellaRegistrada(account, String(payload.id || ''))
+      if (!guardada) throw new Error('Esa huella no está registrada en la cuenta.')
+      const cliente = datosCliente(payload.clientDataJSON)
+      if (cliente.type !== 'webauthn.get' || cliente.challenge !== payload.challenge || cliente.origin !== reto.origin) {
+        throw new Error('La verificación no coincide con el panel.')
+      }
+      const authData = desdeB64u(payload.authenticatorData)
+      const datos = leerAuthData(authData)
+      const esperado = crypto.createHash('sha256').update(reto.rpId).digest()
+      if (!datos.rpIdHash.equals(esperado)) throw new Error('La huella pertenece a otro dominio.')
+      const firmado = Buffer.concat([
+        authData,
+        crypto.createHash('sha256').update(desdeB64u(payload.clientDataJSON)).digest()
+      ])
+      const llave = crypto.createPublicKey({ key: guardada.key, format: 'jwk' })
+      const firma = desdeB64u(payload.signature)
+      const valida = crypto.verify('sha256', firmado, { key: llave, dsaEncoding: 'der' }, firma)
+      if (!valida) throw new Error('La huella no coincide.')
+      if (Number(datos.counter) > 0 && Number(datos.counter) < Number(guardada.count || 0)) {
+        throw new Error('Huella repetida. Vuelve a intentarlo.')
+      }
+      guardada.count = Number(datos.counter) || 0
+      saveAccounts()
+      acctFails.delete(clientIp(req))
+      const token = issueAccountToken(name)
+      addFeed(`Entró la cuenta ${name} con huella`)
+      const me = accountPayload(name)
+      return sendJson(res, 200, { ok: true, token, me, users: me.role === 'admin' ? accountList() : [] })
+    } catch (error) {
+      noteAccountFail(req)
+      return sendJson(res, 401, { ok: false, error: error.message || 'No se pudo verificar la huella.' })
+    }
+  }
+
+  if (action === 'register') {
+    if (!OPEN_REGISTER) {
+      return sendJson(res, 403, { ok: false, error: 'El registro está cerrado. El dueño del panel crea las cuentas.' })
+    }
+    let verified = challengeOk(payload.challenge)
+    if (!verified) verified = await turnstileOk(payload.turnstile, req)
+    if (!verified) {
+      return sendJson(res, 400, { ok: false, error: 'No se pudo completar la verificación. Espera un segundo y vuelve a intentarlo.' })
+    }
+    const ip = clientIp(req)
+    const now = Date.now()
+    const hits = (regHits.get(ip) || []).filter((at) => now - at < 3600000)
+    if (hits.length >= 1) {
+      return sendJson(res, 429, { ok: false, error: 'Ya creaste una cuenta desde esta conexión. Entra con ella.' })
+    }
+    const duenaIp = [...accounts.entries()].find(([, item]) => item.ip && item.ip === ip)
+    if (duenaIp) {
+      return sendJson(res, 409, { ok: false, error: 'Ya existe una cuenta creada desde esta conexión. Entra con esa cuenta.' })
+    }
+    const name = cleanUser(payload.user)
+    if (name.length < 3) return sendJson(res, 400, { ok: false, error: 'El usuario debe tener 3 letras o más, sin espacios ni símbolos raros.' })
+    if (accounts.has(name)) return sendJson(res, 409, { ok: false, error: 'Ese usuario ya está ocupado. Prueba con otro.' })
+    const password = String(payload.password || '')
+    if (password.length < 8 || password.length > 64) return sendJson(res, 400, { ok: false, error: 'La clave debe tener entre 8 y 64 caracteres.' })
+    createAccount(name, password, 'user', 0, '', ip)
+    regHits.set(ip, [...hits, now])
+    if (regHits.size > 2000) regHits.delete(regHits.keys().next().value)
+    addFeed(`Cuenta nueva: ${name}`)
+    const me = accountPayload(name)
+    return sendJson(res, 200, { ok: true, token: issueAccountToken(name), me, users: [] })
+  }
+
+  if (action === 'logout') {
+    const found = tokenOf(req)
+    if (found?.entry?.role === 'account') {
+      access.delete(hashToken(found.token))
+      saveAccess()
+    }
+    return sendJson(res, 200, { ok: true })
+  }
+
+  const session = accountSession(req)
+  if (!session) return sendJson(res, 401, { ok: false, error: 'Entra con tu cuenta primero.' })
+  const self = accounts.get(session.user)
+  if (!self) return sendJson(res, 401, { ok: false, error: 'Esa cuenta ya no existe.' })
+  const back = () => ({ ok: true, me: accountPayload(session.user), users: accountList() })
+
+  if (action === 'password') {
+    const current = String(payload.current || '')
+    const next = String(payload.next || '')
+    if (!sameSecret(secretHash(current, self.salt), self.hash)) {
+      return sendJson(res, 403, { ok: false, error: 'La clave actual no es correcta.' })
+    }
+    if (next.length < 8 || next.length > 64) {
+      return sendJson(res, 400, { ok: false, error: 'La clave nueva debe tener entre 8 y 64 caracteres.' })
+    }
+    setAccountPassword(self, next)
+    saveAccounts()
+    dropAccountTokens(session.user)
+    return sendJson(res, 200, { ok: true, token: issueAccountToken(session.user) })
+  }
+
+  if (action === 'webauthn-options') {
+    const { reto, rpId } = crearReto(req, session.user, 'register')
+    return sendJson(res, 200, {
+      ok: true,
+      challenge: reto,
+      rpId,
+      user: { id: session.user, name: session.user, displayName: session.user },
+      exclude: (self.passkeys || []).map(item => item.id)
+    })
+  }
+
+  if (action === 'webauthn-register') {
+    if ((self.passkeys || []).length >= PASSKEY_MAX) {
+      return sendJson(res, 400, { ok: false, error: 'Ya tienes el máximo de huellas guardadas.' })
+    }
+    try {
+      const reto = tomarReto(payload.challenge, 'register', session.user)
+      const cliente = datosCliente(payload.clientDataJSON)
+      if (cliente.type !== 'webauthn.create' || cliente.challenge !== payload.challenge || cliente.origin !== reto.origin) {
+        throw new Error('La verificación no coincide con el panel.')
+      }
+      const atestacion = cborDecodificar(desdeB64u(payload.attestationObject))
+      const datos = leerAuthData(atestacion.authData)
+      if (!datos.credencial || !datos.llave) throw new Error('La huella no trajo una llave válida.')
+      const esperado = crypto.createHash('sha256').update(reto.rpId).digest()
+      if (!datos.rpIdHash.equals(esperado)) throw new Error('La huella pertenece a otro dominio.')
+      const id = b64u(datos.credencial)
+      if (huellaRegistrada(self, id)) throw new Error('Esa huella ya está registrada.')
+      self.passkeys = [
+        ...(self.passkeys || []),
+        {
+          id,
+          key: datos.llave,
+          count: Number(datos.counter) || 0,
+          label: cleanText(payload.label, 24) || 'Huella',
+          at: Date.now()
+        }
+      ]
+      saveAccounts()
+      addFeed(`Huella activada en ${session.user}`)
+      return sendJson(res, 200, back())
+    } catch (error) {
+      return sendJson(res, 400, { ok: false, error: error.message || 'No se pudo guardar la huella.' })
+    }
+  }
+
+  if (action === 'webauthn-remove') {
+    const id = String(payload.id || '')
+    const antes = (self.passkeys || []).length
+    self.passkeys = (self.passkeys || []).filter(item => item.id !== id)
+    if (self.passkeys.length === antes) {
+      return sendJson(res, 404, { ok: false, error: 'Esa huella no existe.' })
+    }
+    saveAccounts()
+    addFeed(`Huella desactivada en ${session.user}`)
+    return sendJson(res, 200, back())
+  }
+
+  if (action === 'enter') {
+    const index = Number(payload.index)
+    const target = Number.isInteger(index) && index >= 0 ? self.numbers[index] : ''
+    if (!target) return sendJson(res, 404, { ok: false, error: 'Ese subbot no está en tu cuenta.' })
+    return sendJson(res, 200, { ok: true, token: issueToken(target), number: target })
+  }
+
+  if (self.role !== 'admin') {
+    return sendJson(res, 403, { ok: false, error: 'Solo un administrador puede hacer eso.' })
+  }
+
+  if (action === 'create') {
+    const name = cleanUser(payload.user)
+    if (name.length < 3) return sendJson(res, 400, { ok: false, error: 'El usuario debe tener 3 letras o más, sin espacios ni símbolos raros.' })
+    if (accounts.has(name)) return sendJson(res, 409, { ok: false, error: 'Ya existe una cuenta con ese usuario.' })
+    const password = String(payload.password || '')
+    if (password.length < 8 || password.length > 64) return sendJson(res, 400, { ok: false, error: 'La clave debe tener entre 8 y 64 caracteres.' })
+    const role = ROLE_LIMITS[payload.role] ? payload.role : 'premium'
+    const days = Math.max(0, Math.min(3650, Number(payload.days) || 0))
+    const digits = digitsOf(payload.number)
+    if (digits) {
+      const problem = phoneProblem(digits)
+      if (problem) return sendJson(res, 400, { ok: false, error: problem })
+      if (!sessionLinked(digits)) return sendJson(res, 400, { ok: false, error: 'Ese número todavía no tiene un subbot vinculado.' })
+      const owner = accountNumberOwner(digits)
+      if (owner) return sendJson(res, 409, { ok: false, error: `Ese número ya está en la cuenta ${owner}.` })
+    }
+    createAccount(name, password, role, days, digits)
+    addFeed(`Cuenta creada: ${name}`)
+    return sendJson(res, 200, back())
+  }
+
+  if (action === 'role' || action === 'extend' || action === 'newpass' || action === 'delete') {
+    const name = cleanUser(payload.user)
+    const account = accounts.get(name)
+    if (!account) return sendJson(res, 404, { ok: false, error: 'Esa cuenta no existe.' })
+
+    if (action === 'role') {
+      const role = ROLE_LIMITS[payload.role] ? payload.role : ''
+      if (!role) return sendJson(res, 400, { ok: false, error: 'Rango no válido.' })
+      if (account.role === 'admin' && role !== 'admin' && adminCount() <= 1) {
+        return sendJson(res, 400, { ok: false, error: 'Tiene que quedar al menos un administrador.' })
+      }
+      account.role = role
+      account.limit = ROLE_LIMITS[role]
+      saveAccounts()
+      addFeed(`Rango de ${name}: ${ROLE_LABELS[role]}`)
+      return sendJson(res, 200, back())
+    }
+
+    if (action === 'extend') {
+      const days = Math.max(0, Math.min(3650, Number(payload.days) || 30))
+      account.until = days ? Math.max(Date.now(), account.until || 0) + days * 86400000 : 0
+      saveAccounts()
+      addFeed(`Plan de ${name} renovado por ${days} días`)
+      return sendJson(res, 200, back())
+    }
+
+    if (action === 'newpass') {
+      const password = crypto.randomBytes(6).toString('base64url')
+      setAccountPassword(account, password)
+      saveAccounts()
+      dropAccountTokens(name)
+      return sendJson(res, 200, { ...back(), password })
+    }
+
+    if (name === session.user) return sendJson(res, 400, { ok: false, error: 'No puedes borrar tu propia cuenta.' })
+    if (account.role === 'admin' && adminCount() <= 1) {
+      return sendJson(res, 400, { ok: false, error: 'Tiene que quedar al menos un administrador.' })
+    }
+    dropAccountTokens(name)
+    for (const digits of account.numbers) {
+      for (const [key, value] of access) if (value.number === digits) access.delete(key)
+      try { stopSubBot(digits) } catch {}
+      try { global.subBotDisabled?.add?.(digits) } catch {}
+    }
+    accounts.delete(name)
+    saveAccounts()
+    saveAccess()
+    addFeed(`Cuenta borrada: ${name}`)
+    return sendJson(res, 200, back())
+  }
+
+  return sendJson(res, 400, { ok: false, error: 'Acción no válida.' })
+}
+
+
+function saveAccess() {
+  try {
+    fs.mkdirSync(path.dirname(ACCESS_FILE), { recursive: true })
+    const out = {}
+    for (const [key, value] of access) out[key] = value
+    fs.writeFileSync(ACCESS_FILE, JSON.stringify(out), { mode: 0o600 })
+    try { fs.chmodSync(ACCESS_FILE, 0o600) } catch {}
+  } catch {}
+}
+function issueToken(number) {
+  const token = crypto.randomBytes(32).toString('hex')
+  access.set(hashToken(token), { number, at: Date.now(), exp: Date.now() + PANEL_TOKEN_DAYS * 24 * 60 * 60 * 1000 })
+  if (access.size > 300) {
+    const oldest = [...access.entries()].sort((a, b) => a[1].at - b[1].at)[0]
+    if (oldest) access.delete(oldest[0])
+  }
+  saveAccess()
+  return token
+}
+function tokenOf(req) {
+  const header = String(req.headers.authorization || '')
+  const raw = header.replace(/^Bearer\s+/i, '').trim() || String(req.headers['x-panel-token'] || '').trim()
+  if (!/^[a-f0-9]{64}$/.test(raw)) return null
+  return { token: raw, entry: access.get(hashToken(raw)) || null }
+}
+function cleanText(value, max) {
+  return String(value ?? '').replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, max)
+}
+function sessionLinked(number) {
+  try {
+    const file = path.join(SUBS_DIR, String(number), 'creds.json')
+    if (!fs.existsSync(file)) return false
+    const creds = JSON.parse(fs.readFileSync(file, 'utf8'))
+    return creds?.registered === true
+  } catch {
+    return false
+  }
+}
+
+function stopSubBot(n){ try { subbots.detener(n) } catch {} }
 async function manejarRequest(req, res) {
   if (req.method === "OPTIONS") {
     res.writeHead(204, {
@@ -902,6 +2788,7 @@ async function manejarRequest(req, res) {
   if (pathname === "/api/status" && req.method === "GET") return apiStatus(req, res)
   if (pathname === "/api/feed" && req.method === "GET") return apiFeed(req, res)
   if (pathname === "/api/me" && req.method === "GET") return apiMe(req, res)
+  if (pathname === "/api/account") return handleAccount(req, res)
   if (pathname === "/api/pair" && req.method === "POST") return apiPair(req, res)
   if (pathname === "/api/recover/request" && req.method === "POST") return apiRecoverRequest(req, res)
   if (pathname === "/api/recover/verify" && req.method === "POST") return apiRecoverVerify(req, res)
