@@ -141,15 +141,19 @@ function leerBody(req) {
   })
 }
 
-function responder(res, status, obj) {
+function responder(res, status, obj, cookieToken) {
   const body = JSON.stringify(obj)
-  res.writeHead(status, {
+  const headers = {
     "Content-Type": "application/json; charset=utf-8",
     "Access-Control-Allow-Origin": "*",
     "Access-Control-Allow-Methods": "GET,POST,OPTIONS",
     "Access-Control-Allow-Headers": "Content-Type,x-panel-pass,x-subbot-token",
     "Cache-Control": "no-store"
-  })
+  }
+  if (cookieToken && /^[a-f0-9]{64}$/.test(String(cookieToken))) {
+    headers["Set-Cookie"] = `erza_acct=${cookieToken}; HttpOnly; Secure; SameSite=None; Path=/; Max-Age=${30 * 86400}`
+  }
+  res.writeHead(status, headers)
   res.end(body)
 }
 
@@ -212,9 +216,16 @@ function estadoEnVivo(numero) {
   return { existe: Boolean(entrada), conectado: Boolean(entrada?.conectado) }
 }
 
-// Devuelve el número dueño del token x-subbot-token (o "" si no es válido).
+// Lee el token de la cookie HttpOnly erza_acct (si existe).
+function leerCookieToken(req) {
+  const cookie = String(req.headers && req.headers.cookie || "")
+  const m = cookie.match(/(?:^|;\s*)erza_acct=([a-f0-9]{64})(?:;|$)/)
+  return m ? m[1] : ""
+}
+
+// Devuelve el número dueño del token (cookie HttpOnly, header o body).
 function numeroDeToken(req, body) {
-  const token = String((body && body.token) || req.headers["x-subbot-token"] || "").trim()
+  const token = String((body && body.token) || req.headers["x-subbot-token"] || leerCookieToken(req) || "").trim()
   if (!token) return ""
   try {
     return normalizarNumero(subbotPorTokenWeb(token))
@@ -360,6 +371,7 @@ async function apiFeed(req, res) {
 
 async function apiMe(req, res) {
   const admin = esAdmin(req, {})
+  const tokenParaCookie = String(req.headers["x-subbot-token"] || leerCookieToken(req) || "").trim()
   const numero = numeroDeToken(req, {})
   const vivo = numero ? estadoEnVivo(numero) : { existe: false, conectado: false }
   // autenticado = el token pertenece a un sub-bot registrado.
@@ -402,7 +414,7 @@ async function apiMe(req, res) {
       respuesta.subbots = []
     }
   }
-  responder(res, 200, respuesta)
+  responder(res, 200, respuesta, (numero && /^[a-f0-9]{64}$/.test(tokenParaCookie)) ? tokenParaCookie : null)
 }
 
 async function apiPair(req, res) {
@@ -433,13 +445,13 @@ async function apiPair(req, res) {
     // localStorage y con él se desbloquean comandos, grupos y su sesión.
     const webToken = asegurarTokenWeb(numero)
     if (resultado?.codigo) {
-      responder(res, 200, { ok: true, code: resultado.codigo, vence: resultado.vence, webToken })
+      responder(res, 200, { ok: true, code: resultado.codigo, vence: resultado.vence, webToken }, webToken)
     } else if (resultado?.yaVinculado) {
-      responder(res, 200, { ok: true, code: null, yaVinculado: true, webToken, mensaje: "El sub-bot ya estaba vinculado" })
+      responder(res, 200, { ok: true, code: null, yaVinculado: true, webToken, mensaje: "El sub-bot ya estaba vinculado" }, webToken)
     } else if (resultado?.qr) {
-      responder(res, 200, { ok: true, qr: resultado.qr, webToken })
+      responder(res, 200, { ok: true, qr: resultado.qr, webToken }, webToken)
     } else {
-      responder(res, 200, { ok: true, resultado, webToken })
+      responder(res, 200, { ok: true, resultado, webToken }, webToken)
     }
   } catch (error) {
     const mensaje = String(error?.message || error)
@@ -447,7 +459,7 @@ async function apiPair(req, res) {
     // panel se desbloquee en este navegador.
     if (mensaje.includes("YA_CONECTADO")) {
       const webToken = asegurarTokenWeb(numero)
-      responder(res, 200, { ok: true, code: null, yaVinculado: true, webToken, mensaje: "El sub-bot ya estaba vinculado" })
+      responder(res, 200, { ok: true, code: null, yaVinculado: true, webToken, mensaje: "El sub-bot ya estaba vinculado" }, webToken)
       return
     }
     responder(res, 400, { ok: false, error: mensaje })
@@ -526,7 +538,7 @@ async function apiRecoverVerify(req, res) {
       webToken,
       conectado: Boolean(vivo.conectado),
       numeroCensurado: mascararNumero(numero)
-    })
+    }, webToken)
   } catch (error) {
     console.error("[PANEL WEB] ruta fallo:", req.method, req.url, "->", String(error?.stack || error?.message || error))
     responder(res, 500, { ok: false, error: String(error?.message || error) })
@@ -1338,12 +1350,12 @@ function cabeceras() {
   return h;
 }
 function apiGet(ruta) {
-  return fetch(ruta, { headers: cabeceras() }).then(function (r) { return r.json(); });
+  return fetch(ruta, { headers: cabeceras(), credentials: 'include' }).then(function (r) { return r.json(); });
 }
 function apiPost(ruta, cuerpo) {
   var h = cabeceras();
   h['Content-Type'] = 'application/json';
-  return fetch(ruta, { method: 'POST', headers: h, body: JSON.stringify(cuerpo || {}) }).then(function (r) { return r.json(); });
+  return fetch(ruta, { method: 'POST', headers: h, body: JSON.stringify(cuerpo || {}), credentials: 'include' }).then(function (r) { return r.json(); });
 }
 function desbloqueado() { return Boolean(me.conectado || me.isAdminGlobal); }
 
@@ -1558,7 +1570,7 @@ function formatearUptimeSeg(s) {
 
 async function cargarStatus() {
   try {
-    var d = await fetch('/api/status').then(function (r) { return r.json(); });
+    var d = await fetch('/api/status', { credentials: 'include' }).then(function (r) { return r.json(); });
     document.getElementById('mBot').textContent = (d.botPrincipal === 'Online' ? 'Online 🟢' : 'Offline 🔴');
     document.getElementById('mSubs').textContent = d.totalSubbots + ' / ' + d.maxSubbots;
     document.getElementById('mUp').textContent = formatearUptimeSeg(d.uptimeSeg);
@@ -1953,7 +1965,7 @@ document.getElementById('adminOk').addEventListener('click', async function () {
   var h = { 'x-panel-pass': pass };
   if (TOKEN) h['x-subbot-token'] = TOKEN;
   try {
-    var d = await fetch('/api/me', { headers: h }).then(function (r) { return r.json(); });
+    var d = await fetch('/api/me', { headers: h, credentials: 'include' }).then(function (r) { return r.json(); });
     if (d && d.isAdminGlobal) {
       localStorage.setItem('panelPass', pass);
       localStorage.setItem('panelAdmin', '1');
