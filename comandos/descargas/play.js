@@ -4,8 +4,9 @@ import { panel } from "../../lib/handler.js"
 import { enviarPortada, captionFicha, removeFile } from "../../lib/legacy-bridge.js"
 import { seguirHasta } from "../../lib/tarea-larga.js"
 
-// El comando depende SOLO de la API Nexury (https://api.nexurywa.xyz):
-// ficha, portada y audio salen de esa API. No usa zeta-core ni scraping.
+// Comando unico para bajar audio de YouTube. Aliases: .play, .audio, .mp3,
+// .playaudio, .ytaudio, .song, .musica, .ytmp3, .yt.
+// Usa SOLO la API Nexury (https://api.nexurywa.xyz): ficha, portada y audio.
 const LIMITE_MEDIA = 20 * 1024 * 1024
 
 function explicarError(mensaje) {
@@ -97,7 +98,7 @@ async function bajarYEnviar(sock, m, consulta, ctx) {
 }
 
 export default {
-  command: ["play"],
+  command: ["play", "audio", "mp3", "playaudio", "ytaudio", "song", "musica", "ytmp3", "yt"],
   category: "descargas",
   group: false,
   admin: false,
