@@ -3,8 +3,8 @@ import { panel } from "../../lib/handler.js"
 import { enviarPortada, captionFicha, searchHistory } from "../../lib/legacy-bridge.js"
 import { seguirHasta } from "../../lib/tarea-larga.js"
 
-// El comando depende SOLO de la API Nexury (https://api.nexurywa.xyz):
-// ficha, portada y video salen de esa API. No usa zeta-core ni scraping.
+// Comando unico para bajar videos de YouTube. Aliases: .play2, .playvideo,
+// .video, .mp4, .ytmp4. Usa Nexury primero y planes de respaldo si falla.
 
 // Nombre del documento con el titulo real del video (en vez de "erzabot_video.mp4").
 // Se sacan los caracteres que Windows/WhatsApp no aceptan en nombres de archivo.
@@ -46,7 +46,16 @@ function explicarError(mensaje) {
   if (/subida a WhatsApp fallo/i.test(texto)) {
     return "✅ El video se descargó bien, pero WhatsApp cortó la subida.\n> Probá de nuevo: si sigue, revisá la conexión del servidor"
   }
-  return "❌ La API no pudo descargar ese video. Probá con otro"
+  if (/payment required|\b402\b|DEPLOYMENT_DISABLED/i.test(texto)) {
+    return "💳 La API de descargas (zeta-core) está caída: responde 402 (pago o límite de Vercel).\n> El dueño tiene que revisar la cuenta de Vercel de zeta-core y redeployar"
+  }
+  if (/YouTube bloqueó|LOGIN_REQUIRED|no dejo? bajar/i.test(texto)) {
+    return "🚫 YouTube no dejó bajar ese video desde el servidor.\n> Probá con otro video"
+  }
+  if (/no hay espacio|ENOSPC|no space left/i.test(texto)) {
+    return "💾 El servidor se quedó sin espacio libre para bajar y enviar ese video.\n> Probá de nuevo en un minuto"
+  }
+  return "❌ No se pudo descargar ese video. Probá con otro"
 }
 
 // Manda el video como video normal (se ve y suena en el chat). Si WhatsApp
@@ -93,6 +102,53 @@ const LIMITE_VIDEO_MB = 60
 // 20 minutos pesa unos 95 MB (entra comodo como documento).
 const DURACION_LARGA_SEG = 8 * 60
 
+// Plan de respaldo si Nexury falla: API vieja, descarga propia y yt-dlp.
+async function descargarDeRespaldo(consulta) {
+  let meta = null
+  try {
+    const { zetaCorePlayMeta } = await import("../../youtube.js")
+    meta = await zetaCorePlayMeta(consulta, "video")
+  } catch {}
+  let errorApi = null
+  let errorPropio = null
+  let errorLocal = null
+  try {
+    const { descargarYtCobalt } = await import("../../yt-cobalt.js")
+    const r = await descargarYtCobalt("video", consulta, `zenith_mp4_${Date.now()}`)
+    if (r?.file) return { archivo: r.file, meta }
+  } catch (e) {
+    errorApi = e
+    console.log(`[VIDEO] API vieja fallo: ${String(e?.message || e).slice(0, 140)}`)
+  }
+  try {
+    const { descargarPropio } = await import("../../lib/descarga-propia.js")
+    const { resolveVideo } = await import("../../youtube.js")
+    const idVideo = meta?.videoId || (await resolveVideo(consulta))
+    if (!idVideo) throw new Error("no encontre el ID del video")
+    const { archivo } = await descargarPropio(idVideo, "video")
+    return { archivo, meta }
+  } catch (e) {
+    errorPropio = e
+    console.log(`[VIDEO] descarga propia fallo: ${String(e?.message || e).slice(0, 140)}`)
+  }
+  try {
+    const { descargarVideoLocal } = await import("../../lib/descarga-larga.js")
+    const r = await descargarVideoLocal(consulta, {
+      videoId: meta?.videoId,
+      duracion: Number(meta?.duracion) || 0
+    })
+    if (r?.archivo) return { archivo: r.archivo, meta }
+  } catch (e) {
+    errorLocal = e
+    console.log(`[VIDEO] yt-dlp fallo: ${String(e?.message || e).slice(0, 140)}`)
+  }
+  const partes = []
+  if (errorApi) partes.push(`la API fallo: ${errorApi?.message || errorApi}`)
+  if (errorPropio) partes.push(`descarga propia fallo: ${errorPropio?.message || errorPropio}`)
+  if (errorLocal) partes.push(`yt-dlp fallo: ${errorLocal?.message || errorLocal}`)
+  throw new Error(partes.join(" y ") || "no se pudo descargar el video")
+}
+
 // Descarga y envia el video. Corre sola: si tarda mas que el corte del
 // manejador, sigue igual y avisa al chat cuando termina (bien o mal).
 async function bajarYEnviar(sock, m, consulta) {
@@ -102,10 +158,44 @@ async function bajarYEnviar(sock, m, consulta) {
     const { verificarVideo } = await import("../../lib/media-valida.js")
 
     // 1) Nexury: la misma respuesta trae la ficha y el enlace del CDN.
-    const { data, meta } = await nexuryYoutubeInfo(consulta, "video")
-    if (!meta.titulo && !meta.videoId && !meta.link) {
-      await m.reply(panel("SIN RESULTADOS", "> No encontré ese video, probá con otro nombre"))
-      return
+    let data = null
+    let meta = null
+    try {
+      const r = await nexuryYoutubeInfo(consulta, "video")
+      data = r.data
+      meta = r.meta
+    } catch (eNexury) {
+      console.log(`[VIDEO] Nexury fallo: ${String(eNexury?.message || eNexury).slice(0, 140)}`)
+    }
+
+    if (!meta) {
+      // Nexury no respondio: se prueba con los planes de respaldo.
+      const respaldo = await descargarDeRespaldo(consulta)
+      archivoLocal = await verificarVideo(respaldo.archivo)
+      meta = respaldo.meta || {}
+    } else {
+      if (!meta.titulo && !meta.videoId && !meta.link) {
+        await m.reply(panel("SIN RESULTADOS", "> No encontré ese video, probá con otro nombre"))
+        return
+      }
+
+      // 2) Video largo: se pide la misma version en 480p antes de bajar nada.
+      //    El 1080p de 20 minutos pesa ~735 MB (WhatsApp corta la subida).
+      const peso1080 = await nexuryPesoEnlace(data).catch(() => 0)
+      let dataDescarga = data
+      if (meta.duracion > DURACION_LARGA_SEG || peso1080 > 80 * 1024 * 1024) {
+        try {
+          const baja = await nexuryYoutubeInfo(meta.link || meta.videoId || consulta, "video", { calidad: "480p" })
+          dataDescarga = baja.data
+          console.log(`[VIDEO] video largo (${meta.duracion}s, ${Math.round(peso1080 / 1024 / 1024)} MB en 1080p): se baja en 480p`)
+        } catch (e) {
+          console.log(`[VIDEO] no se pudo pedir 480p: ${String(e?.message || e).slice(0, 140)}; sigo con el enlace original`)
+        }
+      }
+
+      // Baja el mp4 del CDN de Nexury y lo revisa antes de mandarlo.
+      const { archivo } = await nexuryYoutubeBajar(dataDescarga, "video")
+      archivoLocal = await verificarVideo(archivo)
     }
 
     // La ficha (canal, titulo, link, visitas, duracion) va SOLO en la portada.
@@ -114,24 +204,6 @@ async function bajarYEnviar(sock, m, consulta) {
     if (meta.videoId || meta.miniatura) {
       portadaEnviada = await enviarPortada(sock, m.chat, m.mensaje, meta, "video", ficha)
     }
-
-    // 2) Video largo: se pide la misma version en 480p antes de bajar nada.
-    //    El 1080p de 20 minutos pesa ~735 MB (WhatsApp corta la subida).
-    const peso1080 = await nexuryPesoEnlace(data).catch(() => 0)
-    let dataDescarga = data
-    if (meta.duracion > DURACION_LARGA_SEG || peso1080 > 80 * 1024 * 1024) {
-      try {
-        const baja = await nexuryYoutubeInfo(meta.link || meta.videoId || consulta, "video", { calidad: "480p" })
-        dataDescarga = baja.data
-        console.log(`[VIDEO] video largo (${meta.duracion}s, ${Math.round(peso1080 / 1024 / 1024)} MB en 1080p): se baja en 480p`)
-      } catch (e) {
-        console.log(`[VIDEO] no se pudo pedir 480p: ${String(e?.message || e).slice(0, 140)}; sigo con el enlace original`)
-      }
-    }
-
-    // Baja el mp4 del CDN de Nexury y lo revisa antes de mandarlo.
-    const { archivo } = await nexuryYoutubeBajar(dataDescarga, "video")
-    archivoLocal = await verificarVideo(archivo)
 
     // Si no se pudo mandar la portada, la info se manda como texto y el video va sin caption.
     if (!portadaEnviada && ficha) await m.reply(ficha)
@@ -174,7 +246,7 @@ async function bajarYEnviar(sock, m, consulta) {
 }
 
 export default {
-  command: ["play2"],
+  command: ["play2", "playvideo", "video", "mp4", "ytmp4"],
   category: "descargas",
   group: false,
   admin: false,
