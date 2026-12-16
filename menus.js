@@ -221,8 +221,7 @@ const menuCategories = {
         title: "🎬 YOUTUBE",
         items: [
           { cmd: "play", aliases: ["audio", "mp3", "playaudio", "ytaudio", "song", "musica"], desc: "audio de YouTube" },
-          { cmd: "play2", aliases: ["playvideo", "video"], desc: "video de YouTube" },
-          { cmd: "mp4", aliases: ["ytmp4"], desc: "video de YouTube en mp4" },
+          { cmd: "play2", aliases: ["playvideo", "video", "mp4", "ytmp4"], desc: "video de YouTube" },
           { cmd: "ytsearch", aliases: ["search"], desc: "buscar en YouTube" }
         ]
       },
