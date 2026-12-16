@@ -80,18 +80,25 @@ async function mandarDocumento(sock, m, media, nombreArchivo, existeArchivo) {
       return null
     } catch (e) {
       if (intento === 3 || (existeArchivo && !existeArchivo())) return e
-      await new Promise((r) => setTimeout(r, 4000 * intento))
+      await new Promise((r) => setTimeout(r, 6000 * intento))
     }
   }
   return null
 }
+
+// Limites de WhatsApp: como mensaje de video se corta cerca de 64 MB; como
+// documento aguanta hasta 2 GB. Todo lo que pase de 60 MB va como documento.
+const LIMITE_VIDEO_MB = 60
+// A partir de 8 minutos el 1080p pesa cientos de MB: se baja en 480p, que para
+// 20 minutos pesa unos 95 MB (entra comodo como documento).
+const DURACION_LARGA_SEG = 8 * 60
 
 // Descarga y envia el video. Corre sola: si tarda mas que el corte del
 // manejador, sigue igual y avisa al chat cuando termina (bien o mal).
 async function bajarYEnviar(sock, m, consulta) {
   let archivoLocal = null
   try {
-    const { nexuryYoutubeInfo, nexuryYoutubeBajar } = await import("../../lib/nexury.js")
+    const { nexuryYoutubeInfo, nexuryYoutubeBajar, nexuryPesoEnlace } = await import("../../lib/nexury.js")
     const { verificarVideo } = await import("../../lib/media-valida.js")
 
     // 1) Nexury: la misma respuesta trae la ficha y el enlace del CDN.
@@ -108,8 +115,22 @@ async function bajarYEnviar(sock, m, consulta) {
       portadaEnviada = await enviarPortada(sock, m.chat, m.mensaje, meta, "video", ficha)
     }
 
-    // 2) Baja el mp4 del CDN de Nexury y lo revisa antes de mandarlo.
-    const { archivo } = await nexuryYoutubeBajar(data, "video")
+    // 2) Video largo: se pide la misma version en 480p antes de bajar nada.
+    //    El 1080p de 20 minutos pesa ~735 MB (WhatsApp corta la subida).
+    const peso1080 = await nexuryPesoEnlace(data).catch(() => 0)
+    let dataDescarga = data
+    if (meta.duracion > DURACION_LARGA_SEG || peso1080 > 80 * 1024 * 1024) {
+      try {
+        const baja = await nexuryYoutubeInfo(meta.link || meta.videoId || consulta, "video", { calidad: "480p" })
+        dataDescarga = baja.data
+        console.log(`[VIDEO] video largo (${meta.duracion}s, ${Math.round(peso1080 / 1024 / 1024)} MB en 1080p): se baja en 480p`)
+      } catch (e) {
+        console.log(`[VIDEO] no se pudo pedir 480p: ${String(e?.message || e).slice(0, 140)}; sigo con el enlace original`)
+      }
+    }
+
+    // Baja el mp4 del CDN de Nexury y lo revisa antes de mandarlo.
+    const { archivo } = await nexuryYoutubeBajar(dataDescarga, "video")
     archivoLocal = await verificarVideo(archivo)
 
     // Si no se pudo mandar la portada, la info se manda como texto y el video va sin caption.
@@ -118,17 +139,22 @@ async function bajarYEnviar(sock, m, consulta) {
     const nombreArchivo = nombreDeArchivo(meta, "erzabot_video.mp4")
     const tamanoMB = Math.round((fs.statSync(archivoLocal).size || 0) / 1024 / 1024)
 
-    // El video se manda SIEMPRE como video (se ve y suena en el chat), aunque
-    // dure una hora o pese mucho. Nada de mandarlo como simple documento.
-    // Solo si WhatsApp rechaza la subida del video se manda como documento,
-    // como ultimo recurso, para que la descarga no se pierda.
+    // Los videos largos (o de mas de 60 MB) van directo como documento: como
+    // video normal WhatsApp corta la subida. Los cortos van como video y, si
+    // WhatsApp igual lo rechaza, se reintenta como documento.
+    const comoDocumento = meta.duracion > DURACION_LARGA_SEG || tamanoMB > LIMITE_VIDEO_MB
     const media = { url: archivoLocal }
     let errorSubida = null
     try {
-      errorSubida = await mandarVideo(sock, m, media)
-      if (errorSubida) {
-        console.log(`[VIDEO] video rechazado (${tamanoMB} MB), se manda como documento: ${String(errorSubida?.message || errorSubida).slice(0, 140)}`)
+      if (comoDocumento) {
+        console.log(`[VIDEO] video largo (${meta.duracion}s, ${tamanoMB} MB): se manda como documento`)
         errorSubida = await mandarDocumento(sock, m, media, nombreArchivo, () => fs.existsSync(archivoLocal))
+      } else {
+        errorSubida = await mandarVideo(sock, m, media)
+        if (errorSubida) {
+          console.log(`[VIDEO] video rechazado (${tamanoMB} MB), se manda como documento: ${String(errorSubida?.message || errorSubida).slice(0, 140)}`)
+          errorSubida = await mandarDocumento(sock, m, media, nombreArchivo, () => fs.existsSync(archivoLocal))
+        }
       }
     } finally {
       if (archivoLocal) {
