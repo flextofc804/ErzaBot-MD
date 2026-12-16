@@ -17,7 +17,7 @@ export const ERZA_CLAVE_MENU = "erza-2026"
 // Key de la API NEXURY (https://api.nexurywa.xyz) para .play, .play2 y .s2.
 // Si te dan otra key, cambiala aca. Tambien sirven la variable de entorno
 // NEXURY_API_KEY o el archivo nexury.txt en la raiz del bot.
-export const NEXURY_API_KEY = "nx-Lbc2w"
+export const NEXURY_API_KEY = "nx-CveTg"
 // lib/nexury.js lee la key de la variable de entorno: la copiamos al arrancar.
 if (NEXURY_API_KEY) process.env.NEXURY_API_KEY ||= NEXURY_API_KEY
 
