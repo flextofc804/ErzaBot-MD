@@ -4,8 +4,8 @@ import { panel } from "../../lib/handler.js"
 import { enviarPortada, captionFicha, removeFile } from "../../lib/legacy-bridge.js"
 import { seguirHasta } from "../../lib/tarea-larga.js"
 
-// El comando solo usa APIs (Nexury y zeta-core). No hace scraping, ni descarga
-// directa, ni yt-dlp: lo que pide la API es lo que se manda.
+// El comando depende SOLO de la API Nexury (https://api.nexurywa.xyz):
+// ficha, portada y audio salen de esa API. No usa zeta-core ni scraping.
 const LIMITE_MEDIA = 20 * 1024 * 1024
 
 function explicarError(mensaje) {
@@ -15,6 +15,9 @@ function explicarError(mensaje) {
   }
   if (/Nexury.*plan Free|PLAN_REQUERIDO/i.test(texto)) {
     return "💳 La key de Nexury no tiene las descargas habilitadas.\n> El dueño tiene que activar el plan que incluye descargas"
+  }
+  if (/anti-bot|verificaci[oó]n|no se pudo obtener/i.test(texto)) {
+    return "⚠️ YouTube bloqueó la descarga en este momento.\n> Probá de nuevo en unos minutos"
   }
   if (/enotfound|econnrefused|network|fetch failed|timeout|aborted/i.test(texto)) {
     return "🌐 La API no respondió. El servidor no tiene salida o tardó demasiado.\n> Probá de nuevo en unos minutos"
@@ -48,67 +51,27 @@ async function dejarAudio(archivo) {
 async function bajarYEnviar(sock, m, consulta, ctx) {
   let archivoLocal = null
   try {
-    const { zetaCorePlayMeta, zetaCorePlayDl } = await import("../../youtube.js")
-    const { bufferAArchivo, revisarAudioBuffer, verificarAudio } = await import("../../lib/media-valida.js")
-    const { nexuryYoutube } = await import("../../lib/nexury.js")
+    const { nexuryYoutubeInfo, nexuryYoutubeBajar } = await import("../../lib/nexury.js")
+    const { verificarAudio } = await import("../../lib/media-valida.js")
 
-    // La ficha sale de la API de siempre. Si esa API esta caida, no se rompe
-    // nada: el audio igual se pide por su nombre y Nexury devuelve el titulo.
-    let meta = null
-    try {
-      meta = await zetaCorePlayMeta(consulta, "audio")
-    } catch (e) {
-      console.log(`[PLAY] la API de la ficha fallo: ${String(e?.message || e).slice(0, 140)}`)
-    }
-    if (meta && !meta.videoId && !meta.link) {
+    // 1) Nexury: la misma respuesta trae la ficha y el enlace del CDN.
+    const { data, meta } = await nexuryYoutubeInfo(consulta, "audio")
+    if (!meta.titulo && !meta.videoId && !meta.link) {
       await m.reply(panel("SIN RESULTADOS", "> No encontré ese video, probá con otro nombre"))
       return
     }
 
     // La portada lleva la ficha completa del video; después va solo el audio.
-    if (meta) {
-      const ficha = captionFicha(meta, "audio")
-      let portadaEnviada = null
-      if (meta.videoId || meta.miniatura) {
-        portadaEnviada = await enviarPortada(sock, m.chat, m.mensaje, meta, "audio", ficha)
-      }
-      if (!portadaEnviada && ficha) await m.reply(ficha)
+    const ficha = captionFicha(meta, "audio")
+    let portadaEnviada = null
+    if (meta.videoId || meta.miniatura) {
+      portadaEnviada = await enviarPortada(sock, m.chat, m.mensaje, meta, "audio", ficha)
     }
+    if (!portadaEnviada && ficha) await m.reply(ficha)
 
-    const enlace = meta?.link || (meta?.videoId ? `https://www.youtube.com/watch?v=${meta.videoId}` : consulta)
-    let errorNexury = null
-    let errorApi = null
-
-    // 1) API Nexury: entrega el mp3 ya listo desde su CDN.
-    try {
-      const { archivo, titulo } = await nexuryYoutube(enlace, "audio")
-      archivoLocal = await verificarAudio(await dejarAudio(archivo))
-      if (!meta && titulo) await m.reply(`🎧 ${titulo}`)
-    } catch (e) {
-      errorNexury = e
-      archivoLocal = null
-      console.log(`[PLAY] Nexury fallo: ${String(e?.message || e).slice(0, 140)}`)
-    }
-
-    // 2) API zeta-core (la de siempre), solo si la primera fallo.
-    if (!archivoLocal && meta) {
-      try {
-        const buffer = await zetaCorePlayDl(meta, "audio")
-        revisarAudioBuffer(buffer)
-        archivoLocal = await verificarAudio(await dejarAudio(await bufferAArchivo(buffer, ".mp3")))
-      } catch (e) {
-        errorApi = e
-        archivoLocal = null
-        console.log(`[PLAY] la API de descarga fallo: ${String(e?.message || e).slice(0, 140)}`)
-      }
-    }
-
-    if (!archivoLocal) {
-      const partes = []
-      if (errorNexury) partes.push(`Nexury: ${errorNexury?.message || errorNexury}`)
-      if (errorApi) partes.push(`API: ${errorApi?.message || errorApi}`)
-      throw new Error(partes.join(" | ") || "la API no devolvio el audio")
-    }
+    // 2) Baja el mp3 del CDN de Nexury y lo revisa antes de mandarlo.
+    const { archivo } = await nexuryYoutubeBajar(data, "audio")
+    archivoLocal = await verificarAudio(await dejarAudio(archivo))
 
     const mimetype = mimetypeDe(archivoLocal)
     if (fs.statSync(archivoLocal).size > LIMITE_MEDIA) {
@@ -126,6 +89,7 @@ async function bajarYEnviar(sock, m, consulta, ctx) {
     }
     m.reaccionar(["✅", "🎶"]).catch(() => {})
   } catch (error) {
+    console.log(`[PLAY] fallo: ${String(error?.message || error).slice(0, 160)}`)
     await m.reply(panel("ERROR EN PLAY", explicarError(error?.message || error)))
   } finally {
     if (archivoLocal) removeFile(archivoLocal)
