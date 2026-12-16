@@ -75,6 +75,40 @@ async function metaTiktok(enlace) {
   return { meta: null, linkMuerto }
 }
 
+// Ficha y enlaces desde Nexury (la misma API que .play y .play2).
+async function metaTiktokNexury(enlace) {
+  try {
+    const { claveNexury } = await import("../../lib/nexury.js")
+    const clave = claveNexury()
+    if (!clave) return null
+    const r = await fetch(`https://api.nexurywa.xyz/api/tiktok?url=${encodeURIComponent(enlace)}&key=${encodeURIComponent(clave)}`, {
+      headers: { "X-API-Key": clave, Accept: "application/json", "User-Agent": "ErzaBot/1.0" },
+      signal: AbortSignal.timeout(60000)
+    })
+    const json = await r.json()
+    const d = json?.data || json
+    if (!d || typeof d !== "object" || json?.status === false) return null
+    const links = d.links || {}
+    const esUrl = (u) => typeof u === "string" && /^https?:\/\//.test(u)
+    const videos = [links.hd, links.sd, links.wm, d.video, d.play].filter(esUrl)
+    const imagenes = (Array.isArray(d.images) ? d.images : []).filter(esUrl)
+    if (!videos.length && !imagenes.length) return null
+    return {
+      creador: d.author?.username ? `@${String(d.author.username).replace(/^@/, "")}` : String(d.author?.nickname || ""),
+      titulo: String(d.title || "").trim(),
+      likes: Number(d.stats?.likes) || 0,
+      visitas: Number(d.stats?.views) || 0,
+      duracion: Number(d.duration) || 0,
+      link: String(d.url || enlace),
+      videos,
+      imagenes
+    }
+  } catch (e) {
+    console.log(`[TIKTOK] Nexury fallo: ${String(e?.message || e).slice(0, 120)}`)
+    return null
+  }
+}
+
 // Baja un enlace de TikTok (video o foto) y devuelve la ruta del archivo.
 async function descargarTiktok(url, extension, minimo) {
   const { default: axios } = await import("axios")
@@ -104,7 +138,7 @@ export default {
   admin: false,
   botAdmin: false,
   owner: false,
-  description: "Descarga videos o fotos de TikTok",
+  description: "Descarga videos o fotos de TikTok (Nexury)",
   async execute(sock, m, args, ctx) {
     const texto = String(args.join(" ") || "").trim()
     if (!texto) {
@@ -124,7 +158,13 @@ export default {
     try {
       await m.reply(panel("DESCARGANDO", "> ⏳ Bajando el contenido de TikTok..."))
 
-      const { meta, linkMuerto } = await metaTiktok(enlace)
+      let meta = await metaTiktokNexury(enlace)
+      let linkMuerto = false
+      if (!meta) {
+        const r = await metaTiktok(enlace)
+        meta = r.meta
+        linkMuerto = r.linkMuerto
+      }
       const ficha = (meta && captionFicha(meta, "tiktok")) || LEYENDA_TIKTOK
 
       const { zetaCoreTiktok, customApiInfo, customApiDownloadUrl } = await import("../../youtube.js")
@@ -159,6 +199,15 @@ export default {
           try {
             archivo = await zetaCoreTiktok(enlace, `zenith_tiktok_${Date.now()}`)
           } catch (error) {
+            archivo = null
+          }
+        }
+
+        if (!archivo) {
+          try {
+            const { nexuryVideoSocial } = await import("../../lib/nexury.js")
+            archivo = await nexuryVideoSocial(enlace)
+          } catch {
             archivo = null
           }
         }
