@@ -10,12 +10,18 @@ const LIMITE_DOCUMENTO = 1900 * 1024 * 1024
 
 function explicarError(mensaje) {
   const texto = String(mensaje || "")
-  if (/YouTube bloqueó|no dejo? bajar|LOGIN_REQUIRED/i.test(texto)) {
-    return "🚫 YouTube no dejó bajar ese video desde el servidor.\n> Probá con otro video"
+  if (/payment required|\b402\b|DEPLOYMENT_DISABLED/i.test(texto)) {
+    return "💳 La API de descargas (zeta-core) está caída: responde 402 (pago o límite de Vercel).\n> El dueño tiene que revisar la cuenta de Vercel de zeta-core y redeployar"
+  }
+  if (/Nexury.*plan Free|PLAN_REQUERIDO/i.test(texto)) {
+    return "💳 La key de Nexury no tiene las descargas habilitadas.\n> El dueño tiene que activar el plan que incluye descargas"
+  }
+  if (/falta la key de Nexury/i.test(texto)) {
+    return "🔑 Falta la key de Nexury en el servidor.\n> El dueño tiene que revisar NEXURY_API_KEY en config.js"
   }
   if (texto === "AGE_RESTRICTED") return "Ese video tiene restricción de edad, probá con otro video"
-  if (/payment required|\b402\b/i.test(texto)) {
-    return "💳 La API de descargas está cortada: responde 402 (pago o límite de Vercel).\n> El dueño tiene que revisar la cuenta de Vercel de zeta-core y redeployar"
+  if (/YouTube bloqueó|LOGIN_REQUIRED/i.test(texto) || (/no dejo? bajar/i.test(texto) && !/la API fallo/i.test(texto))) {
+    return "🚫 YouTube no dejó bajar ese video desde el servidor.\n> Probá con otro video"
   }
   if (texto.includes("Vercel bloqueó") || texto.includes("respondió HTML") || /HTTP 40[13]/.test(texto)) {
     return "⚠️ La API de descargas está bloqueando al bot.\n> Revisá en Vercel: Settings > Deployment Protection > Disabled > Redeploy"
@@ -53,21 +59,41 @@ async function descargarYEnviar(sock, m, consulta) {
   let descargado = null
   try {
     let meta = null
-    try {
-      const { zetaCorePlayMeta } = await import("../../youtube.js")
-      meta = await zetaCorePlayMeta(consulta, "video")
-    } catch {}
-
-    // 1) la API de siempre, 2) la descarga propia del bot, 3) yt-dlp.
     let resultado = null
+    let errorNexury = null
     let errorApi = null
     let errorPropio = null
     let errorLocal = null
+
+    // 0) Nexury: la misma API que usa .play2.
     try {
-      const { descargarYtCobalt } = await import("../../yt-cobalt.js")
-      resultado = await descargarYtCobalt("video", consulta, `zenith_mp4_${Date.now()}`)
+      const { nexuryYoutubeInfo, nexuryYoutubeBajar } = await import("../../lib/nexury.js")
+      const { data, meta: metaNexury } = await nexuryYoutubeInfo(consulta, "video")
+      if (metaNexury.titulo || metaNexury.videoId || metaNexury.link) {
+        meta = metaNexury
+        const { archivo: ruta } = await nexuryYoutubeBajar(data, "video")
+        resultado = { file: ruta, videoId: metaNexury.videoId || "", title: metaNexury.titulo || "", mimeType: "video/mp4" }
+      }
     } catch (e) {
-      errorApi = e
+      errorNexury = e
+      console.log(`[MP4] Nexury fallo: ${String(e?.message || e).slice(0, 140)}`)
+    }
+
+    if (!meta) {
+      try {
+        const { zetaCorePlayMeta } = await import("../../youtube.js")
+        meta = await zetaCorePlayMeta(consulta, "video")
+      } catch {}
+    }
+
+    // 1) la API de siempre, 2) la descarga propia del bot, 3) yt-dlp.
+    if (!resultado?.file) {
+      try {
+        const { descargarYtCobalt } = await import("../../yt-cobalt.js")
+        resultado = await descargarYtCobalt("video", consulta, `zenith_mp4_${Date.now()}`)
+      } catch (e) {
+        errorApi = e
+      }
     }
     if (!resultado?.file) {
       // Plan B sin API: descarga directa del propio bot (sin Chrome ni yt-dlp).
@@ -103,6 +129,7 @@ async function descargarYEnviar(sock, m, consulta) {
     }
     if (!resultado?.file) {
       const partes = []
+      if (errorNexury) partes.push(`Nexury fallo: ${errorNexury?.message || errorNexury}`)
       if (errorApi) partes.push(`la API fallo: ${errorApi?.message || errorApi}`)
       if (errorPropio) partes.push(`descarga propia fallo: ${errorPropio?.message || errorPropio}`)
       if (errorLocal) partes.push(`yt-dlp fallo: ${errorLocal?.message || errorLocal}`)
