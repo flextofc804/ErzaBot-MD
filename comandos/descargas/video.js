@@ -4,7 +4,7 @@ import { enviarPortada, captionFicha, searchHistory } from "../../lib/legacy-bri
 import { seguirHasta } from "../../lib/tarea-larga.js"
 
 // Comando unico para bajar videos de YouTube. Aliases: .play2, .playvideo,
-// .video, .mp4, .ytmp4. Usa Nexury primero y planes de respaldo si falla.
+// .video, .mp4, .ytmp4. Usa SOLO la API Nexury.
 
 // Nombre del documento con el titulo real del video (en vez de "erzabot_video.mp4").
 // Se sacan los caracteres que Windows/WhatsApp no aceptan en nombres de archivo.
@@ -28,16 +28,10 @@ function explicarError(mensaje) {
   if (/Nexury.*plan Free|PLAN_REQUERIDO/i.test(texto)) {
     return "💳 La key de Nexury no tiene las descargas habilitadas.\n> El dueño tiene que activar el plan que incluye descargas"
   }
-  if (/la API fallo|descarga propia fallo|yt-dlp fallo|zeta-core fallo/i.test(texto)) {
-    return "❌ Fallaron todas las vías de descarga ahora mismo.\n> Probá de nuevo en unos minutos"
-  }
   if (/IP_BLOQUEADA/i.test(texto)) {
     return "⚠️ YouTube bloqueó la IP del servidor un momento.\n> Probá de nuevo en 1 o 2 minutos"
   }
-  if (/Nexury.*(HTTP 40[13]|bloque|vac[ií]o|enlace|descarga)|no devolvi[oó] el enlace|bloqueado \(403\)/i.test(texto)) {
-    return "⚠️ La API no entregó el video (YouTube bloqueó el enlace).\n> Probá de nuevo en unos minutos"
-  }
-  if (/anti-bot|verificaci[oó]n|no se pudo obtener/i.test(texto)) {
+  if (/anti-bot|verificaci[oó]n|no se pudo obtener|bloque|403|inicia sesi[oó]n/i.test(texto)) {
     return "⚠️ YouTube bloqueó la descarga en este momento.\n> Probá de nuevo en unos minutos"
   }
   if (/no encontré|no encontre|sin resultados/i.test(texto)) {
@@ -47,7 +41,7 @@ function explicarError(mensaje) {
     return "⚠️ La API devolvió un archivo que no es un video.\n> Probá de nuevo o con otro video"
   }
   if (/enotfound|econnrefused|network|fetch failed|timeout|aborted/i.test(texto)) {
-    return "🌐 La API no respondió. El servidor no tiene salida o tardó demasiado.\n> Probá de nuevo en unos minutos"
+    return "🌐 La API no respondió. Probá de nuevo en unos minutos"
   }
   if (/pesa mas de 2 GB|2 GB/i.test(texto)) {
     return "📦 WhatsApp no acepta un archivo tan grande (2 GB).\n> Probá con un video más corto"
@@ -55,16 +49,10 @@ function explicarError(mensaje) {
   if (/subida a WhatsApp fallo/i.test(texto)) {
     return "✅ El video se descargó bien, pero WhatsApp cortó la subida.\n> Probá de nuevo: si sigue, revisá la conexión del servidor"
   }
-  if (/payment required|\b402\b|DEPLOYMENT_DISABLED/i.test(texto)) {
-    return "💳 La API de descargas (zeta-core) está caída: responde 402 (pago o límite de Vercel).\n> El dueño tiene que revisar la cuenta de Vercel de zeta-core y redeployar"
-  }
-  if (/YouTube bloqueó|LOGIN_REQUIRED|no dejo? bajar/i.test(texto)) {
-    return "🚫 YouTube no dejó bajar ese video desde el servidor.\n> Probá con otro video"
-  }
   if (/no hay espacio|ENOSPC|no space left/i.test(texto)) {
     return "💾 El servidor se quedó sin espacio libre para bajar y enviar ese video.\n> Probá de nuevo en un minuto"
   }
-  return "❌ No se pudo descargar ese video. Probá con otro"
+  return "❌ No se pudo descargar ese video. Probá de nuevo en unos minutos"
 }
 
 // Manda el video como video normal (se ve y suena en el chat). Si WhatsApp
@@ -111,73 +99,6 @@ const LIMITE_VIDEO_MB = 60
 // 20 minutos pesa unos 95 MB (entra comodo como documento).
 const DURACION_LARGA_SEG = 8 * 60
 
-function fichaMinima(videoId, titulo) {
-  const id = String(videoId || "").trim()
-  return {
-    titulo: String(titulo || ""),
-    videoId: id,
-    link: id ? `https://www.youtube.com/watch?v=${id}` : "",
-    miniatura: id ? `https://i.ytimg.com/vi/${id}/hqdefault.jpg` : ""
-  }
-}
-
-// Planes sin Nexury: descarga propia, zeta-core, API vieja y yt-dlp.
-async function descargarDeRespaldo(consulta) {
-  let idVideo = null
-  try {
-    const { resolveVideo } = await import("../../youtube.js")
-    idVideo = await resolveVideo(consulta)
-  } catch (e) {
-    console.log(`[VIDEO] no se pudo resolver el ID: ${String(e?.message || e).slice(0, 140)}`)
-  }
-
-  const errores = []
-  try {
-    const { descargarPropio } = await import("../../lib/descarga-propia.js")
-    if (!idVideo) throw new Error("no encontre el ID del video")
-    const { archivo, titulo } = await descargarPropio(idVideo, "video")
-    return { archivo, meta: fichaMinima(idVideo, titulo) }
-  } catch (e) {
-    errores.push(`descarga propia fallo: ${e?.message || e}`)
-    console.log(`[VIDEO] descarga propia fallo: ${String(e?.message || e).slice(0, 140)}`)
-  }
-
-  try {
-    const { zetaCorePlayMeta, zetaCorePlayDl } = await import("../../youtube.js")
-    const metaZeta = await zetaCorePlayMeta(consulta, "video")
-    if (!metaZeta?.titulo && !metaZeta?.videoId && !metaZeta?.descargaDirecta) {
-      throw new Error("no encontré ese video")
-    }
-    const archivo = await zetaCorePlayDl(metaZeta, "video")
-    return { archivo, meta: metaZeta }
-  } catch (e) {
-    errores.push(`zeta-core fallo: ${e?.message || e}`)
-    console.log(`[VIDEO] zeta-core fallo: ${String(e?.message || e).slice(0, 140)}`)
-  }
-
-  try {
-    const { descargarYtCobalt } = await import("../../yt-cobalt.js")
-    const r = await descargarYtCobalt("video", consulta, `zenith_mp4_${Date.now()}`)
-    if (r?.file) return { archivo: r.file, meta: fichaMinima(r.videoId || idVideo, r.title) }
-    errores.push("la API fallo: sin archivo")
-  } catch (e) {
-    errores.push(`la API fallo: ${e?.message || e}`)
-    console.log(`[VIDEO] API vieja fallo: ${String(e?.message || e).slice(0, 140)}`)
-  }
-
-  try {
-    const { descargarVideoLocal } = await import("../../lib/descarga-larga.js")
-    const r = await descargarVideoLocal(consulta, { videoId: idVideo || undefined, duracion: 0 })
-    if (r?.archivo) return { archivo: r.archivo, meta: fichaMinima(idVideo, r.titulo) }
-    errores.push("yt-dlp fallo: sin archivo")
-  } catch (e) {
-    errores.push(`yt-dlp fallo: ${e?.message || e}`)
-    console.log(`[VIDEO] yt-dlp fallo: ${String(e?.message || e).slice(0, 140)}`)
-  }
-
-  throw new Error(errores.join(" y ") || "no se pudo descargar el video")
-}
-
 // Baja el video por Nexury (ficha + enlace del CDN). Si el enlace del CDN
 // vencio o corto, se pide de nuevo una vez (enlace fresco) antes de fallar.
 async function bajarConNexury(consulta) {
@@ -188,11 +109,7 @@ async function bajarConNexury(consulta) {
     try {
       // 1) Nexury: la misma respuesta trae la ficha y el enlace del CDN.
       const { data, meta } = await nexuryYoutubeInfo(consulta, "video")
-      if (!meta.titulo && !meta.videoId && !meta.link) {
-        // Respuesta vacia: puede ser un bloqueo de YouTube, no un video
-        // inexistente. Se deja que prueben los planes de respaldo.
-        throw new Error("Nexury no devolvio ficha ni enlace del video")
-      }
+      if (!meta.titulo && !meta.videoId && !meta.link) throw new Error("no encontré ese video")
 
       // 2) Video largo: se pide la misma version en 480p antes de bajar nada.
       //    El 1080p de 20 minutos pesa ~735 MB (WhatsApp corta la subida).
@@ -214,6 +131,8 @@ async function bajarConNexury(consulta) {
     } catch (e) {
       ultimoError = e
       console.log(`[VIDEO] Nexury intento ${intento}/2 fallo: ${String(e?.message || e).slice(0, 140)}`)
+      // Si YouTube bloqueo a Nexury, no tiene sentido reintentar ya.
+      if (/anti-bot|verificaci[oó]n|IP_BLOQUEADA|plan Free|PLAN_REQUERIDO|falta la key/i.test(String(e?.message || e))) break
       if (intento < 2) await new Promise((r) => setTimeout(r, 2500))
     }
   }
@@ -225,42 +144,8 @@ async function bajarConNexury(consulta) {
 async function bajarYEnviar(sock, m, consulta) {
   let archivoLocal = null
   try {
-    const { verificarVideo } = await import("../../lib/media-valida.js")
-    let meta = null
-    let listo = false
-
-    // 1) Nexury primero. Si falla, se prueban los planes sin Nexury.
-    try {
-      const r = await bajarConNexury(consulta)
-      if (r.sinResultados) {
-        await m.reply(panel("SIN RESULTADOS", "> No encontré ese video, probá con otro nombre"))
-        return
-      }
-      archivoLocal = r.archivo
-      meta = r.meta || {}
-      listo = true
-    } catch (eNexury) {
-      console.log(`[VIDEO] Nexury no pudo: ${String(eNexury?.message || eNexury).slice(0, 140)}; paso a los planes sin Nexury`)
-    }
-
-    // 2) Planes sin Nexury: descarga propia, zeta-core, API vieja y yt-dlp.
-    //    Si todos fallan, se reintenta una vez la cadena completa.
-    if (!listo) {
-      let respaldo = null
-      let ultimoError = null
-      for (let intento = 1; intento <= 2 && !respaldo; intento++) {
-        try {
-          respaldo = await descargarDeRespaldo(consulta)
-        } catch (e) {
-          ultimoError = e
-          console.log(`[VIDEO] respaldo intento ${intento}/2 fallo: ${String(e?.message || e).slice(0, 140)}`)
-          if (intento < 2) await new Promise((r) => setTimeout(r, 4000))
-        }
-      }
-      if (!respaldo) throw ultimoError || new Error("no se pudo descargar el video")
-      archivoLocal = await verificarVideo(respaldo.archivo)
-      meta = respaldo.meta || {}
-    }
+    const { archivo, meta } = await bajarConNexury(consulta)
+    archivoLocal = archivo
 
     // La ficha (canal, titulo, link, visitas, duracion) va SOLO en la portada.
     const ficha = captionFicha(meta, "video")
