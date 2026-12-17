@@ -4,8 +4,7 @@ import { enviarPortada, captionFicha, searchHistory } from "../../lib/legacy-bri
 import { seguirHasta } from "../../lib/tarea-larga.js"
 
 // Comando unico para bajar videos de YouTube. Aliases: .play2, .playvideo,
-// .video, .mp4, .ytmp4. No depende de Nexury: usa descarga propia, API vieja
-// y yt-dlp. Nexury queda solo como ultimo recurso opcional.
+// .video, .mp4, .ytmp4. Usa Nexury primero y planes de respaldo si falla.
 
 // Nombre del documento con el titulo real del video (en vez de "erzabot_video.mp4").
 // Se sacan los caracteres que Windows/WhatsApp no aceptan en nombres de archivo.
@@ -210,33 +209,25 @@ async function bajarYEnviar(sock, m, consulta) {
     let meta = null
     let listo = false
 
-    // 1) Planes sin Nexury: descarga propia, API vieja y yt-dlp.
-    let errorRespaldo = null
+    // 1) Nexury primero. Si falla, se prueban los planes sin Nexury.
     try {
+      const r = await bajarConNexury(consulta)
+      if (r.sinResultados) {
+        await m.reply(panel("SIN RESULTADOS", "> No encontré ese video, probá con otro nombre"))
+        return
+      }
+      archivoLocal = r.archivo
+      meta = r.meta || {}
+      listo = true
+    } catch (eNexury) {
+      console.log(`[VIDEO] Nexury no pudo: ${String(eNexury?.message || eNexury).slice(0, 140)}; paso a los planes sin Nexury`)
+    }
+
+    // 2) Planes sin Nexury: descarga propia, API vieja y yt-dlp.
+    if (!listo) {
       const respaldo = await descargarDeRespaldo(consulta)
       archivoLocal = await verificarVideo(respaldo.archivo)
       meta = respaldo.meta || {}
-      listo = true
-    } catch (eRespaldo) {
-      errorRespaldo = eRespaldo
-      console.log(`[VIDEO] planes sin Nexury fallaron: ${String(eRespaldo?.message || eRespaldo).slice(0, 140)}; pruebo Nexury como ultimo recurso`)
-    }
-
-    // 2) Nexury solo como ultimo recurso opcional.
-    if (!listo) {
-      try {
-        const r = await bajarConNexury(consulta)
-        if (r.sinResultados) {
-          await m.reply(panel("SIN RESULTADOS", "> No encontré ese video, probá con otro nombre"))
-          return
-        }
-        archivoLocal = r.archivo
-        meta = r.meta || {}
-        listo = true
-      } catch (eNexury) {
-        console.log(`[VIDEO] Nexury no pudo: ${String(eNexury?.message || eNexury).slice(0, 140)}`)
-        throw errorRespaldo || eNexury
-      }
     }
 
     // La ficha (canal, titulo, link, visitas, duracion) va SOLO en la portada.
