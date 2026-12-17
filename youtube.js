@@ -711,7 +711,9 @@ async function scraperDownload(videoId, kind, prefix) {
 }
 
 function formatFor(kind) {
-  return kind === "audio" ? '-f "ba[ext=m4a]/ba/b"' : '-f "18/b[height<=480][ext=mp4]/b"'
+  return kind === "audio"
+    ? '-f "ba[ext=m4a]/ba/b"'
+    : '-f "bv*[height<=480][vcodec^=avc1]+ba[ext=m4a]/b[height<=480][ext=mp4]/b[height<=480]/b"'
 }
 
 function cookiesFlag() {
@@ -803,6 +805,9 @@ let jsRuntimeFlagPromise = null
 function jsRuntimeFlag(binary) {
   if (!jsRuntimeFlagPromise) {
     jsRuntimeFlagPromise = (async () => {
+      // Solo node sirve como runtime JS para yt-dlp (bun no lo es).
+      const base = path.basename(String(process.execPath || "")).toLowerCase()
+      if (!base.includes("node")) return ""
       const flag = `--js-runtimes "node:${process.execPath}"`
       try {
         await execAsync(`"${binary}" ${flag} --version`, { timeout: 30000 })
@@ -815,19 +820,28 @@ function jsRuntimeFlag(binary) {
   return jsRuntimeFlagPromise
 }
 
-async function ytDlpAttempt(binary, kind, videoId, filePrefix, output, cookies, ffmpegFlag, client) {
+async function ytDlpAttempt(binary, kind, videoId, filePrefix, output, cookies, ffmpegFlag, client, timeoutMs = 120000) {
   const parts = [`"${binary}"`, formatFor(kind)]
+  if (kind !== "audio") parts.push("--merge-output-format mp4")
   const jsFlag = await jsRuntimeFlag(binary)
   if (jsFlag) parts.push(jsFlag)
   if (client) parts.push(`--extractor-args "youtube:player_client=${client}"`)
   if (cookies) parts.push(cookies)
   if (ffmpegFlag) parts.push(ffmpegFlag)
-  parts.push("--no-playlist --no-progress --no-warnings --geo-bypass --no-mtime --retries 2 --fragment-retries 2 --socket-timeout 20 --concurrent-fragments 4")
+  parts.push("--no-playlist --no-progress --no-warnings --geo-bypass --no-mtime --retries 2 --fragment-retries 2 --socket-timeout 15 --concurrent-fragments 4")
   parts.push(`-o "${output}" "https://www.youtube.com/watch?v=${videoId}"`)
-  await execAsync(parts.join(" "), { timeout: 300000, maxBuffer: 1024 * 1024 * 16 })
+  try {
+    await execAsync(parts.join(" "), { timeout: timeoutMs, maxBuffer: 1024 * 1024 * 16 })
+  } catch (e) {
+    // yt-dlp puede cortar al final aunque el archivo ya quedo completo.
+    const hay = fs.existsSync(root)
+      ? fs.readdirSync(root).some((name) => name.startsWith(`${filePrefix}.`) && !name.endsWith(".part") && !name.endsWith(".ytdl"))
+      : false
+    if (!hay) throw e
+  }
   const nameMatch = fs
     .readdirSync(root)
-    .filter((name) => name.startsWith(`${filePrefix}.`))
+    .filter((name) => name.startsWith(`${filePrefix}.`) && !name.endsWith(".part") && !name.endsWith(".ytdl"))
     .sort((a, b) => fs.statSync(path.join(root, b)).mtimeMs - fs.statSync(path.join(root, a)).mtimeMs)
   if (nameMatch.length > 0) return path.join(root, nameMatch[0])
   return null
@@ -840,27 +854,21 @@ async function ytDlpDownload(videoId, kind, prefix) {
   const cookies = cookiesFlag()
   const ffmpeg = await ensureFfmpeg()
   const ffmpegFlag = ffmpeg && ffmpeg !== "ffmpeg" ? `--ffmpeg-location "${ffmpeg}"` : ""
-  const clients = ["android_vr", "ios", "tv"]
-  for (const client of clients) {
+  // Primero sin forzar cliente: yt-dlp elige el que YouTube no bloquea.
+  // Antes se forzaba android_vr/ios/tv y siempre daba 403.
+  const intentos = [
+    { client: null, timeoutMs: 90000 },
+    { client: "android_vr", timeoutMs: 45000 },
+    { client: "tv", timeoutMs: 45000 }
+  ]
+  for (const intento of intentos) {
     try {
-      const found = await ytDlpAttempt(binary, kind, videoId, prefix, output, cookies, ffmpegFlag, client)
-      if (found) return found
-    } catch {
-    }
-  }
-
-  const potReady = await setupPotProvider()
-  if (potReady) {
-    for (const client of ["web", "mweb"]) {
-      try {
-        const found = await ytDlpAttempt(binary, kind, videoId, prefix, output, cookies, ffmpegFlag, client)
-        if (found) {
-          log(`descarga OK con PO Token (cliente ${client})`)
-          return found
-        }
-      } catch {
+      const found = await ytDlpAttempt(binary, kind, videoId, prefix, output, cookies, ffmpegFlag, intento.client, intento.timeoutMs)
+      if (found) {
+        log(`descarga OK con yt-dlp (cliente ${intento.client || "automatico"})`)
+        return found
       }
-    }
+    } catch (e) {}
   }
 
   throw new Error("yt-dlp no pudo descargar (YouTube pidió verificación)")
@@ -1088,37 +1096,17 @@ async function descargarVideoLocalInterno(consulta, opciones = {}) {
     onProgreso: typeof opciones?.onProgreso === "function" ? opciones.onProgreso : null
   }
   let ultimoError = null
-  for (const cliente of ["android_vr", "ios", "tv"]) {
+  // Sin cliente forzado primero (yt-dlp elige el mejor); luego respaldos cortos.
+  for (const cliente of [null, "android_vr", "tv"]) {
     try {
       const r = await intentoLocal(binary, url, destino, { ...extras, cliente })
       const fin = resolverArchivoLocal(r.ruta, prefijo)
-      limpiarYtTmp(prefijo + ".tmp")
+      limpiarYtTmp(prefijo)
       return { ...fin, titulo: r.titulo || "" }
     } catch (e) {
       ultimoError = e
       limpiarYtTmp(prefijo)
     }
-  }
-  const pot = await setupPotProvider()
-  if (pot) {
-    for (const cliente of ["web", "mweb"]) {
-      try {
-        const r = await intentoLocal(binary, url, destino, { ...extras, cliente })
-        const fin = resolverArchivoLocal(r.ruta, prefijo)
-        return { ...fin, titulo: r.titulo || "" }
-      } catch (e) {
-        ultimoError = e
-        limpiarYtTmp(prefijo)
-      }
-    }
-  }
-  try {
-    const r = await intentoLocal(binary, url, destino, extras)
-    const fin = resolverArchivoLocal(r.ruta, prefijo)
-    return { ...fin, titulo: r.titulo || "" }
-  } catch (e) {
-    ultimoError = e
-    limpiarYtTmp(prefijo)
   }
   throw ultimoError || new Error("no se pudo descargar el video en el servidor")
 }
@@ -1818,7 +1806,7 @@ async function resolveVideo(input) {
   const scraped = await searchVideoId(raw)
   if (scraped) return scraped
 
-  const coreBusqueda = await zetaCoreJson("/ytsearch", new URLSearchParams({ query: raw, limit: "1" })).catch(() => null)
+  const coreBusqueda = await zetaCoreJson("/ytsearch", new URLSearchParams({ query: raw, limit: "1" }), 8000).catch(() => null)
   const coreUrl = String(coreBusqueda?.resultados?.[0]?.url || "")
   const coreId = coreUrl ? extractVideoId(coreUrl) : null
   if (coreId) return coreId
@@ -2244,6 +2232,83 @@ export async function zetaCorePlayDl(meta, kind) {
     }
   }
   throw ultimoError || new Error("fallo la descarga de ZETA-CORE")
+}
+
+// Descarga directa con yt-dlp en el servidor (audio o video <= 480p).
+// No usa APIs externas: asi .play y .play2 no esperan minutos a que
+// Nexury/zeta-core respondan o fallen.
+export async function descargarYoutubeLocal(consulta, tipo = "video", opciones = {}) {
+  const texto = String(consulta || "").trim()
+  if (!texto) throw new Error("no encontré ese video en YouTube")
+  const videoId = extractVideoId(texto) || (await resolveVideo(texto))
+  if (!videoId) throw new Error("no encontré ese video en YouTube")
+  const binary = await ensureYtDlp()
+  if (!binary) throw new Error("yt-dlp no esta disponible en el servidor")
+  const esAudio = tipo === "audio"
+  fs.mkdirSync(YT_TMP_DIR, { recursive: true })
+  limpiarViejosYtTmp()
+  const prefijo = `erza_rapido_${tipo}_${Date.now().toString(36)}`
+  const salida = path.join(YT_TMP_DIR, `${prefijo}.%(ext)s`)
+  const formatos = esAudio
+    ? ["ba[ext=m4a]/ba/b", "ba/b"]
+    : [
+        "bv*[height<=480][vcodec^=avc1]+ba[ext=m4a]/b[height<=480][ext=mp4]/b[height<=480]/b",
+        "bestvideo[height<=480][ext=mp4]+bestaudio[ext=m4a]/best[ext=mp4]/best"
+      ]
+  const cookiesPath = path.join(root, "cookies.txt")
+  const ffmpeg = await ensureFfmpeg()
+  const timeoutMs = Number(opciones?.timeoutMs) > 0 ? Number(opciones.timeoutMs) : esAudio ? 90000 : 180000
+  const intentar = async (formato, cliente) => {
+    const args = [
+      "-f", formato,
+      "--no-playlist", "--no-progress", "--no-warnings", "--geo-bypass", "--no-mtime",
+      "--retries", "2", "--fragment-retries", "2", "--socket-timeout", "15",
+      "--no-simulate",
+      "--print", "after_move:filepath",
+      "--print", "after_move:title"
+    ]
+    if (!esAudio) args.push("--merge-output-format", "mp4")
+    const base = path.basename(String(process.execPath || "")).toLowerCase()
+    if (base.includes("node")) args.push("--js-runtimes", `node:${process.execPath}`)
+    if (cliente) args.push("--extractor-args", `youtube:player_client=${cliente}`)
+    if (fs.existsSync(cookiesPath)) args.push("--cookies", cookiesPath)
+    if (ffmpeg && ffmpeg !== "ffmpeg") args.push("--ffmpeg-location", ffmpeg)
+    args.push("-o", salida, `https://www.youtube.com/watch?v=${videoId}`)
+    const lineaComando = [`"${binary}"`, ...args.map((a) => `"${String(a).replace(/"/g, '\\"')}"`)].join(" ")
+    const { stdout } = await execAsync(lineaComando, { timeout: timeoutMs, maxBuffer: 1024 * 1024 * 16 })
+    const lineas = String(stdout || "").split(/\r?\n/).map((l) => l.trim()).filter(Boolean)
+    let archivo = lineas.find((l) => fs.existsSync(l)) || null
+    const titulo = lineas.find((l) => l !== archivo && !fs.existsSync(l)) || ""
+    if (!archivo) {
+      const candidatos = fs
+        .readdirSync(YT_TMP_DIR)
+        .filter((n) => n.startsWith(prefijo) && !n.endsWith(".part") && !n.endsWith(".ytdl"))
+        .map((n) => path.join(YT_TMP_DIR, n))
+        .sort((a, b) => fs.statSync(b).mtimeMs - fs.statSync(a).mtimeMs)
+      archivo = candidatos[0] || null
+    }
+    if (!archivo || !fs.existsSync(archivo)) throw new Error("yt-dlp no dejo el archivo en disco")
+    return { archivo, titulo }
+  }
+  let ultimoError = null
+  const intentos = esAudio
+    ? [[formatos[0], null], [formatos[0], "android_vr"], [formatos[1], null]]
+    : [[formatos[0], null], [formatos[1], null], [formatos[0], "android_vr"]]
+  for (const [formato, cliente] of intentos) {
+    try {
+      const r = await intentar(formato, cliente)
+      log(`descarga rapida OK (${tipo}, cliente ${cliente || "automatico"})`)
+      return { archivo: r.archivo, titulo: r.titulo, tipo: esAudio ? "audio" : "video", videoId }
+    } catch (e) {
+      ultimoError = e
+      limpiarYtTmp(prefijo)
+    }
+  }
+  const detalle = String(ultimoError?.stderr || ultimoError?.message || ultimoError)
+    .split(/\r?\n/)
+    .filter((l) => /error/i.test(l))
+    .slice(-1)[0] || String(ultimoError?.message || ultimoError)
+  throw new Error(`YouTube bloqueó la descarga (${String(detalle).slice(0, 140)})`)
 }
 
 export {

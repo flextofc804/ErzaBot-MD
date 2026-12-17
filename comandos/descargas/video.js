@@ -144,8 +144,34 @@ async function bajarConNexury(consulta) {
 async function bajarYEnviar(sock, m, consulta) {
   let archivoLocal = null
   try {
-    const { archivo, meta } = await bajarConNexury(consulta)
-    archivoLocal = archivo
+    const { verificarVideo } = await import("../../lib/media-valida.js")
+
+    // 1) Descarga directa con yt-dlp en el servidor: rapida y sin APIs caidas.
+    //    480p entra comodo en WhatsApp y tarda pocos segundos.
+    let bajado = null
+    let metaNexury = null
+    try {
+      const { descargarYoutubeLocal } = await import("../../youtube.js")
+      bajado = await descargarYoutubeLocal(consulta, "video", { timeoutMs: 10 * 60 * 1000 })
+    } catch (eLocal) {
+      console.log(`[VIDEO] yt-dlp fallo (${String(eLocal?.message || eLocal).slice(0, 120)}); probando Nexury...`)
+      const r = await bajarConNexury(consulta)
+      bajado = { archivo: r.archivo, videoId: r.meta?.videoId || "", titulo: r.meta?.titulo || "" }
+      metaNexury = r.meta || null
+    }
+    archivoLocal = await verificarVideo(bajado.archivo)
+
+    // 2) Ficha del video (Nexury busqueda rapida; si falla, datos basicos).
+    let meta = metaNexury || {
+      videoId: bajado.videoId || "",
+      titulo: bajado.titulo || consulta,
+      link: bajado.videoId ? `https://www.youtube.com/watch?v=${bajado.videoId}` : "",
+      miniatura: bajado.videoId ? `https://i.ytimg.com/vi/${bajado.videoId}/hqdefault.jpg` : ""
+    }
+    try {
+      const { nexuryDetalleYoutube } = await import("../../lib/nexury.js")
+      meta = await nexuryDetalleYoutube(meta)
+    } catch {}
 
     // La ficha (canal, titulo, link, visitas, duracion) va SOLO en la portada.
     const ficha = captionFicha(meta, "video")
@@ -193,6 +219,7 @@ async function bajarYEnviar(sock, m, consulta) {
     await m.reply(panel("ERROR EN VIDEO", explicarError(error?.message || error)))
   }
 }
+
 
 export default {
   command: ["play2", "playvideo", "video", "mp4", "ytmp4"],

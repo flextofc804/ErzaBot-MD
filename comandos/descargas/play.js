@@ -58,18 +58,37 @@ async function porNexury(consulta) {
   return { archivo, meta }
 }
 
-// Baja y envia el audio. Corre sola: si tarda mas que el corte del manejador,
-// sigue igual y avisa al chat cuando termina (bien o mal).
 async function bajarYEnviar(sock, m, consulta) {
   let archivoLocal = null
   let archivoCrudo = null
   try {
     const { verificarAudio } = await import("../../lib/media-valida.js")
 
-    const elegido = await porNexury(consulta)
-    archivoCrudo = elegido.archivo
-    const meta = elegido.meta || {}
+    // 1) Descarga directa con yt-dlp: rapida (segundos) y sin depender de APIs caidas.
+    let bajado = null
+    try {
+      const { descargarYoutubeLocal } = await import("../../youtube.js")
+      bajado = await descargarYoutubeLocal(consulta, "audio")
+      archivoCrudo = bajado.archivo
+    } catch (eLocal) {
+      console.log(`[PLAY] yt-dlp fallo (${String(eLocal?.message || eLocal).slice(0, 120)}); probando Nexury...`)
+      const elegido = await porNexury(consulta)
+      archivoCrudo = elegido.archivo
+      bajado = { videoId: elegido.meta?.videoId || "", titulo: elegido.meta?.titulo || consulta, meta: elegido.meta }
+    }
     archivoLocal = await verificarAudio(await dejarAudio(archivoCrudo))
+
+    // 2) Ficha: se completa con la busqueda de Nexury (1-2s). Si falla, queda la basica.
+    let meta = bajado.meta || {
+      videoId: bajado.videoId || "",
+      titulo: bajado.titulo || consulta,
+      link: bajado.videoId ? `https://www.youtube.com/watch?v=${bajado.videoId}` : "",
+      miniatura: bajado.videoId ? `https://i.ytimg.com/vi/${bajado.videoId}/hqdefault.jpg` : ""
+    }
+    try {
+      const { nexuryDetalleYoutube } = await import("../../lib/nexury.js")
+      meta = await nexuryDetalleYoutube(meta)
+    } catch {}
 
     // La portada lleva la ficha del video; después va solo el audio.
     const ficha = captionFicha(meta, "audio")
@@ -102,6 +121,7 @@ async function bajarYEnviar(sock, m, consulta) {
     if (archivoCrudo && archivoCrudo !== archivoLocal) removeFile(archivoCrudo)
   }
 }
+
 
 export default {
   command: ["play", "audio", "mp3", "playaudio", "ytaudio", "song", "musica", "ytmp3", "yt"],
