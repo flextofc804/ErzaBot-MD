@@ -31,6 +31,12 @@ function explicarError(mensaje) {
   if (/anti-bot|verificaci[oó]n|no se pudo obtener/i.test(texto)) {
     return "⚠️ YouTube bloqueó la descarga en este momento.\n> Probá de nuevo en unos minutos"
   }
+  if (/Nexury.*(HTTP 40[13]|bloque|vac[ií]o|enlace|descarga)|no devolvi[oó] el enlace|bloqueado \(403\)/i.test(texto)) {
+    return "⚠️ La API no entregó el video (YouTube bloqueó el enlace).\n> Probá de nuevo en unos minutos"
+  }
+  if (/la API fallo|descarga propia fallo|yt-dlp fallo/i.test(texto)) {
+    return "❌ Fallaron todas las vías de descarga ahora mismo.\n> Probá de nuevo en unos minutos"
+  }
   if (/no encontré|no encontre|sin resultados/i.test(texto)) {
     return "🔎 No encontré ese video. Probá con otro nombre"
   }
@@ -149,35 +155,17 @@ async function descargarDeRespaldo(consulta) {
   throw new Error(partes.join(" y ") || "no se pudo descargar el video")
 }
 
-// Descarga y envia el video. Corre sola: si tarda mas que el corte del
-// manejador, sigue igual y avisa al chat cuando termina (bien o mal).
-async function bajarYEnviar(sock, m, consulta) {
-  let archivoLocal = null
-  try {
-    const { nexuryYoutubeInfo, nexuryYoutubeBajar, nexuryPesoEnlace } = await import("../../lib/nexury.js")
-    const { verificarVideo } = await import("../../lib/media-valida.js")
-
-    // 1) Nexury: la misma respuesta trae la ficha y el enlace del CDN.
-    let data = null
-    let meta = null
+// Baja el video por Nexury (ficha + enlace del CDN). Si el enlace del CDN
+// vencio o corto, se pide de nuevo una vez (enlace fresco) antes de fallar.
+async function bajarConNexury(consulta) {
+  const { nexuryYoutubeInfo, nexuryYoutubeBajar, nexuryPesoEnlace } = await import("../../lib/nexury.js")
+  const { verificarVideo } = await import("../../lib/media-valida.js")
+  let ultimoError = null
+  for (let intento = 1; intento <= 2; intento++) {
     try {
-      const r = await nexuryYoutubeInfo(consulta, "video")
-      data = r.data
-      meta = r.meta
-    } catch (eNexury) {
-      console.log(`[VIDEO] Nexury fallo: ${String(eNexury?.message || eNexury).slice(0, 140)}`)
-    }
-
-    if (!meta) {
-      // Nexury no respondio: se prueba con los planes de respaldo.
-      const respaldo = await descargarDeRespaldo(consulta)
-      archivoLocal = await verificarVideo(respaldo.archivo)
-      meta = respaldo.meta || {}
-    } else {
-      if (!meta.titulo && !meta.videoId && !meta.link) {
-        await m.reply(panel("SIN RESULTADOS", "> No encontré ese video, probá con otro nombre"))
-        return
-      }
+      // 1) Nexury: la misma respuesta trae la ficha y el enlace del CDN.
+      const { data, meta } = await nexuryYoutubeInfo(consulta, "video")
+      if (!meta.titulo && !meta.videoId && !meta.link) return { sinResultados: true }
 
       // 2) Video largo: se pide la misma version en 480p antes de bajar nada.
       //    El 1080p de 20 minutos pesa ~735 MB (WhatsApp corta la subida).
@@ -195,7 +183,44 @@ async function bajarYEnviar(sock, m, consulta) {
 
       // Baja el mp4 del CDN de Nexury y lo revisa antes de mandarlo.
       const { archivo } = await nexuryYoutubeBajar(dataDescarga, "video")
-      archivoLocal = await verificarVideo(archivo)
+      return { archivo: await verificarVideo(archivo), meta }
+    } catch (e) {
+      ultimoError = e
+      console.log(`[VIDEO] Nexury intento ${intento}/2 fallo: ${String(e?.message || e).slice(0, 140)}`)
+      if (intento < 2) await new Promise((r) => setTimeout(r, 2500))
+    }
+  }
+  throw ultimoError || new Error("Nexury no pudo con el video")
+}
+
+// Descarga y envia el video. Corre sola: si tarda mas que el corte del
+// manejador, sigue igual y avisa al chat cuando termina (bien o mal).
+async function bajarYEnviar(sock, m, consulta) {
+  let archivoLocal = null
+  try {
+    const { verificarVideo } = await import("../../lib/media-valida.js")
+    let meta = null
+    let listo = false
+
+    // 1) Nexury. Si la ficha vino pero la descarga fallo, tambien se prueba
+    //    con los planes de respaldo (antes fallaba directo).
+    try {
+      const r = await bajarConNexury(consulta)
+      if (r.sinResultados) {
+        await m.reply(panel("SIN RESULTADOS", "> No encontré ese video, probá con otro nombre"))
+        return
+      }
+      archivoLocal = r.archivo
+      meta = r.meta || {}
+      listo = true
+    } catch (eNexury) {
+      console.log(`[VIDEO] Nexury no pudo: ${String(eNexury?.message || eNexury).slice(0, 140)}; paso a los planes de respaldo`)
+    }
+
+    if (!listo) {
+      const respaldo = await descargarDeRespaldo(consulta)
+      archivoLocal = await verificarVideo(respaldo.archivo)
+      meta = respaldo.meta || {}
     }
 
     // La ficha (canal, titulo, link, visitas, duracion) va SOLO en la portada.
