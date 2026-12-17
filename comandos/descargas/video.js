@@ -92,12 +92,17 @@ const LIMITE_VIDEO_MB = 60
 
 async function bajarConZetaCore(consulta) {
   const { zetaCoreInfo, zetaCoreBajar } = await import("../../lib/zeta-core.js")
+  const { xcasperMeta, xcasperDescargar } = await import("../../lib/xcasper.js")
   const { verificarVideo } = await import("../../lib/media-valida.js")
   let ultimo = null
-  for (let i = 1; i <= 6; i++) {
+  let videoId = null
+
+  // Plan A: zeta-core.
+  for (let i = 1; i <= 2; i++) {
     try {
       const data = await zetaCoreInfo(consulta, "video")
       const { archivo } = await zetaCoreBajar(data, "video")
+      videoId = data?.videoId || videoId
       const meta = {
         videoId: data?.videoId || "",
         titulo: data?.titulo || consulta,
@@ -110,11 +115,64 @@ async function bajarConZetaCore(consulta) {
       return { archivo: await verificarVideo(archivo), meta }
     } catch (e) {
       ultimo = e
-      console.log(`[VIDEO] zeta-core intento ${i}/6 fallo: ${String(e?.message || e).slice(0, 120)}`)
-      if (i < 6) await new Promise((r) => setTimeout(r, i <= 2 ? 3000 : 8000))
+      console.log(`[VIDEO] zeta-core intento ${i}/2 fallo: ${String(e?.message || e).slice(0, 120)}`)
+      if (i < 2) await new Promise((r) => setTimeout(r, i === 1 ? 3000 : 6000))
     }
   }
-  throw ultimo || new Error("zeta-core no pudo descargar el video")
+
+  // Resolver el ID del video para los planes de respaldo.
+  if (!videoId) {
+    try {
+      const xm = await xcasperMeta(consulta)
+      if (xm?.videoId) videoId = xm.videoId
+    } catch (e) {
+      ultimo = ultimo || e
+    }
+  }
+  if (!videoId) {
+    const m = String(consulta).match(/(?:v=|youtu\.be\/|shorts\/|embed\/|live\/)([A-Za-z0-9_-]{11})/)
+    if (m) videoId = m[1]
+  }
+  if (!videoId) throw ultimo || new Error("no se pudo resolver el video")
+
+  // Plan B: xcasper (servicio gratuito, hasta 720p, fiable).
+  try {
+    const r = await xcasperDescargar(videoId, "video")
+    const meta = {
+      videoId,
+      titulo: r.titulo || consulta,
+      link: `https://www.youtube.com/watch?v=${videoId}`,
+      miniatura: `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`,
+      canal: "",
+      duracion: 0,
+      visitas: ""
+    }
+    return { archivo: await verificarVideo(r.archivo), meta }
+  } catch (e) {
+    ultimo = e
+    console.log(`[VIDEO] xcasper fallo: ${String(e?.message || e).slice(0, 120)}`)
+  }
+
+  // Plan C: yt-dlp local (si el binario esta disponible en el servidor).
+  try {
+    const { descargarYoutubeLocal } = await import("../../youtube.js")
+    const r = await descargarYoutubeLocal(consulta, "video")
+    const meta = {
+      videoId: videoId || "",
+      titulo: r.titulo || consulta,
+      link: videoId ? `https://www.youtube.com/watch?v=${videoId}` : "",
+      miniatura: videoId ? `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg` : "",
+      canal: "",
+      duracion: 0,
+      visitas: ""
+    }
+    return { archivo: await verificarVideo(r.archivo), meta }
+  } catch (e) {
+    ultimo = e
+    console.log(`[VIDEO] yt-dlp local fallo: ${String(e?.message || e).slice(0, 120)}`)
+  }
+
+  throw ultimo || new Error("no se pudo descargar el video")
 }
 
 // Descarga y envia el video. Corre sola: si tarda mas que el corte del
