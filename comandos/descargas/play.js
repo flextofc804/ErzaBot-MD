@@ -6,7 +6,8 @@ import { seguirHasta } from "../../lib/tarea-larga.js"
 
 // Comando unico para bajar audio de YouTube. Aliases: .play, .audio, .mp3,
 // .playaudio, .ytaudio, .song, .musica, .ytmp3, .yt.
-// Usa SOLO la API Nexury (https://api.nexurywa.xyz): ficha, portada y audio.
+// No depende de Nexury: prueba descarga propia, zeta-core y la API vieja.
+// Nexury queda solo como ultimo recurso opcional.
 const LIMITE_MEDIA = 20 * 1024 * 1024
 
 function explicarError(mensaje) {
@@ -29,6 +30,9 @@ function explicarError(mensaje) {
   if (/no es audio|no es un archivo valido|vino vacio|no es valido|texto en lugar/i.test(texto)) {
     return "⚠️ La API devolvió un archivo que no es audio.\n> Probá de nuevo o con otra canción"
   }
+  if (/descarga propia|zeta-core|api vieja|yt-dlp|nexury|sin archivo/i.test(texto)) {
+    return "❌ No se pudo descargar ese audio por ninguna vía.\n> Probá con otra canción en unos minutos"
+  }
   return "❌ La API no pudo descargar ese audio.\n> Probá con otra canción en unos minutos"
 }
 
@@ -47,32 +51,100 @@ async function dejarAudio(archivo) {
   return await dejarSoloAudio(archivo).catch(() => archivo)
 }
 
+// --- Vias de descarga (ninguna depende de Nexury) ---
+
+async function porDescargaPropia(consulta) {
+  const { resolveVideo } = await import("../../youtube.js")
+  const { descargarPropio } = await import("../../lib/descarga-propia.js")
+  const id = await resolveVideo(consulta)
+  if (!id) throw new Error("no encontré ese audio")
+  const r = await descargarPropio(id, "audio")
+  return {
+    archivo: r.archivo,
+    meta: {
+      titulo: r.titulo || "",
+      videoId: id,
+      link: `https://www.youtube.com/watch?v=${id}`,
+      miniatura: `https://i.ytimg.com/vi/${id}/hqdefault.jpg`
+    }
+  }
+}
+
+async function porZetaCore(consulta) {
+  const { zetaCorePlayMeta, zetaCorePlayDl } = await import("../../youtube.js")
+  const meta = await zetaCorePlayMeta(consulta, "audio")
+  if (!meta?.titulo && !meta?.videoId && !meta?.descargaDirecta) throw new Error("no encontré ese audio")
+  const archivo = await zetaCorePlayDl(meta, "audio")
+  return { archivo, meta }
+}
+
+async function porApiVieja(consulta) {
+  const { descargarYtCobalt } = await import("../../yt-cobalt.js")
+  const r = await descargarYtCobalt("audio", consulta, `erza_audio_${Date.now()}`)
+  if (!r?.file) throw new Error("la API vieja no devolvió archivo")
+  const id = r.videoId || ""
+  return {
+    archivo: r.file,
+    meta: {
+      titulo: r.title || "",
+      videoId: id,
+      link: id ? `https://www.youtube.com/watch?v=${id}` : "",
+      miniatura: id ? `https://i.ytimg.com/vi/${id}/hqdefault.jpg` : ""
+    }
+  }
+}
+
+async function porNexury(consulta) {
+  const { nexuryYoutubeInfo, nexuryYoutubeBajar } = await import("../../lib/nexury.js")
+  const { data, meta } = await nexuryYoutubeInfo(consulta, "audio")
+  if (!meta.titulo && !meta.videoId && !meta.link) throw new Error("no encontré ese audio")
+  const { archivo } = await nexuryYoutubeBajar(data, "audio")
+  return { archivo, meta }
+}
+
 // Baja y envia el audio. Corre sola: si tarda mas que el corte del manejador,
 // sigue igual y avisa al chat cuando termina (bien o mal).
 async function bajarYEnviar(sock, m, consulta, ctx) {
   let archivoLocal = null
+  let archivoCrudo = null
   try {
-    const { nexuryYoutubeInfo, nexuryYoutubeBajar } = await import("../../lib/nexury.js")
     const { verificarAudio } = await import("../../lib/media-valida.js")
 
-    // 1) Nexury: la misma respuesta trae la ficha y el enlace del CDN.
-    const { data, meta } = await nexuryYoutubeInfo(consulta, "audio")
-    if (!meta.titulo && !meta.videoId && !meta.link) {
-      await m.reply(panel("SIN RESULTADOS", "> No encontré ese video, probá con otro nombre"))
-      return
+    // Se prueban las vias en orden hasta que una baje el audio.
+    const planes = [
+      ["descarga propia", porDescargaPropia],
+      ["zeta-core", porZetaCore],
+      ["api vieja", porApiVieja],
+      ["nexury", porNexury]
+    ]
+    let elegido = null
+    const errores = []
+    for (const [nombre, fn] of planes) {
+      try {
+        const r = await fn(consulta)
+        if (r?.archivo) {
+          elegido = r
+          break
+        }
+        errores.push(`${nombre}: sin archivo`)
+      } catch (e) {
+        errores.push(`${nombre}: ${String(e?.message || e).slice(0, 120)}`)
+        console.log(`[PLAY] ${nombre} falló: ${String(e?.message || e).slice(0, 140)}`)
+      }
     }
+    if (!elegido) throw new Error(errores.join(" | ") || "no se pudo descargar el audio")
 
-    // La portada lleva la ficha completa del video; después va solo el audio.
+    archivoCrudo = elegido.archivo
+    const meta = elegido.meta || {}
+    archivoLocal = await verificarAudio(await dejarAudio(archivoCrudo))
+
+    // La portada lleva la ficha del video; después va solo el audio.
     const ficha = captionFicha(meta, "audio")
     let portadaEnviada = null
     if (meta.videoId || meta.miniatura) {
       portadaEnviada = await enviarPortada(sock, m.chat, m.mensaje, meta, "audio", ficha)
     }
     if (!portadaEnviada && ficha) await m.reply(ficha)
-
-    // 2) Baja el mp3 del CDN de Nexury y lo revisa antes de mandarlo.
-    const { archivo } = await nexuryYoutubeBajar(data, "audio")
-    archivoLocal = await verificarAudio(await dejarAudio(archivo))
 
     const mimetype = mimetypeDe(archivoLocal)
     if (fs.statSync(archivoLocal).size > LIMITE_MEDIA) {
@@ -94,6 +166,7 @@ async function bajarYEnviar(sock, m, consulta, ctx) {
     await m.reply(panel("ERROR EN PLAY", explicarError(error?.message || error)))
   } finally {
     if (archivoLocal) removeFile(archivoLocal)
+    if (archivoCrudo && archivoCrudo !== archivoLocal) removeFile(archivoCrudo)
   }
 }
 
