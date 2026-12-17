@@ -28,14 +28,17 @@ function explicarError(mensaje) {
   if (/Nexury.*plan Free|PLAN_REQUERIDO/i.test(texto)) {
     return "💳 La key de Nexury no tiene las descargas habilitadas.\n> El dueño tiene que activar el plan que incluye descargas"
   }
-  if (/anti-bot|verificaci[oó]n|no se pudo obtener/i.test(texto)) {
-    return "⚠️ YouTube bloqueó la descarga en este momento.\n> Probá de nuevo en unos minutos"
+  if (/la API fallo|descarga propia fallo|yt-dlp fallo|zeta-core fallo/i.test(texto)) {
+    return "❌ Fallaron todas las vías de descarga ahora mismo.\n> Probá de nuevo en unos minutos"
+  }
+  if (/IP_BLOQUEADA/i.test(texto)) {
+    return "⚠️ YouTube bloqueó la IP del servidor un momento.\n> Probá de nuevo en 1 o 2 minutos"
   }
   if (/Nexury.*(HTTP 40[13]|bloque|vac[ií]o|enlace|descarga)|no devolvi[oó] el enlace|bloqueado \(403\)/i.test(texto)) {
     return "⚠️ La API no entregó el video (YouTube bloqueó el enlace).\n> Probá de nuevo en unos minutos"
   }
-  if (/la API fallo|descarga propia fallo|yt-dlp fallo/i.test(texto)) {
-    return "❌ Fallaron todas las vías de descarga ahora mismo.\n> Probá de nuevo en unos minutos"
+  if (/anti-bot|verificaci[oó]n|no se pudo obtener/i.test(texto)) {
+    return "⚠️ YouTube bloqueó la descarga en este momento.\n> Probá de nuevo en unos minutos"
   }
   if (/no encontré|no encontre|sin resultados/i.test(texto)) {
     return "🔎 No encontré ese video. Probá con otro nombre"
@@ -118,7 +121,7 @@ function fichaMinima(videoId, titulo) {
   }
 }
 
-// Planes sin Nexury: descarga propia, API vieja (zeta-core) y yt-dlp.
+// Planes sin Nexury: descarga propia, zeta-core, API vieja y yt-dlp.
 async function descargarDeRespaldo(consulta) {
   let idVideo = null
   try {
@@ -137,6 +140,19 @@ async function descargarDeRespaldo(consulta) {
   } catch (e) {
     errores.push(`descarga propia fallo: ${e?.message || e}`)
     console.log(`[VIDEO] descarga propia fallo: ${String(e?.message || e).slice(0, 140)}`)
+  }
+
+  try {
+    const { zetaCorePlayMeta, zetaCorePlayDl } = await import("../../youtube.js")
+    const metaZeta = await zetaCorePlayMeta(consulta, "video")
+    if (!metaZeta?.titulo && !metaZeta?.videoId && !metaZeta?.descargaDirecta) {
+      throw new Error("no encontré ese video")
+    }
+    const archivo = await zetaCorePlayDl(metaZeta, "video")
+    return { archivo, meta: metaZeta }
+  } catch (e) {
+    errores.push(`zeta-core fallo: ${e?.message || e}`)
+    console.log(`[VIDEO] zeta-core fallo: ${String(e?.message || e).slice(0, 140)}`)
   }
 
   try {
@@ -172,7 +188,11 @@ async function bajarConNexury(consulta) {
     try {
       // 1) Nexury: la misma respuesta trae la ficha y el enlace del CDN.
       const { data, meta } = await nexuryYoutubeInfo(consulta, "video")
-      if (!meta.titulo && !meta.videoId && !meta.link) return { sinResultados: true }
+      if (!meta.titulo && !meta.videoId && !meta.link) {
+        // Respuesta vacia: puede ser un bloqueo de YouTube, no un video
+        // inexistente. Se deja que prueben los planes de respaldo.
+        throw new Error("Nexury no devolvio ficha ni enlace del video")
+      }
 
       // 2) Video largo: se pide la misma version en 480p antes de bajar nada.
       //    El 1080p de 20 minutos pesa ~735 MB (WhatsApp corta la subida).
@@ -223,9 +243,21 @@ async function bajarYEnviar(sock, m, consulta) {
       console.log(`[VIDEO] Nexury no pudo: ${String(eNexury?.message || eNexury).slice(0, 140)}; paso a los planes sin Nexury`)
     }
 
-    // 2) Planes sin Nexury: descarga propia, API vieja y yt-dlp.
+    // 2) Planes sin Nexury: descarga propia, zeta-core, API vieja y yt-dlp.
+    //    Si todos fallan, se reintenta una vez la cadena completa.
     if (!listo) {
-      const respaldo = await descargarDeRespaldo(consulta)
+      let respaldo = null
+      let ultimoError = null
+      for (let intento = 1; intento <= 2 && !respaldo; intento++) {
+        try {
+          respaldo = await descargarDeRespaldo(consulta)
+        } catch (e) {
+          ultimoError = e
+          console.log(`[VIDEO] respaldo intento ${intento}/2 fallo: ${String(e?.message || e).slice(0, 140)}`)
+          if (intento < 2) await new Promise((r) => setTimeout(r, 4000))
+        }
+      }
+      if (!respaldo) throw ultimoError || new Error("no se pudo descargar el video")
       archivoLocal = await verificarVideo(respaldo.archivo)
       meta = respaldo.meta || {}
     }
