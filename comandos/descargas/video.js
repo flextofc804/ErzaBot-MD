@@ -93,18 +93,28 @@ const LIMITE_VIDEO_MB = 60
 async function bajarConZetaCore(consulta) {
   const { zetaCoreInfo, zetaCoreBajar } = await import("../../lib/zeta-core.js")
   const { verificarVideo } = await import("../../lib/media-valida.js")
-  const data = await zetaCoreInfo(consulta, "video")
-  const { archivo } = await zetaCoreBajar(data, "video")
-  const meta = {
-    videoId: data?.videoId || "",
-    titulo: data?.titulo || consulta,
-    link: data?.videoId ? `https://www.youtube.com/watch?v=${data.videoId}` : "",
-    miniatura: data?.videoId ? `https://i.ytimg.com/vi/${data.videoId}/hqdefault.jpg` : "",
-    canal: data?.canal || "",
-    duracion: data?.duracion_segundos ? data.duracion_segundos : 0,
-    visitas: data?.visitas ? String(data.visitas) : ""
+  let ultimo = null
+  for (let i = 1; i <= 6; i++) {
+    try {
+      const data = await zetaCoreInfo(consulta, "video")
+      const { archivo } = await zetaCoreBajar(data, "video")
+      const meta = {
+        videoId: data?.videoId || "",
+        titulo: data?.titulo || consulta,
+        link: data?.videoId ? `https://www.youtube.com/watch?v=${data.videoId}` : "",
+        miniatura: data?.videoId ? `https://i.ytimg.com/vi/${data.videoId}/hqdefault.jpg` : "",
+        canal: data?.canal || "",
+        duracion: data?.duracion_segundos ? data.duracion_segundos : 0,
+        visitas: data?.visitas ? String(data.visitas) : ""
+      }
+      return { archivo: await verificarVideo(archivo), meta }
+    } catch (e) {
+      ultimo = e
+      console.log(`[VIDEO] zeta-core intento ${i}/6 fallo: ${String(e?.message || e).slice(0, 120)}`)
+      if (i < 6) await new Promise((r) => setTimeout(r, i <= 2 ? 3000 : 8000))
+    }
   }
-  return { archivo: await verificarVideo(archivo), meta }
+  throw ultimo || new Error("zeta-core no pudo descargar el video")
 }
 
 // Descarga y envia el video. Corre sola: si tarda mas que el corte del

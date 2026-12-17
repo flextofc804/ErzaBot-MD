@@ -46,18 +46,28 @@ async function dejarAudio(archivo) {
 
 async function porZetaCore(consulta) {
   const { zetaCoreInfo, zetaCoreBajar } = await import("../../lib/zeta-core.js")
-  const data = await zetaCoreInfo(consulta, "audio")
-  const { archivo } = await zetaCoreBajar(data, "audio")
-  const meta = {
-    videoId: data?.videoId || "",
-    titulo: data?.titulo || consulta,
-    link: data?.videoId ? `https://www.youtube.com/watch?v=${data.videoId}` : "",
-    miniatura: data?.videoId ? `https://i.ytimg.com/vi/${data.videoId}/hqdefault.jpg` : "",
-    canal: data?.canal || "",
-    duracion: data?.duracion_segundos ? `${Math.floor(data.duracion_segundos / 60)} min ${data.duracion_segundos % 60} s` : "",
-    visitas: data?.visitas ? String(data.visitas) : ""
+  let ultimo = null
+  for (let i = 1; i <= 4; i++) {
+    try {
+      const data = await zetaCoreInfo(consulta, "audio")
+      const { archivo } = await zetaCoreBajar(data, "audio")
+      const meta = {
+        videoId: data?.videoId || "",
+        titulo: data?.titulo || consulta,
+        link: data?.videoId ? `https://www.youtube.com/watch?v=${data.videoId}` : "",
+        miniatura: data?.videoId ? `https://i.ytimg.com/vi/${data.videoId}/hqdefault.jpg` : "",
+        canal: data?.canal || "",
+        duracion: data?.duracion_segundos ? `${Math.floor(data.duracion_segundos / 60)} min ${data.duracion_segundos % 60} s` : "",
+        visitas: data?.visitas ? String(data.visitas) : ""
+      }
+      return { archivo, meta }
+    } catch (e) {
+      ultimo = e
+      console.log(`[PLAY] zeta-core intento ${i}/4 fallo: ${String(e?.message || e).slice(0, 120)}`)
+      if (i < 4) await new Promise((r) => setTimeout(r, i === 1 ? 3000 : 8000))
+    }
   }
-  return { archivo, meta }
+  throw ultimo || new Error("zeta-core no pudo descargar el audio")
 }
 
 
