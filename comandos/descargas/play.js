@@ -57,6 +57,22 @@ async function porNexury(consulta) {
   const { archivo } = await nexuryYoutubeBajar(data, "audio")
   return { archivo, meta }
 }
+async function porZetaCore(consulta) {
+  const { zetaCoreInfo, zetaCoreBajar } = await import("../../lib/zeta-core.js")
+  const data = await zetaCoreInfo(consulta, "audio")
+  const { archivo } = await zetaCoreBajar(data, "audio")
+  const meta = {
+    videoId: data?.videoId || "",
+    titulo: data?.titulo || consulta,
+    link: data?.videoId ? `https://www.youtube.com/watch?v=${data.videoId}` : "",
+    miniatura: data?.videoId ? `https://i.ytimg.com/vi/${data.videoId}/hqdefault.jpg` : "",
+    canal: data?.canal || "",
+    duracion: data?.duracion_segundos ? `${Math.floor(data.duracion_segundos / 60)} min ${data.duracion_segundos % 60} s` : "",
+    visitas: data?.visitas ? String(data.visitas) : ""
+  }
+  return { archivo, meta }
+}
+
 
 async function bajarYEnviar(sock, m, consulta) {
   let archivoLocal = null
@@ -64,9 +80,15 @@ async function bajarYEnviar(sock, m, consulta) {
   try {
     const { verificarAudio } = await import("../../lib/media-valida.js")
 
-    // Descarga por Nexury (unica via: todo depende de esa API).
+    // Descarga: Nexury primero; si falla, respaldo zeta-core.
     let bajado = null
-    const elegido = await porNexury(consulta)
+    let elegido = null
+    try {
+      elegido = await porNexury(consulta)
+    } catch (eNex) {
+      console.log(`[PLAY] Nexury fallo (${String(eNex?.message || eNex).slice(0, 80)}); probando zeta-core...`)
+      elegido = await porZetaCore(consulta)
+    }
     archivoCrudo = elegido.archivo
     bajado = { videoId: elegido.meta?.videoId || "", titulo: elegido.meta?.titulo || consulta, meta: elegido.meta }
     archivoLocal = await verificarAudio(await dejarAudio(archivoCrudo))

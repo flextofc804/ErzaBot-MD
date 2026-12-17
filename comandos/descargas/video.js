@@ -139,6 +139,23 @@ async function bajarConNexury(consulta) {
   throw ultimoError || new Error("Nexury no pudo con el video")
 }
 
+async function bajarConZetaCore(consulta) {
+  const { zetaCoreInfo, zetaCoreBajar } = await import("../../lib/zeta-core.js")
+  const { verificarVideo } = await import("../../lib/media-valida.js")
+  const data = await zetaCoreInfo(consulta, "video")
+  const { archivo } = await zetaCoreBajar(data, "video")
+  const meta = {
+    videoId: data?.videoId || "",
+    titulo: data?.titulo || consulta,
+    link: data?.videoId ? `https://www.youtube.com/watch?v=${data.videoId}` : "",
+    miniatura: data?.videoId ? `https://i.ytimg.com/vi/${data.videoId}/hqdefault.jpg` : "",
+    canal: data?.canal || "",
+    duracion: data?.duracion_segundos ? data.duracion_segundos : 0,
+    visitas: data?.visitas ? String(data.visitas) : ""
+  }
+  return { archivo: await verificarVideo(archivo), meta }
+}
+
 // Descarga y envia el video. Corre sola: si tarda mas que el corte del
 // manejador, sigue igual y avisa al chat cuando termina (bien o mal).
 async function bajarYEnviar(sock, m, consulta) {
@@ -146,10 +163,16 @@ async function bajarYEnviar(sock, m, consulta) {
   try {
     const { verificarVideo } = await import("../../lib/media-valida.js")
 
-    // Descarga por Nexury (unica via: todo depende de esa API).
+    // Descarga: Nexury primero; si falla, respaldo zeta-core.
     let bajado = null
     let metaNexury = null
-    const r = await bajarConNexury(consulta)
+    let r = null
+    try {
+      r = await bajarConNexury(consulta)
+    } catch (eNex) {
+      console.log(`[VIDEO] Nexury fallo (${String(eNex?.message || eNex).slice(0, 80)}); probando zeta-core...`)
+      r = await bajarConZetaCore(consulta)
+    }
     bajado = { archivo: r.archivo, videoId: r.meta?.videoId || "", titulo: r.meta?.titulo || "" }
     metaNexury = r.meta || null
     archivoLocal = await verificarVideo(bajado.archivo)
