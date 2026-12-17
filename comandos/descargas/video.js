@@ -4,7 +4,8 @@ import { enviarPortada, captionFicha, searchHistory } from "../../lib/legacy-bri
 import { seguirHasta } from "../../lib/tarea-larga.js"
 
 // Comando unico para bajar videos de YouTube. Aliases: .play2, .playvideo,
-// .video, .mp4, .ytmp4. Usa Nexury primero y planes de respaldo si falla.
+// .video, .mp4, .ytmp4. No depende de Nexury: usa descarga propia, API vieja
+// y yt-dlp. Nexury queda solo como ultimo recurso opcional.
 
 // Nombre del documento con el titulo real del video (en vez de "erzabot_video.mp4").
 // Se sacan los caracteres que Windows/WhatsApp no aceptan en nombres de archivo.
@@ -108,51 +109,58 @@ const LIMITE_VIDEO_MB = 60
 // 20 minutos pesa unos 95 MB (entra comodo como documento).
 const DURACION_LARGA_SEG = 8 * 60
 
-// Plan de respaldo si Nexury falla: API vieja, descarga propia y yt-dlp.
+function fichaMinima(videoId, titulo) {
+  const id = String(videoId || "").trim()
+  return {
+    titulo: String(titulo || ""),
+    videoId: id,
+    link: id ? `https://www.youtube.com/watch?v=${id}` : "",
+    miniatura: id ? `https://i.ytimg.com/vi/${id}/hqdefault.jpg` : ""
+  }
+}
+
+// Planes sin Nexury: descarga propia, API vieja (zeta-core) y yt-dlp.
 async function descargarDeRespaldo(consulta) {
-  let meta = null
+  let idVideo = null
   try {
-    const { zetaCorePlayMeta } = await import("../../youtube.js")
-    meta = await zetaCorePlayMeta(consulta, "video")
-  } catch {}
-  let errorApi = null
-  let errorPropio = null
-  let errorLocal = null
+    const { resolveVideo } = await import("../../youtube.js")
+    idVideo = await resolveVideo(consulta)
+  } catch (e) {
+    console.log(`[VIDEO] no se pudo resolver el ID: ${String(e?.message || e).slice(0, 140)}`)
+  }
+
+  const errores = []
+  try {
+    const { descargarPropio } = await import("../../lib/descarga-propia.js")
+    if (!idVideo) throw new Error("no encontre el ID del video")
+    const { archivo, titulo } = await descargarPropio(idVideo, "video")
+    return { archivo, meta: fichaMinima(idVideo, titulo) }
+  } catch (e) {
+    errores.push(`descarga propia fallo: ${e?.message || e}`)
+    console.log(`[VIDEO] descarga propia fallo: ${String(e?.message || e).slice(0, 140)}`)
+  }
+
   try {
     const { descargarYtCobalt } = await import("../../yt-cobalt.js")
     const r = await descargarYtCobalt("video", consulta, `zenith_mp4_${Date.now()}`)
-    if (r?.file) return { archivo: r.file, meta }
+    if (r?.file) return { archivo: r.file, meta: fichaMinima(r.videoId || idVideo, r.title) }
+    errores.push("la API fallo: sin archivo")
   } catch (e) {
-    errorApi = e
+    errores.push(`la API fallo: ${e?.message || e}`)
     console.log(`[VIDEO] API vieja fallo: ${String(e?.message || e).slice(0, 140)}`)
   }
-  try {
-    const { descargarPropio } = await import("../../lib/descarga-propia.js")
-    const { resolveVideo } = await import("../../youtube.js")
-    const idVideo = meta?.videoId || (await resolveVideo(consulta))
-    if (!idVideo) throw new Error("no encontre el ID del video")
-    const { archivo } = await descargarPropio(idVideo, "video")
-    return { archivo, meta }
-  } catch (e) {
-    errorPropio = e
-    console.log(`[VIDEO] descarga propia fallo: ${String(e?.message || e).slice(0, 140)}`)
-  }
+
   try {
     const { descargarVideoLocal } = await import("../../lib/descarga-larga.js")
-    const r = await descargarVideoLocal(consulta, {
-      videoId: meta?.videoId,
-      duracion: Number(meta?.duracion) || 0
-    })
-    if (r?.archivo) return { archivo: r.archivo, meta }
+    const r = await descargarVideoLocal(consulta, { videoId: idVideo || undefined, duracion: 0 })
+    if (r?.archivo) return { archivo: r.archivo, meta: fichaMinima(idVideo, r.titulo) }
+    errores.push("yt-dlp fallo: sin archivo")
   } catch (e) {
-    errorLocal = e
+    errores.push(`yt-dlp fallo: ${e?.message || e}`)
     console.log(`[VIDEO] yt-dlp fallo: ${String(e?.message || e).slice(0, 140)}`)
   }
-  const partes = []
-  if (errorApi) partes.push(`la API fallo: ${errorApi?.message || errorApi}`)
-  if (errorPropio) partes.push(`descarga propia fallo: ${errorPropio?.message || errorPropio}`)
-  if (errorLocal) partes.push(`yt-dlp fallo: ${errorLocal?.message || errorLocal}`)
-  throw new Error(partes.join(" y ") || "no se pudo descargar el video")
+
+  throw new Error(errores.join(" y ") || "no se pudo descargar el video")
 }
 
 // Baja el video por Nexury (ficha + enlace del CDN). Si el enlace del CDN
@@ -202,25 +210,33 @@ async function bajarYEnviar(sock, m, consulta) {
     let meta = null
     let listo = false
 
-    // 1) Nexury. Si la ficha vino pero la descarga fallo, tambien se prueba
-    //    con los planes de respaldo (antes fallaba directo).
+    // 1) Planes sin Nexury: descarga propia, API vieja y yt-dlp.
+    let errorRespaldo = null
     try {
-      const r = await bajarConNexury(consulta)
-      if (r.sinResultados) {
-        await m.reply(panel("SIN RESULTADOS", "> No encontré ese video, probá con otro nombre"))
-        return
-      }
-      archivoLocal = r.archivo
-      meta = r.meta || {}
-      listo = true
-    } catch (eNexury) {
-      console.log(`[VIDEO] Nexury no pudo: ${String(eNexury?.message || eNexury).slice(0, 140)}; paso a los planes de respaldo`)
-    }
-
-    if (!listo) {
       const respaldo = await descargarDeRespaldo(consulta)
       archivoLocal = await verificarVideo(respaldo.archivo)
       meta = respaldo.meta || {}
+      listo = true
+    } catch (eRespaldo) {
+      errorRespaldo = eRespaldo
+      console.log(`[VIDEO] planes sin Nexury fallaron: ${String(eRespaldo?.message || eRespaldo).slice(0, 140)}; pruebo Nexury como ultimo recurso`)
+    }
+
+    // 2) Nexury solo como ultimo recurso opcional.
+    if (!listo) {
+      try {
+        const r = await bajarConNexury(consulta)
+        if (r.sinResultados) {
+          await m.reply(panel("SIN RESULTADOS", "> No encontré ese video, probá con otro nombre"))
+          return
+        }
+        archivoLocal = r.archivo
+        meta = r.meta || {}
+        listo = true
+      } catch (eNexury) {
+        console.log(`[VIDEO] Nexury no pudo: ${String(eNexury?.message || eNexury).slice(0, 140)}`)
+        throw errorRespaldo || eNexury
+      }
     }
 
     // La ficha (canal, titulo, link, visitas, duracion) va SOLO en la portada.
