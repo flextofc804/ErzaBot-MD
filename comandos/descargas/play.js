@@ -6,17 +6,11 @@ import { seguirHasta } from "../../lib/tarea-larga.js"
 
 // Comando unico para bajar audio de YouTube. Aliases: .play, .audio, .mp3,
 // .playaudio, .ytaudio, .song, .musica, .ytmp3, .yt.
-// Usa SOLO la API Nexury.
+// Usa SOLO la API zeta-core.
 const LIMITE_MEDIA = 20 * 1024 * 1024
 
 function explicarError(mensaje) {
   const texto = String(mensaje || "")
-  if (/falta la key de Nexury/i.test(texto)) {
-    return "🔑 Falta la key de la API en el servidor.\n> El dueño tiene que revisar NEXURY_API_KEY en config.js"
-  }
-  if (/Nexury.*plan Free|PLAN_REQUERIDO/i.test(texto)) {
-    return "💳 La key de Nexury no tiene las descargas habilitadas.\n> El dueño tiene que activar el plan que incluye descargas"
-  }
   if (/IP_BLOQUEADA/i.test(texto)) {
     return "⚠️ YouTube bloqueó la IP del servidor un momento.\n> Probá de nuevo en 1 o 2 minutos"
   }
@@ -50,13 +44,6 @@ async function dejarAudio(archivo) {
   return await dejarSoloAudio(archivo).catch(() => archivo)
 }
 
-async function porNexury(consulta) {
-  const { nexuryYoutubeInfo, nexuryYoutubeBajar } = await import("../../lib/nexury.js")
-  const { data, meta } = await nexuryYoutubeInfo(consulta, "audio")
-  if (!meta.titulo && !meta.videoId && !meta.link) throw new Error("no encontré esa canción")
-  const { archivo } = await nexuryYoutubeBajar(data, "audio")
-  return { archivo, meta }
-}
 async function porZetaCore(consulta) {
   const { zetaCoreInfo, zetaCoreBajar } = await import("../../lib/zeta-core.js")
   const data = await zetaCoreInfo(consulta, "audio")
@@ -80,30 +67,17 @@ async function bajarYEnviar(sock, m, consulta) {
   try {
     const { verificarAudio } = await import("../../lib/media-valida.js")
 
-    // Descarga: Nexury primero; si falla, respaldo zeta-core.
-    let bajado = null
-    let elegido = null
-    try {
-      elegido = await porNexury(consulta)
-    } catch (eNex) {
-      console.log(`[PLAY] Nexury fallo (${String(eNex?.message || eNex).slice(0, 80)}); probando zeta-core...`)
-      elegido = await porZetaCore(consulta)
-    }
+    const elegido = await porZetaCore(consulta)
     archivoCrudo = elegido.archivo
-    bajado = { videoId: elegido.meta?.videoId || "", titulo: elegido.meta?.titulo || consulta, meta: elegido.meta }
+    const bajado = { videoId: elegido.meta?.videoId || "", titulo: elegido.meta?.titulo || consulta, meta: elegido.meta }
     archivoLocal = await verificarAudio(await dejarAudio(archivoCrudo))
 
-    // 2) Ficha: se completa con la busqueda de Nexury (1-2s). Si falla, queda la basica.
     let meta = bajado.meta || {
       videoId: bajado.videoId || "",
       titulo: bajado.titulo || consulta,
       link: bajado.videoId ? `https://www.youtube.com/watch?v=${bajado.videoId}` : "",
       miniatura: bajado.videoId ? `https://i.ytimg.com/vi/${bajado.videoId}/hqdefault.jpg` : ""
     }
-    try {
-      const { nexuryDetalleYoutube } = await import("../../lib/nexury.js")
-      meta = await nexuryDetalleYoutube(meta)
-    } catch {}
 
     // La portada lleva la ficha del video; después va solo el audio.
     const ficha = captionFicha(meta, "audio")
