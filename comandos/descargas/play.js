@@ -6,7 +6,7 @@ import { seguirHasta } from "../../lib/tarea-larga.js"
 
 // Comando unico para bajar audio de YouTube. Aliases: .play, .audio, .mp3,
 // .playaudio, .ytaudio, .song, .musica, .ytmp3, .yt.
-// Nexury primero; si falla, prueba descarga propia, zeta-core y la API vieja.
+// Usa SOLO la API Nexury.
 const LIMITE_MEDIA = 20 * 1024 * 1024
 
 function explicarError(mensaje) {
@@ -17,28 +17,22 @@ function explicarError(mensaje) {
   if (/Nexury.*plan Free|PLAN_REQUERIDO/i.test(texto)) {
     return "💳 La key de Nexury no tiene las descargas habilitadas.\n> El dueño tiene que activar el plan que incluye descargas"
   }
-  if (/nexury:|descarga propia:|zeta-core:|api vieja:/.test(texto)) {
-    return "❌ Fallaron todas las vías de descarga ahora mismo.\n> Probá de nuevo en unos minutos"
-  }
   if (/IP_BLOQUEADA/i.test(texto)) {
     return "⚠️ YouTube bloqueó la IP del servidor un momento.\n> Probá de nuevo en 1 o 2 minutos"
   }
-  if (/anti-bot|verificaci[oó]n|no se pudo obtener/i.test(texto)) {
+  if (/anti-bot|verificaci[oó]n|no se pudo obtener|bloque|403|inicia sesi[oó]n/i.test(texto)) {
     return "⚠️ YouTube bloqueó la descarga en este momento.\n> Probá de nuevo en unos minutos"
   }
   if (/enotfound|econnrefused|network|fetch failed|timeout|aborted/i.test(texto)) {
-    return "🌐 La API no respondió. El servidor no tiene salida o tardó demasiado.\n> Probá de nuevo en unos minutos"
+    return "🌐 La API no respondió. Probá de nuevo en unos minutos"
   }
   if (/no encontré|no encontre|sin resultados/i.test(texto)) {
-    return "🔎 No encontré ese video. Probá con otro nombre"
+    return "🔎 No encontré esa canción. Probá con otro nombre"
   }
   if (/no es audio|no es un archivo valido|vino vacio|no es valido|texto en lugar/i.test(texto)) {
     return "⚠️ La API devolvió un archivo que no es audio.\n> Probá de nuevo o con otra canción"
   }
-  if (/descarga propia|zeta-core|api vieja|yt-dlp|nexury|sin archivo/i.test(texto)) {
-    return "❌ No se pudo descargar ese audio por ninguna vía.\n> Probá con otra canción en unos minutos"
-  }
-  return "❌ La API no pudo descargar ese audio.\n> Probá con otra canción en unos minutos"
+  return "❌ No se pudo descargar ese audio. Probá de nuevo en unos minutos"
 }
 
 function mimetypeDe(archivo) {
@@ -56,95 +50,23 @@ async function dejarAudio(archivo) {
   return await dejarSoloAudio(archivo).catch(() => archivo)
 }
 
-async function porDescargaPropia(consulta) {
-  const { resolveVideo } = await import("../../youtube.js")
-  const { descargarPropio } = await import("../../lib/descarga-propia.js")
-  const id = await resolveVideo(consulta)
-  if (!id) throw new Error("no encontré ese audio")
-  const r = await descargarPropio(id, "audio")
-  return {
-    archivo: r.archivo,
-    meta: {
-      titulo: r.titulo || "",
-      videoId: id,
-      link: `https://www.youtube.com/watch?v=${id}`,
-      miniatura: `https://i.ytimg.com/vi/${id}/hqdefault.jpg`
-    }
-  }
-}
-
-async function porZetaCore(consulta) {
-  const { zetaCorePlayMeta, zetaCorePlayDl } = await import("../../youtube.js")
-  const meta = await zetaCorePlayMeta(consulta, "audio")
-  if (!meta?.titulo && !meta?.videoId && !meta?.descargaDirecta) throw new Error("no encontré ese audio")
-  const archivo = await zetaCorePlayDl(meta, "audio")
-  return { archivo, meta }
-}
-
-async function porApiVieja(consulta) {
-  const { descargarYtCobalt } = await import("../../yt-cobalt.js")
-  const r = await descargarYtCobalt("audio", consulta, `erza_audio_${Date.now()}`)
-  if (!r?.file) throw new Error("la API vieja no devolvió archivo")
-  const id = r.videoId || ""
-  return {
-    archivo: r.file,
-    meta: {
-      titulo: r.title || "",
-      videoId: id,
-      link: id ? `https://www.youtube.com/watch?v=${id}` : "",
-      miniatura: id ? `https://i.ytimg.com/vi/${id}/hqdefault.jpg` : ""
-    }
-  }
-}
-
 async function porNexury(consulta) {
   const { nexuryYoutubeInfo, nexuryYoutubeBajar } = await import("../../lib/nexury.js")
   const { data, meta } = await nexuryYoutubeInfo(consulta, "audio")
-  if (!meta.titulo && !meta.videoId && !meta.link) throw new Error("no encontré ese audio")
+  if (!meta.titulo && !meta.videoId && !meta.link) throw new Error("no encontré esa canción")
   const { archivo } = await nexuryYoutubeBajar(data, "audio")
   return { archivo, meta }
 }
 
 // Baja y envia el audio. Corre sola: si tarda mas que el corte del manejador,
 // sigue igual y avisa al chat cuando termina (bien o mal).
-async function bajarYEnviar(sock, m, consulta, ctx) {
+async function bajarYEnviar(sock, m, consulta) {
   let archivoLocal = null
   let archivoCrudo = null
   try {
     const { verificarAudio } = await import("../../lib/media-valida.js")
 
-    // Se prueban las vias en orden hasta que una baje el audio.
-    const planes = [
-      ["nexury", porNexury],
-      ["descarga propia", porDescargaPropia],
-      ["zeta-core", porZetaCore],
-      ["api vieja", porApiVieja]
-    ]
-    let elegido = null
-    const errores = []
-    // Dos pasadas: si todas las vias fallan a la vez (bloqueo pasajero),
-    // se reintenta una vez la cadena completa.
-    for (let pasada = 1; pasada <= 2 && !elegido; pasada++) {
-      if (pasada > 1) {
-        errores.length = 0
-        await new Promise((r) => setTimeout(r, 4000))
-      }
-      for (const [nombre, fn] of planes) {
-        try {
-          const r = await fn(consulta)
-          if (r?.archivo) {
-            elegido = r
-            break
-          }
-          errores.push(`${nombre}: sin archivo`)
-        } catch (e) {
-          errores.push(`${nombre}: ${String(e?.message || e).slice(0, 120)}`)
-          console.log(`[PLAY] ${nombre} falló (pasada ${pasada}/2): ${String(e?.message || e).slice(0, 140)}`)
-        }
-      }
-    }
-    if (!elegido) throw new Error(errores.join(" | ") || "no se pudo descargar el audio")
-
+    const elegido = await porNexury(consulta)
     archivoCrudo = elegido.archivo
     const meta = elegido.meta || {}
     archivoLocal = await verificarAudio(await dejarAudio(archivoCrudo))
@@ -199,6 +121,6 @@ export default {
     m.reaccionar(["⏳", "🎧", "🔎"]).catch(() => {})
 
     // La descarga sigue sola aunque pase del corte de 3 min del manejador.
-    await seguirHasta(bajarYEnviar(sock, m, consulta, ctx))
+    await seguirHasta(bajarYEnviar(sock, m, consulta))
   }
 }
