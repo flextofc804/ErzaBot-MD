@@ -17,6 +17,12 @@ function explicarError(mensaje) {
   if (/Nexury.*plan Free|PLAN_REQUERIDO/i.test(texto)) {
     return "💳 La key de Nexury no tiene las descargas habilitadas.\n> El dueño tiene que activar el plan que incluye descargas"
   }
+  if (/nexury:|descarga propia:|zeta-core:|api vieja:/.test(texto)) {
+    return "❌ Fallaron todas las vías de descarga ahora mismo.\n> Probá de nuevo en unos minutos"
+  }
+  if (/IP_BLOQUEADA/i.test(texto)) {
+    return "⚠️ YouTube bloqueó la IP del servidor un momento.\n> Probá de nuevo en 1 o 2 minutos"
+  }
   if (/anti-bot|verificaci[oó]n|no se pudo obtener/i.test(texto)) {
     return "⚠️ YouTube bloqueó la descarga en este momento.\n> Probá de nuevo en unos minutos"
   }
@@ -116,17 +122,25 @@ async function bajarYEnviar(sock, m, consulta, ctx) {
     ]
     let elegido = null
     const errores = []
-    for (const [nombre, fn] of planes) {
-      try {
-        const r = await fn(consulta)
-        if (r?.archivo) {
-          elegido = r
-          break
+    // Dos pasadas: si todas las vias fallan a la vez (bloqueo pasajero),
+    // se reintenta una vez la cadena completa.
+    for (let pasada = 1; pasada <= 2 && !elegido; pasada++) {
+      if (pasada > 1) {
+        errores.length = 0
+        await new Promise((r) => setTimeout(r, 4000))
+      }
+      for (const [nombre, fn] of planes) {
+        try {
+          const r = await fn(consulta)
+          if (r?.archivo) {
+            elegido = r
+            break
+          }
+          errores.push(`${nombre}: sin archivo`)
+        } catch (e) {
+          errores.push(`${nombre}: ${String(e?.message || e).slice(0, 120)}`)
+          console.log(`[PLAY] ${nombre} falló (pasada ${pasada}/2): ${String(e?.message || e).slice(0, 140)}`)
         }
-        errores.push(`${nombre}: sin archivo`)
-      } catch (e) {
-        errores.push(`${nombre}: ${String(e?.message || e).slice(0, 120)}`)
-        console.log(`[PLAY] ${nombre} falló: ${String(e?.message || e).slice(0, 140)}`)
       }
     }
     if (!elegido) throw new Error(errores.join(" | ") || "no se pudo descargar el audio")
