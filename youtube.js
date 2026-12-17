@@ -23,6 +23,27 @@ const MOBILE_UA =
 
 let ytBlockUntil = 0
 
+const NEXURY_API_BASE = "https://api.nexurywa.xyz"
+function nexuryKey() {
+  return process.env.NEXURY_API_KEY || process.env.NEXURY_KEY || "nx-CveTg"
+}
+async function nexuryGet(endpoint) {
+  const key = nexuryKey()
+  if (!key) throw new Error("Falta NEXURY_API_KEY")
+  const res = await fetch(`${NEXURY_API_BASE}${endpoint}`, { headers: { "X-API-Key": key } })
+  if (!res.ok) throw new Error(`NEXURY HTTP ${res.status}`)
+  const json = await res.json()
+  if (!json?.status) throw new Error(json?.message || "NEXURY devolvio error")
+  return json.data
+}
+function nexuryDuracionSegundos(texto) {
+  const partes = String(texto || "").trim().split(":").map((n) => Number(n))
+  if (partes.some((n) => Number.isNaN(n)) || !partes.length) return 0
+  if (partes.length === 3) return partes[0] * 3600 + partes[1] * 60 + partes[2]
+  if (partes.length === 2) return partes[0] * 60 + partes[1]
+  return partes[0] || 0
+}
+
 function customApiInfo() {
   try {
     const file = path.join(root, "api-propia.txt")
@@ -2019,6 +2040,40 @@ async function metaVistaYoutube(videoId) {
 
 export async function zetaCorePlayMeta(query, kind) {
   const texto = String(query || "").trim()
+  // Via principal: NEXURY (metadata)
+  try {
+    const data = await nexuryGet(`/api/youtube?query=${encodeURIComponent(texto)}&type=${kind === "audio" ? "audio" : "video"}`)
+    const videoId = extractVideoId(String(data?.videoId || "")) || extractVideoId(String(data?.url || "")) || extractVideoId(texto) || null
+    const duracionTexto = typeof data?.duration === "object" ? (data.duration.text || "") : (data?.duration || "")
+    const meta = {
+      videoId,
+      titulo: data?.title || "",
+      canal: data?.author || "",
+      visitas: numeroDe(data?.views),
+      likes: 0,
+      duracion: nexuryDuracionSegundos(duracionTexto),
+      link: String(data?.url || enlaceDeYouTube(texto)),
+      miniatura: data?.thumbnail || "",
+      descargaDirecta: String(data?.download?.url || "").trim(),
+      consulta: texto
+    }
+    if (meta.videoId && (!meta.canal || !meta.visitas || !meta.duracion)) {
+      try {
+        const extra = await metaVistaYoutube(meta.videoId)
+        if (extra) {
+          meta.titulo = meta.titulo || extra.titulo
+          meta.canal = meta.canal || extra.canal
+          meta.visitas = meta.visitas || extra.visitas
+          meta.likes = meta.likes || extra.likes
+          meta.duracion = meta.duracion || extra.duracion
+          meta.miniatura = meta.miniatura || extra.miniatura
+        }
+      } catch (e) {}
+    }
+    return meta
+  } catch (eNexury) {
+    // fallback a zeta-core
+  }
   const params = new URLSearchParams(/^https?:\/\//i.test(texto) ? { url: texto } : { query: texto })
   // 1080p: la API degrada sola a 720p/360p si el video es muy largo para el mux
   if (kind !== "audio") params.set("quality", "1080p")
@@ -2180,6 +2235,7 @@ async function descargarZetaDirecto(directo, config, claves) {
 }
 
 export async function zetaCorePlayDl(meta, kind) {
+  try {
   if (!meta || typeof meta !== "object") meta = { descargaDirecta: meta, videoId: meta }
   const config = zetaCoreConfig()
   const claves = zetaCoreDlClaves()
@@ -2231,7 +2287,19 @@ export async function zetaCorePlayDl(meta, kind) {
       directo = nuevo
     }
   }
-  throw ultimoError || new Error("fallo la descarga de ZETA-CORE")
+  } catch (eZeta) {
+    // Fallback: yt-dlp local (no depende de APIs externas)
+    try {
+      const consulta = meta?.consulta || meta?.link || meta?.videoId || ""
+      const dl = await descargarYoutubeLocal(consulta, kind === "audio" ? "audio" : "video")
+      const buffer = fs.readFileSync(dl.archivo)
+      try { fs.unlinkSync(dl.archivo) } catch {}
+      if (!buffer || buffer.length < 1024) throw new Error("archivo vacio de yt-dlp local")
+      return buffer
+    } catch (eLocal) {
+      throw eLocal
+    }
+  }
 }
 
 // Descarga directa con yt-dlp en el servidor (audio o video <= 480p).
