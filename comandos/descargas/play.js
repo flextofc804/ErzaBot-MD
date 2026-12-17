@@ -6,8 +6,7 @@ import { seguirHasta } from "../../lib/tarea-larga.js"
 
 // Comando unico para bajar audio de YouTube. Aliases: .play, .audio, .mp3,
 // .playaudio, .ytaudio, .song, .musica, .ytmp3, .yt.
-// No depende de Nexury: prueba descarga propia, zeta-core y la API vieja.
-// Nexury queda solo como ultimo recurso opcional.
+// Nexury primero; si falla, prueba descarga propia, zeta-core y la API vieja.
 const LIMITE_MEDIA = 20 * 1024 * 1024
 
 function explicarError(mensaje) {
@@ -50,8 +49,6 @@ async function dejarAudio(archivo) {
   const { dejarSoloAudio } = await import("../../lib/tipo-media.js")
   return await dejarSoloAudio(archivo).catch(() => archivo)
 }
-
-// --- Vias de descarga (ninguna depende de Nexury) ---
 
 async function porDescargaPropia(consulta) {
   const { resolveVideo } = await import("../../youtube.js")
@@ -112,10 +109,10 @@ async function bajarYEnviar(sock, m, consulta, ctx) {
 
     // Se prueban las vias en orden hasta que una baje el audio.
     const planes = [
+      ["nexury", porNexury],
       ["descarga propia", porDescargaPropia],
       ["zeta-core", porZetaCore],
-      ["api vieja", porApiVieja],
-      ["nexury", porNexury]
+      ["api vieja", porApiVieja]
     ]
     let elegido = null
     const errores = []
