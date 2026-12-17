@@ -15,7 +15,10 @@ const EDAD_MEDIA_MS = 2 * 60 * 60 * 1000
 
 const TIEMPO_DESCARGA_MS = 30 * 60 * 1000
 
-export const API_BASE_URL = "https://zeta-core-api.vercel.app"
+// Render es la API principal y Vercel el respaldo (Vercel responde 402
+// DEPLOYMENT_DISABLED). Si una falla se prueba la otra.
+export const API_BASE_URL = "https://zeta-core-api-vercel-app.onrender.com"
+const API_BASES = [API_BASE_URL, "https://zeta-core-api.vercel.app"]
 
 const INTENTOS = 3
 const ESPERA_MS = 2000
@@ -152,6 +155,20 @@ export function urlConClave(downloadUrl) {
 }
 
 export async function pedirDescarga(kind, input) {
+  let ultimoError = null
+  for (const base of API_BASES) {
+    try {
+      return await pedirDescargaBase(base, kind, input)
+    } catch (e) {
+      ultimoError = e
+      if (e?.message === "AGE_RESTRICTED" || e?.reintentar === false) throw e
+      log(`API ${base} fallo: ${String(e?.message || e).slice(0, 100)}; probando la otra`)
+    }
+  }
+  throw ultimoError || new Error("la API no devolvio downloadUrl valido")
+}
+
+async function pedirDescargaBase(baseUrl, kind, input) {
   const id = videoIdDe(input)
   const texto = String(input || "").trim()
   const esLink = id && /youtu\.?be|youtube\.com/i.test(texto)
@@ -163,7 +180,7 @@ export async function pedirDescarga(kind, input) {
     try {
       let data = null
       if (modo === "post") {
-        const response = await fetch(`${API_BASE_URL}${ruta}`, {
+        const response = await fetch(`${baseUrl}${ruta}`, {
           method: "POST",
           headers: { "Content-Type": "application/json", Accept: "application/json", "User-Agent": "zenith-bot/1.0" },
           body: JSON.stringify(esLink || id ? { url: valorBuscado } : { query: texto }),
@@ -182,7 +199,7 @@ export async function pedirDescarga(kind, input) {
         const params = new URLSearchParams({ query: valorBuscado })
         const dlKey = zetaCoreDlKey()
         if (dlKey) params.set("key", dlKey)
-        const response = await fetch(`${API_BASE_URL}${ruta}?${params.toString()}`, {
+        const response = await fetch(`${baseUrl}${ruta}?${params.toString()}`, {
           headers: { Accept: "application/json", "User-Agent": "zenith-bot/1.0" },
           signal: AbortSignal.timeout(90000)
         })
