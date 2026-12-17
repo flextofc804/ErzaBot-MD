@@ -146,19 +146,12 @@ async function bajarYEnviar(sock, m, consulta) {
   try {
     const { verificarVideo } = await import("../../lib/media-valida.js")
 
-    // 1) Descarga directa con yt-dlp en el servidor: rapida y sin APIs caidas.
-    //    480p entra comodo en WhatsApp y tarda pocos segundos.
+    // Descarga por Nexury (unica via: todo depende de esa API).
     let bajado = null
     let metaNexury = null
-    try {
-      const { descargarYoutubeLocal } = await import("../../youtube.js")
-      bajado = await descargarYoutubeLocal(consulta, "video", { timeoutMs: 10 * 60 * 1000 })
-    } catch (eLocal) {
-      console.log(`[VIDEO] yt-dlp fallo (${String(eLocal?.message || eLocal).slice(0, 120)}); probando Nexury...`)
-      const r = await bajarConNexury(consulta)
-      bajado = { archivo: r.archivo, videoId: r.meta?.videoId || "", titulo: r.meta?.titulo || "" }
-      metaNexury = r.meta || null
-    }
+    const r = await bajarConNexury(consulta)
+    bajado = { archivo: r.archivo, videoId: r.meta?.videoId || "", titulo: r.meta?.titulo || "" }
+    metaNexury = r.meta || null
     archivoLocal = await verificarVideo(bajado.archivo)
 
     // 2) Ficha del video (Nexury busqueda rapida; si falla, datos basicos).

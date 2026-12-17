@@ -64,18 +64,11 @@ async function bajarYEnviar(sock, m, consulta) {
   try {
     const { verificarAudio } = await import("../../lib/media-valida.js")
 
-    // 1) Descarga directa con yt-dlp: rapida (segundos) y sin depender de APIs caidas.
+    // Descarga por Nexury (unica via: todo depende de esa API).
     let bajado = null
-    try {
-      const { descargarYoutubeLocal } = await import("../../youtube.js")
-      bajado = await descargarYoutubeLocal(consulta, "audio")
-      archivoCrudo = bajado.archivo
-    } catch (eLocal) {
-      console.log(`[PLAY] yt-dlp fallo (${String(eLocal?.message || eLocal).slice(0, 120)}); probando Nexury...`)
-      const elegido = await porNexury(consulta)
-      archivoCrudo = elegido.archivo
-      bajado = { videoId: elegido.meta?.videoId || "", titulo: elegido.meta?.titulo || consulta, meta: elegido.meta }
-    }
+    const elegido = await porNexury(consulta)
+    archivoCrudo = elegido.archivo
+    bajado = { videoId: elegido.meta?.videoId || "", titulo: elegido.meta?.titulo || consulta, meta: elegido.meta }
     archivoLocal = await verificarAudio(await dejarAudio(archivoCrudo))
 
     // 2) Ficha: se completa con la busqueda de Nexury (1-2s). Si falla, queda la basica.

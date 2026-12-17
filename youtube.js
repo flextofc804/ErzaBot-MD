@@ -2288,17 +2288,8 @@ export async function zetaCorePlayDl(meta, kind) {
     }
   }
   } catch (eZeta) {
-    // Fallback: yt-dlp local (no depende de APIs externas)
-    try {
-      const consulta = meta?.consulta || meta?.link || meta?.videoId || ""
-      const dl = await descargarYoutubeLocal(consulta, kind === "audio" ? "audio" : "video")
-      const buffer = fs.readFileSync(dl.archivo)
-      try { fs.unlinkSync(dl.archivo) } catch {}
-      if (!buffer || buffer.length < 1024) throw new Error("archivo vacio de yt-dlp local")
-      return buffer
-    } catch (eLocal) {
-      throw eLocal
-    }
+    // Todo depende de la API Nexury: no se usa yt-dlp.
+    throw eZeta
   }
 }
 
