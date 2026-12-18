@@ -98,7 +98,8 @@ async function porZetaCore(consulta) {
         miniatura: (data?.videoId || videoId) ? `https://i.ytimg.com/vi/${data.videoId || videoId}/hqdefault.jpg` : "",
         canal: data?.canal || "",
         duracion: data?.duracion_segundos ? `${Math.floor(data.duracion_segundos / 60)} min ${data.duracion_segundos % 60} s` : "",
-        visitas: data?.visitas ? String(data.visitas) : ""
+        visitas: data?.visitas ? String(data.visitas) : "",
+        descripcion: data?.descripcion || ""
       }
       return { archivo, meta }
     } catch (e) {
