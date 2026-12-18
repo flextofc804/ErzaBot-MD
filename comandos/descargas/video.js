@@ -113,7 +113,7 @@ async function bajarConZetaCore(consulta) {
   // Plan A: xcasper (gratuito y rapido, hasta 720p).
   if (videoId) {
     try {
-      const r = await xcasperDescargar(videoId, "video")
+      const r = await xcasperDescargar(videoId, "video", { duracion: metaXc?.duracion || 0 })
       const meta = {
         videoId,
         titulo: r.titulo || metaXc?.titulo || consulta,
