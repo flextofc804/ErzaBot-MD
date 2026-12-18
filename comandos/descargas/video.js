@@ -179,7 +179,32 @@ async function bajarConZetaCore(consulta) {
 // manejador, sigue igual y avisa al chat cuando termina (bien o mal).
 async function bajarYEnviar(sock, m, consulta) {
   let archivoLocal = null
+  let portadaEnviada = null
+  let metaPrev = null
   try {
+    // Ficha rapida con xcasper y portada al instante (mientras baja el video).
+    try {
+      const { xcasperMeta } = await import("../../lib/xcasper.js")
+      const mx = await xcasperMeta(consulta)
+      if (mx?.videoId) {
+        metaPrev = {
+          videoId: mx.videoId,
+          titulo: mx.titulo || consulta,
+          link: mx.link || `https://www.youtube.com/watch?v=${mx.videoId}`,
+          miniatura: mx.miniatura || `https://i.ytimg.com/vi/${mx.videoId}/hqdefault.jpg`,
+          canal: mx.canal || "",
+          duracion: mx.duracion || 0,
+          visitas: mx.visitas || ""
+        }
+        const fichaPrev = captionFicha(metaPrev, "video")
+        portadaEnviada = await enviarPortada(sock, m.chat, m.mensaje, metaPrev, "video", fichaPrev)
+        if (!portadaEnviada && fichaPrev) {
+          await m.reply(fichaPrev)
+          portadaEnviada = true
+        }
+      }
+    } catch {}
+
     const { verificarVideo } = await import("../../lib/media-valida.js")
 
     const r = await bajarConZetaCore(consulta)
@@ -187,20 +212,20 @@ async function bajarYEnviar(sock, m, consulta) {
     const metaNexury = r.meta || null
     archivoLocal = await verificarVideo(bajado.archivo)
 
-    let meta = metaNexury || {
+    let meta = metaNexury || metaPrev || {
       videoId: bajado.videoId || "",
       titulo: bajado.titulo || consulta,
       link: bajado.videoId ? `https://www.youtube.com/watch?v=${bajado.videoId}` : "",
       miniatura: bajado.videoId ? `https://i.ytimg.com/vi/${bajado.videoId}/hqdefault.jpg` : ""
     }
 
-    const ficha = captionFicha(meta, "video")
-    let portadaEnviada = null
-    if (meta.videoId || meta.miniatura) {
-      portadaEnviada = await enviarPortada(sock, m.chat, m.mensaje, meta, "video", ficha)
+    if (!portadaEnviada) {
+      const ficha = captionFicha(meta, "video")
+      if (meta.videoId || meta.miniatura) {
+        portadaEnviada = await enviarPortada(sock, m.chat, m.mensaje, meta, "video", ficha)
+      }
+      if (!portadaEnviada && ficha) await m.reply(ficha)
     }
-
-    if (!portadaEnviada && ficha) await m.reply(ficha)
 
     const nombreArchivo = nombreDeArchivo(meta, "erzabot_video.mp4")
     const tamanoMB = Math.round((fs.statSync(archivoLocal).size || 0) / 1024 / 1024)

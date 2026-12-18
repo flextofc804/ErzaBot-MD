@@ -73,9 +73,7 @@ async function porZetaCore(consulta) {
         link: `https://www.youtube.com/watch?v=${videoId}`,
         miniatura: `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`,
         canal: metaXc?.canal || "",
-        duracion: metaXc?.duracion
-          ? `${Math.floor(metaXc.duracion / 60)} min ${metaXc.duracion % 60} s`
-          : "",
+        duracion: metaXc?.duracion || 0,
         visitas: metaXc?.visitas ? String(metaXc.visitas) : ""
       }
       return { archivo: r.archivo, meta }
@@ -97,7 +95,7 @@ async function porZetaCore(consulta) {
         link: (data?.videoId || videoId) ? `https://www.youtube.com/watch?v=${data.videoId || videoId}` : "",
         miniatura: (data?.videoId || videoId) ? `https://i.ytimg.com/vi/${data.videoId || videoId}/hqdefault.jpg` : "",
         canal: data?.canal || "",
-        duracion: data?.duracion_segundos ? `${Math.floor(data.duracion_segundos / 60)} min ${data.duracion_segundos % 60} s` : "",
+        duracion: data?.duracion_segundos ? data.duracion_segundos : 0,
         visitas: data?.visitas ? String(data.visitas) : "",
         descripcion: data?.descripcion || ""
       }
@@ -134,7 +132,32 @@ async function porZetaCore(consulta) {
 async function bajarYEnviar(sock, m, consulta) {
   let archivoLocal = null
   let archivoCrudo = null
+  let portadaEnviada = null
+  let metaPrev = null
   try {
+    // Ficha rapida con xcasper y portada al instante (mientras baja el audio).
+    try {
+      const { xcasperMeta } = await import("../../lib/xcasper.js")
+      const mx = await xcasperMeta(consulta)
+      if (mx?.videoId) {
+        metaPrev = {
+          videoId: mx.videoId,
+          titulo: mx.titulo || consulta,
+          link: mx.link || `https://www.youtube.com/watch?v=${mx.videoId}`,
+          miniatura: mx.miniatura || `https://i.ytimg.com/vi/${mx.videoId}/hqdefault.jpg`,
+          canal: mx.canal || "",
+          duracion: mx.duracion || 0,
+          visitas: mx.visitas || ""
+        }
+        const fichaPrev = captionFicha(metaPrev, "audio")
+        portadaEnviada = await enviarPortada(sock, m.chat, m.mensaje, metaPrev, "audio", fichaPrev)
+        if (!portadaEnviada && fichaPrev) {
+          await m.reply(fichaPrev)
+          portadaEnviada = true
+        }
+      }
+    } catch {}
+
     const { verificarAudio } = await import("../../lib/media-valida.js")
 
     const elegido = await porZetaCore(consulta)
@@ -142,20 +165,21 @@ async function bajarYEnviar(sock, m, consulta) {
     const bajado = { videoId: elegido.meta?.videoId || "", titulo: elegido.meta?.titulo || consulta, meta: elegido.meta }
     archivoLocal = await verificarAudio(await dejarAudio(archivoCrudo))
 
-    let meta = bajado.meta || {
+    let meta = bajado.meta || metaPrev || {
       videoId: bajado.videoId || "",
       titulo: bajado.titulo || consulta,
       link: bajado.videoId ? `https://www.youtube.com/watch?v=${bajado.videoId}` : "",
       miniatura: bajado.videoId ? `https://i.ytimg.com/vi/${bajado.videoId}/hqdefault.jpg` : ""
     }
 
-    // La portada lleva la ficha del video; después va solo el audio.
-    const ficha = captionFicha(meta, "audio")
-    let portadaEnviada = null
-    if (meta.videoId || meta.miniatura) {
-      portadaEnviada = await enviarPortada(sock, m.chat, m.mensaje, meta, "audio", ficha)
+    // Si la portada no salio antes, se manda ahora; despues va solo el audio.
+    if (!portadaEnviada) {
+      const ficha = captionFicha(meta, "audio")
+      if (meta.videoId || meta.miniatura) {
+        portadaEnviada = await enviarPortada(sock, m.chat, m.mensaje, meta, "audio", ficha)
+      }
+      if (!portadaEnviada && ficha) await m.reply(ficha)
     }
-    if (!portadaEnviada && ficha) await m.reply(ficha)
 
     const mimetype = mimetypeDe(archivoLocal)
     if (fs.statSync(archivoLocal).size > LIMITE_MEDIA) {
