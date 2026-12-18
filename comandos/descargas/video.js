@@ -4,7 +4,7 @@ import { enviarPortada, captionFicha, searchHistory } from "../../lib/legacy-bri
 import { seguirHasta } from "../../lib/tarea-larga.js"
 
 // Comando unico para bajar videos de YouTube. Aliases: .play2, .playvideo,
-// .video, .mp4, .ytmp4. Usa SOLO la API zeta-core.
+// .video, .mp4, .ytmp4. Cadena: xcasper (primero, rapido) -> zeta-core -> yt-dlp local.
 
 // Nombre del documento con el titulo real del video (en vez de "erzabot_video.mp4").
 // Se sacan los caracteres que Windows/WhatsApp no aceptan en nombres de archivo.
@@ -97,17 +97,50 @@ async function bajarConZetaCore(consulta) {
   let ultimo = null
   let videoId = null
 
-  // Plan A: zeta-core.
-  for (let i = 1; i <= 2; i++) {
+  // Resolver ID y ficha con xcasper (rapido).
+  let metaXc = null
+  try {
+    metaXc = await xcasperMeta(consulta)
+    if (metaXc?.videoId) videoId = metaXc.videoId
+  } catch (e) {
+    ultimo = e
+  }
+  if (!videoId) {
+    const m = String(consulta).match(/(?:v=|youtu\.be\/|shorts\/|embed\/|live\/)([A-Za-z0-9_-]{11})/)
+    if (m) videoId = m[1]
+  }
+
+  // Plan A: xcasper (gratuito y rapido, hasta 720p).
+  if (videoId) {
     try {
-      const data = await zetaCoreInfo(consulta, "video")
+      const r = await xcasperDescargar(videoId, "video")
+      const meta = {
+        videoId,
+        titulo: r.titulo || metaXc?.titulo || consulta,
+        link: `https://www.youtube.com/watch?v=${videoId}`,
+        miniatura: `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`,
+        canal: metaXc?.canal || "",
+        duracion: metaXc?.duracion || 0,
+        visitas: metaXc?.visitas ? String(metaXc.visitas) : ""
+      }
+      return { archivo: await verificarVideo(r.archivo), meta }
+    } catch (e) {
+      ultimo = e
+      console.log(`[VIDEO] xcasper fallo: ${String(e?.message || e).slice(0, 120)}`)
+    }
+  }
+
+  // Plan B: zeta-core (respaldo, un solo intento).
+  for (let i = 1; i <= 1; i++) {
+    try {
+      const data = await zetaCoreInfo(videoId || consulta, "video")
       const { archivo } = await zetaCoreBajar(data, "video")
       videoId = data?.videoId || videoId
       const meta = {
-        videoId: data?.videoId || "",
+        videoId: data?.videoId || videoId || "",
         titulo: data?.titulo || consulta,
-        link: data?.videoId ? `https://www.youtube.com/watch?v=${data.videoId}` : "",
-        miniatura: data?.videoId ? `https://i.ytimg.com/vi/${data.videoId}/hqdefault.jpg` : "",
+        link: (data?.videoId || videoId) ? `https://www.youtube.com/watch?v=${data.videoId || videoId}` : "",
+        miniatura: (data?.videoId || videoId) ? `https://i.ytimg.com/vi/${data.videoId || videoId}/hqdefault.jpg` : "",
         canal: data?.canal || "",
         duracion: data?.duracion_segundos ? data.duracion_segundos : 0,
         visitas: data?.visitas ? String(data.visitas) : ""
@@ -115,42 +148,8 @@ async function bajarConZetaCore(consulta) {
       return { archivo: await verificarVideo(archivo), meta }
     } catch (e) {
       ultimo = e
-      console.log(`[VIDEO] zeta-core intento ${i}/2 fallo: ${String(e?.message || e).slice(0, 120)}`)
-      if (i < 2) await new Promise((r) => setTimeout(r, i === 1 ? 3000 : 6000))
+      console.log(`[VIDEO] zeta-core intento ${i}/1 fallo: ${String(e?.message || e).slice(0, 120)}`)
     }
-  }
-
-  // Resolver el ID del video para los planes de respaldo.
-  if (!videoId) {
-    try {
-      const xm = await xcasperMeta(consulta)
-      if (xm?.videoId) videoId = xm.videoId
-    } catch (e) {
-      ultimo = ultimo || e
-    }
-  }
-  if (!videoId) {
-    const m = String(consulta).match(/(?:v=|youtu\.be\/|shorts\/|embed\/|live\/)([A-Za-z0-9_-]{11})/)
-    if (m) videoId = m[1]
-  }
-  if (!videoId) throw ultimo || new Error("no se pudo resolver el video")
-
-  // Plan B: xcasper (servicio gratuito, hasta 720p, fiable).
-  try {
-    const r = await xcasperDescargar(videoId, "video")
-    const meta = {
-      videoId,
-      titulo: r.titulo || consulta,
-      link: `https://www.youtube.com/watch?v=${videoId}`,
-      miniatura: `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`,
-      canal: "",
-      duracion: 0,
-      visitas: ""
-    }
-    return { archivo: await verificarVideo(r.archivo), meta }
-  } catch (e) {
-    ultimo = e
-    console.log(`[VIDEO] xcasper fallo: ${String(e?.message || e).slice(0, 120)}`)
   }
 
   // Plan C: yt-dlp local (si el binario esta disponible en el servidor).
