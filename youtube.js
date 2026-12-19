@@ -1670,13 +1670,7 @@ async function zetaCoreSpotify(url, prefix) {
   const artista = String(info?.artista || "").trim()
   const consultaYT = (artista ? artista + " " : "") + (titulo || url)
   if (consultaYT.trim()) {
-    try {
-      const file = await zetaCoreYt(consultaYT.trim(), "audio", prefix)
-      if (file) return { file, tipo: "audio", info, aviso: info?.aviso || "" }
-    } catch (e) {
-      console.log(`[SPOTIFY] YouTube (zeta-core) fallo: ${String(e?.message || e).slice(0, 120)}`)
-    }
-    // Respaldo gratuito: xcasper (no necesita clave /dl).
+    // Plan A: xcasper (rapido, ~25-40s, entrega MP3 directo).
     try {
       const { xcasperMeta, xcasperDescargar } = await import("./lib/xcasper.js")
       const mx = await xcasperMeta(consultaYT.trim())
@@ -1687,6 +1681,13 @@ async function zetaCoreSpotify(url, prefix) {
       }
     } catch (e) {
       console.log(`[SPOTIFY] YouTube (xcasper) fallo: ${String(e?.message || e).slice(0, 120)}`)
+    }
+    // Plan B: zeta-core (mas lento, muxea con ffmpeg, pero mas confiable).
+    try {
+      const file = await zetaCoreYt(consultaYT.trim(), "audio", prefix)
+      if (file) return { file, tipo: "audio", info, aviso: info?.aviso || "" }
+    } catch (e) {
+      console.log(`[SPOTIFY] YouTube (zeta-core) fallo: ${String(e?.message || e).slice(0, 120)}`)
     }
   }
   // Respaldo: descarga directa que devuelva la API (puede ser preview de 30s).
