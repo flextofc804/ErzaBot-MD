@@ -1661,17 +1661,41 @@ async function zetaCoreSpotify(url, prefix) {
   try {
     const data = await zetaCoreJson("/spotify", new URLSearchParams({ query: url }))
     info = data
-    const direct = data?.descarga_directa
-    if (direct) {
-      try {
-        const file = await zetaCoreSaveFile(String(direct), prefix, "audio")
-        return { file, tipo: "audio", info, aviso: data?.aviso || "" }
-      } catch (e) {
-        // si falla la descarga directa, intentar /dl como respaldo
-      }
-    }
   } catch (e) {
-    // si /spotify fallo, no hay respaldo por /dl (kind spotify no existe en /dl)
+    // si /spotify fallo, se intenta igual por YouTube abajo
+  }
+  // Buscar audio completo en YouTube (titulo + artista) para no depender del
+  // preview de 30s de Spotify ni del despliegue de la API.
+  const titulo = String(info?.titulo || "").trim()
+  const artista = String(info?.artista || "").trim()
+  const consultaYT = (artista ? artista + " " : "") + (titulo || url)
+  if (consultaYT.trim()) {
+    try {
+      const file = await zetaCoreYt(consultaYT.trim(), "audio", prefix)
+      if (file) return { file, tipo: "audio", info, aviso: info?.aviso || "" }
+    } catch (e) {
+      console.log(`[SPOTIFY] YouTube (zeta-core) fallo: ${String(e?.message || e).slice(0, 120)}`)
+    }
+    // Respaldo gratuito: xcasper (no necesita clave /dl).
+    try {
+      const { xcasperMeta, xcasperDescargar } = await import("./lib/xcasper.js")
+      const mx = await xcasperMeta(consultaYT.trim())
+      const vid = mx?.videoId
+      if (vid) {
+        const r = await xcasperDescargar(vid, "audio")
+        if (r?.archivo) return { file: r.archivo, tipo: "audio", info, aviso: info?.aviso || "" }
+      }
+    } catch (e) {
+      console.log(`[SPOTIFY] YouTube (xcasper) fallo: ${String(e?.message || e).slice(0, 120)}`)
+    }
+  }
+  // Respaldo: descarga directa que devuelva la API (puede ser preview de 30s).
+  const direct = info?.descarga_directa
+  if (direct && !/itunes\.apple\.com/i.test(String(direct))) {
+    try {
+      const file = await zetaCoreSaveFile(String(direct), prefix, "audio")
+      return { file, tipo: "audio", info, aviso: info?.aviso || "" }
+    } catch (e) {}
   }
   if (info?.preview) {
     try {
