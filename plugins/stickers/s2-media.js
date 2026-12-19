@@ -55,16 +55,16 @@ function runFfmpeg(args) {
 // ============================================================
 // mismo filtro que usa .s (index.js); algunos builds de ffmpeg estaticos no
 // reconocen "transparent" como color, por eso hay una variante hex-alfa
-// Siempre cuadrado: se recorta al centro al cuadrado y se escala a 512x512.
+// Siempre cuadrado: se escala para cubrir 512x512 y se recorta al centro.
 // Asi no quedan barras y el resultado es siempre cuadrado, sin importar el
 // formato del video de origen.
-const BASE_WEBP = "crop=min(iw,ih):min(iw,ih),scale=512:512"
+const BASE_WEBP = "scale=512:512:force_original_aspect_ratio=increase,crop=512:512"
 const variantesWebp = (fps) => [
-  `crop=min(iw,ih):min(iw,ih),scale=512:512,format=rgba,fps=${fps}`,
-  `crop=min(iw,ih):min(iw,ih),scale=512:512,format=rgba,fps=${fps}`,
+  `scale=512:512:force_original_aspect_ratio=increase,crop=512:512,format=rgba,fps=${fps}`,
+  `scale=512:512:force_original_aspect_ratio=increase,crop=512:512,format=rgba,fps=${fps}`,
   `${BASE_WEBP},format=rgba,fps=${fps}`,
   // ultimo recurso: 256x256 a 10fps mas liviano (host con CPU debil)
-  "crop=min(iw,ih):min(iw,ih),scale=256:256,format=rgba,fps=10"
+  "scale=256:256:force_original_aspect_ratio=increase,crop=256:256,format=rgba,fps=10"
 ]
 
 async function crearWebp(inF, webpF, fps, calidad) {
