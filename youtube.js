@@ -1558,8 +1558,10 @@ async function zetaCoreInstagram(url, prefix) {
   let dlError = null
   // 1) ALBUM: el JSON de /instagram lista todo el carrusel; si hay 2+ media se baja TODO
   let candidatos = []
+  let info = null
   try {
     const data = await zetaCoreJson("/instagram", new URLSearchParams({ query: url }))
+    info = data
     candidatos = zetaCoreCandidatosMedia(data).map((u) => {
       // Instagram devuelve enlaces con stp=..._s640x640 (recortado a cuadrado);
       // se quita el recorte para bajar la imagen en su tamaño real.
@@ -1589,14 +1591,14 @@ async function zetaCoreInstagram(url, prefix) {
         } catch {}
       }
     }
-    if (delAlbum.length >= 2) return { tipo: "album", items: delAlbum }
+    if (delAlbum.length >= 2) return { tipo: "album", items: delAlbum, info }
     // quedo 1 solo (o ninguno): sigo con el flujo de video unico (/dl da mejor calidad)
     for (const b of delAlbum) removeFile(b.file)
   }
   // 2) video unico por /dl
   try {
     const file = await zetaCoreDlRetry(url, "instagram", prefix)
-    return { file, tipo: "video" }
+    return { file, tipo: "video", info }
   } catch (e) {
     dlError = e
     if (String(e?.message || e).includes("falta la clave")) throw e
@@ -1622,9 +1624,9 @@ async function zetaCoreInstagram(url, prefix) {
   if (video) {
     // la API de /dl entrega el video en la mejor calidad disponible; conservarlo tal cual
     for (const b of bajados) if (b !== video) removeFile(b.file)
-    return { file: video.file, tipo: "video" }
+    return { file: video.file, tipo: "video", info }
   }
-  return { tipo: "imagen", files: bajados.filter((b) => b.tipo === "imagen").map((b) => b.file) }
+  return { tipo: "imagen", files: bajados.filter((b) => b.tipo === "imagen").map((b) => b.file), info }
 }
 
 async function zetaCoreFacebook(url, prefix) {

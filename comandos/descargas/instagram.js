@@ -24,6 +24,59 @@ async function bajarUrl(url, tipo) {
   return archivo
 }
 
+function fmtNumero(n) {
+  const v = Number(n)
+  if (!Number.isFinite(v)) return ""
+  if (v >= 1e6) return `${(v / 1e6).toFixed(1).replace(/\.0$/, "")}M`
+  if (v >= 1e3) return `${(v / 1e3).toFixed(1).replace(/\.0$/, "")}K`
+  return String(Math.round(v))
+}
+
+function fmtDuracion(seg) {
+  const s = Math.round(Number(seg))
+  if (!Number.isFinite(s) || s <= 0) return ""
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`
+}
+
+function fmtFecha(iso) {
+  const d = new Date(iso)
+  if (Number.isNaN(d.getTime())) return ""
+  const p = (x) => String(x).padStart(2, "0")
+  return `${p(d.getDate())}/${p(d.getMonth() + 1)}/${d.getFullYear()}`
+}
+
+function enlaceLimpio(url) {
+  const m = String(url || "").match(/instagram\.com\/(reel|reels|p|tv)\/([A-Za-z0-9_-]+)/i)
+  if (!m) return String(url || "")
+  const tipo = /^reel/i.test(m[1]) ? "reel" : m[1]
+  return `https://www.instagram.com/${tipo}/${m[2]}/`
+}
+
+// Caption con la info del video (autor, link, fecha, duracion, vistas, etc.)
+function captionIg(info, url) {
+  const d = info || {}
+  const lineas = []
+  if (d.autor) lineas.push(`🩷 𝗔𝘂𝘁𝗼𝗿: @${d.autor}`)
+  lineas.push(`🔗 𝗟𝗶𝗻𝗸: ${enlaceLimpio(url)}`)
+  const fecha = fmtFecha(d.fecha)
+  if (fecha) lineas.push(`📅 𝗙𝗲𝗰𝗵𝗮: ${fecha}`)
+  const dur = fmtDuracion(d.duracion)
+  if (dur) lineas.push(`⏱️ 𝗗𝘂𝗿𝗮𝗰𝗶𝗼𝗻: ${dur}`)
+  lineas.push("📺 𝗖𝗮𝗹𝗶𝗱𝗮𝗱: HD")
+  const vistas = fmtNumero(d.vistas)
+  if (vistas) lineas.push(`👀 𝗩𝗶𝘀𝘁𝗮𝘀: ${vistas}`)
+  const likes = fmtNumero(d.likes)
+  if (likes) lineas.push(`❤️ 𝗟𝗶𝗸𝗲𝘀: ${likes}`)
+  const comentarios = fmtNumero(d.comentarios)
+  if (comentarios) lineas.push(`💬 𝗖𝗼𝗺𝗲𝗻𝘁𝗮𝗿𝗶𝗼𝘀: ${comentarios}`)
+  if (d.audio) lineas.push(`🎵 𝗔𝘂𝗱𝗶𝗼: ${d.audio}`)
+  let texto = `🌸 𝗘𝗥𝗭𝗔𝗕𝗢𝗧-𝗠𝗗 🌸\n✨ 📸 𝗜𝗡𝗦𝗧𝗔𝗚𝗥𝗔𝗠 𝗥𝗘𝗘𝗟 - 𝗛𝗗 ✨\n\n${lineas.join("\n")}`
+  const desc = String(d.descripcion || d.titulo || "").trim()
+  if (desc) texto += `\n\n✦ 𝗗𝗲𝘀𝗰𝗿𝗶𝗽𝗰𝗶𝗼𝗻 ✦\n${desc}`
+  texto += `\n\n🌸 ⬇️ 𝗗𝗲𝘀𝗰𝗮𝗿𝗴𝗮𝗱𝗼 𝗽𝗼𝗿 𝗘𝗿𝘇𝗮𝗕𝗼𝘁-𝗠𝗗 🌸`
+  return texto
+}
+
 function enlacesDe(data, salida = []) {
   if (!data || typeof data !== "object") return salida
   for (const v of Object.values(data)) {
@@ -55,6 +108,8 @@ export default {
     m.reaccionar(["⏳", "📥"]).catch(() => {})
     let archivos = []
     let motivo = ""
+    let info = null
+    let urlInfo = ""
     try {
       await m.reply(panel("DESCARGANDO", "> ⏳ Bajando la publicación de Instagram..."))
       for (const urlIg of urls.slice(0, 10)) {
@@ -63,6 +118,7 @@ export default {
         try {
           const { zetaCoreInstagram } = await import("../../youtube.js")
           const r = await zetaCoreInstagram(urlIg, `zenith_ig_${Date.now()}_${archivos.length}`)
+          if (r?.info && !info) { info = r.info; urlInfo = urlIg }
           if (r?.tipo === "video" && r.file) { archivos.push({ archivo: r.file, tipo: "video" }); bajado = true }
           else if (r?.tipo === "imagen" && Array.isArray(r.files) && r.files.length) { for (const f of r.files) archivos.push({ archivo: f, tipo: "imagen" }); bajado = true }
           else if (r?.tipo === "album" && Array.isArray(r.items) && r.items.length) { for (const it of r.items) archivos.push({ archivo: it.file, tipo: it.tipo }); bajado = true }
@@ -88,7 +144,7 @@ export default {
         if (item.tipo === "video") {
           await sock.sendMessage(
             m.chat,
-            { video: buf, mimetype: "video/mp4", ...(primero ? { caption: "୲୳ EʀᴢᴀBᴏᴛ-MD/OFC - Instagram" } : {}) },
+            { video: buf, mimetype: "video/mp4", ...(primero ? { caption: info ? captionIg(info, urlInfo) : "୲୳ EʀᴢᴀBᴏᴛ-MD/OFC - Instagram" } : {}) },
             { quoted: m.mensaje || undefined }
           )
         } else {
