@@ -1656,6 +1656,32 @@ async function zetaCoreFacebook(url, prefix) {
   }
 }
 
+async function zetaCoreSpotify(url, prefix) {
+  let info = null
+  try {
+    const data = await zetaCoreJson("/spotify", new URLSearchParams({ query: url }))
+    info = data
+    const direct = data?.descarga_directa
+    if (direct) {
+      try {
+        const file = await zetaCoreSaveFile(String(direct), prefix, "audio")
+        return { file, tipo: "audio", info, aviso: data?.aviso || "" }
+      } catch (e) {
+        // si falla la descarga directa, intentar /dl como respaldo
+      }
+    }
+  } catch (e) {
+    // si /spotify fallo, no hay respaldo por /dl (kind spotify no existe en /dl)
+  }
+  if (info?.preview) {
+    try {
+      const file = await zetaCoreSaveFile(String(info.preview), prefix, "audio")
+      return { file, tipo: "audio", info, aviso: "Solo preview de 30s" }
+    } catch {}
+  }
+  throw new Error(info?.message || "no se pudo descargar el audio de Spotify")
+}
+
 async function zetaCorePin(query, limit = 5) {
   const data = await zetaCoreJson("/pin", new URLSearchParams({ query, limit: String(limit) }), 20000)
   const results = (Array.isArray(data.results) ? data.results : [])
@@ -2436,6 +2462,7 @@ export {
   zetaCoreX,
   zetaCoreInstagram,
   zetaCoreFacebook,
+  zetaCoreSpotify,
   zetaCoreTtSearch,
   zetaCorePin
 }
