@@ -2,8 +2,6 @@ import fs from "fs"
 import path from "path"
 import { panel } from "../../lib/handler.js"
 
-const UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
-
 function borrar(archivo) {
   try { if (archivo && fs.existsSync(archivo)) fs.unlinkSync(archivo) } catch {}
 }
@@ -21,38 +19,6 @@ function fmtFecha(iso) {
   if (Number.isNaN(d.getTime())) return ""
   const p = (x) => String(x).padStart(2, "0")
   return `${p(d.getDate())}/${p(d.getMonth() + 1)}/${d.getFullYear()}`
-}
-
-function esEnlaceSpotify(texto) {
-  return /spotify\.com\/track\/|spotify:track:/i.test(String(texto || ""))
-}
-
-async function buscarItunes(query) {
-  try {
-    const q = encodeURIComponent(String(query || "").trim())
-    const r = await fetch(`https://itunes.apple.com/search?term=${q}&media=music&limit=1`, {
-      headers: { "User-Agent": UA, Accept: "application/json" },
-      signal: AbortSignal.timeout(10000),
-    })
-    if (!r.ok) return null
-    const j = await r.json()
-    const it = Array.isArray(j?.results) && j.results[0]
-    if (!it) return null
-    return {
-      titulo: it.trackName || it.collectionName || "track",
-      artista: it.artistName || "",
-      album: it.collectionName || null,
-      genero: it.primaryGenreName || null,
-      duracion: it.trackTimeMillis ? Math.round(it.trackTimeMillis / 1000) : null,
-      fecha: it.releaseDate || null,
-      miniatura: it.artworkUrl100 ? it.artworkUrl100.replace("100x100", "600x600") : null,
-      preview: it.previewUrl || null,
-      spotify_url: null,
-      proveedor: "itunes+youtube",
-    }
-  } catch {
-    return null
-  }
 }
 
 function captionSpotify(info) {
@@ -94,22 +60,12 @@ export default {
     let info = null
     let motivo = ""
     try {
-      await m.reply(panel("DESCARGANDO", "> ⏳ Bajando el audio..."))
-      if (esEnlaceSpotify(texto)) {
-        const { zetaCoreSpotify } = await import("../../youtube.js")
-        const r = await zetaCoreSpotify(texto, `zenith_sp_${Date.now()}_${archivos.length}`)
-        if (r?.info) info = r.info
-        if (r?.file) archivos.push({ archivo: r.file, tipo: "audio" })
-      } else {
-        // Busqueda por nombre: iTunes para metadata + YouTube para audio completo.
-        const it = await buscarItunes(texto)
-        if (!it) throw new Error("no se encontro la cancion")
-        info = it
-        const { zetaCoreYt } = await import("../../youtube.js")
-        const file = await zetaCoreYt(`${it.titulo} ${it.artista}`, "audio", `zenith_sp_${Date.now()}_${archivos.length}`)
-        if (file) archivos.push({ archivo: file, tipo: "audio" })
-      }
+      const { zetaCoreSpotify } = await import("../../youtube.js")
+      const r = await zetaCoreSpotify(texto, `zenith_sp_${Date.now()}_${archivos.length}`)
+      if (r?.info) info = r.info
+      if (r?.file) archivos.push({ archivo: r.file, tipo: "audio" })
       if (!archivos.length) throw new Error("sin audio descargable")
+      // Enviar portada con info completa
       if (info?.miniatura) {
         try {
           await sock.sendMessage(m.chat, { image: { url: info.miniatura }, caption: captionSpotify(info) }, { quoted: m.mensaje || undefined })
@@ -120,6 +76,7 @@ export default {
       } else if (info) {
         await m.reply(captionSpotify(info))
       }
+      // Enviar audio
       for (const item of archivos) {
         const buf = fs.readFileSync(item.archivo)
         await sock.sendMessage(m.chat, { audio: buf, mimetype: "audio/mpeg", ptt: false }, { quoted: m.mensaje || undefined })
