@@ -33,8 +33,6 @@ function captionSpotify(info) {
   const fecha = fmtFecha(d.fecha)
   if (fecha) lineas.push(`📅 𝗙𝗲𝗰𝗵𝗮: ${fecha}`)
   if (d.explicito) lineas.push(`🔞 𝗘𝘅𝗽𝗹𝗶́𝗰𝗶𝘁𝗼: sí`)
-  if (d.proveedor) lineas.push(`🔌 𝗣𝗿𝗼𝘃𝗲𝗲𝗱𝗼𝗿: ${d.proveedor}`)
-  if (d.aviso) lineas.push(`ℹ️ ${d.aviso}`)
   let texto = `🌸 𝗘𝗥𝗭𝗔𝗕𝗢𝗧-𝗠𝗗 🌸\n✨ 🎵 𝗦𝗣𝗢𝗧𝗜𝗙𝗬 - 𝗔𝗨𝗗𝗜𝗢 ✨\n\n${lineas.join("\n")}`
   if (d.spotify_url) texto += `\n\n🔗 ${d.spotify_url}`
   texto += `\n\n🌸 ⬇️ 𝗗𝗲𝘀𝗰𝗮𝗿𝗴𝗮𝗱𝗼 𝗽𝗼𝗿 𝗘𝗿𝘇𝗮𝗕𝗼𝘁-𝗠𝗗 🌸`
