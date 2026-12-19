@@ -63,7 +63,28 @@ export default {
       const { zetaCoreSpotify } = await import("../../youtube.js")
       const r = await zetaCoreSpotify(texto, `zenith_sp_${Date.now()}_${archivos.length}`)
       if (r?.info) info = r.info
-      if (r?.file) archivos.push({ archivo: r.file, tipo: "audio" })
+      if (r?.file) {
+        // Quitar miniatura incrustada del MP3 (suele ser la de YouTube) para que
+        // WhatsApp no muestre una foto que no corresponde; la portada va aparte.
+        try {
+          const { execFile } = await import("child_process")
+          const { promisify } = await import("util")
+          const exec = promisify(execFile)
+          const ffmpegBin = (await import("ffmpeg-static")).default
+          const limpio = r.file.replace(/\.part$/, "") + "_clean.mp3"
+          await exec(ffmpegBin, ["-y", "-i", r.file, "-map", "0:a", "-c:a", "copy", "-map_metadata", "-1", limpio], { timeout: 120000 })
+          if (fs.existsSync(limpio) && fs.statSync(limpio).size > 1024) {
+            try { fs.unlinkSync(r.file) } catch {}
+            r.file = limpio
+            archivos.push({ archivo: r.file, tipo: "audio" })
+          } else {
+            archivos.push({ archivo: r.file, tipo: "audio" })
+          }
+        } catch (e) {
+          console.log(`[SPOTIFY] limpieza de metadata fallo: ${String(e?.message || e).slice(0, 120)}`)
+          archivos.push({ archivo: r.file, tipo: "audio" })
+        }
+      }
       if (!archivos.length) throw new Error("sin audio descargable")
       // Enviar portada con info completa
       if (info?.miniatura) {
