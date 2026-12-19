@@ -54,6 +54,7 @@ export default {
     }
     m.reaccionar(["⏳", "📥"]).catch(() => {})
     let archivos = []
+    let motivo = ""
     try {
       await m.reply(panel("DESCARGANDO", "> ⏳ Bajando la publicación de Instagram..."))
       for (const urlIg of urls.slice(0, 10)) {
@@ -66,7 +67,8 @@ export default {
           else if (r?.tipo === "imagen" && Array.isArray(r.files) && r.files.length) { for (const f of r.files) archivos.push({ archivo: f, tipo: "imagen" }); bajado = true }
           else if (r?.tipo === "album" && Array.isArray(r.items) && r.items.length) { for (const it of r.items) archivos.push({ archivo: it.file, tipo: it.tipo }); bajado = true }
         } catch (eZeta) {
-          console.log(`[IG] ZETA-CORE fallo: ${String(eZeta?.message || eZeta).slice(0, 140)}`)
+          motivo = String(eZeta?.message || eZeta)
+          console.log(`[IG] ZETA-CORE fallo: ${motivo.slice(0, 140)}`)
         }
         if (!bajado) {
           try {
@@ -74,6 +76,7 @@ export default {
             const archivo = await nexuryVideoSocial(urlIg)
             if (archivo) { archivos.push({ archivo, tipo: "video" }); bajado = true }
           } catch (eNexury) {
+            if (!motivo) motivo = String(eNexury?.message || eNexury)
             console.log(`[IG] Nexury fallo: ${String(eNexury?.message || eNexury).slice(0, 140)}`)
           }
         }
@@ -96,7 +99,7 @@ export default {
       m.reaccionar(["✅"]).catch(() => {})
     } catch (error) {
       console.log(`[IG] fallo: ${String(error?.message || error).slice(0, 160)}`)
-      await m.reply(panel("ERROR EN INSTAGRAM", "❌ No pude descargar esa publicación.\n> Probá con otro link"))
+      await m.reply(panel("ERROR EN INSTAGRAM", `❌ No pude descargar esa publicación.\n> Probá con otro link${motivo ? `\n> Motivo: ${motivo.slice(0, 140)}` : ""}`))
       m.reaccionar(["❌"]).catch(() => {})
     } finally {
       for (const item of archivos) borrar(item.archivo)

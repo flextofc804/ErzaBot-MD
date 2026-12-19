@@ -1338,35 +1338,61 @@ function zetaCoreBase() {
   return zetaCoreConfig().base
 }
 
+// Bases a probar: primero la configurada (entorno o zeta-core.txt) y siempre
+// la de onrender como respaldo. Si la configurada no tiene la ruta o falla,
+// se usa onrender y los comandos siguen funcionando.
+function zetaCoreBases() {
+  const principal = zetaCoreConfig().base
+  const lista = []
+  if (principal) lista.push(principal)
+  if (!lista.includes(ZETA_CORE_DEFAULT)) lista.push(ZETA_CORE_DEFAULT)
+  return lista
+}
+
+function esRutaInexistente(status, msg) {
+  return status === 404 || /ruta no encontrada/i.test(String(msg || ""))
+}
+
 async function zetaCoreJson(route, params, timeoutMs = 60000) {
   const config = zetaCoreConfig()
-  const url = `${config.base}${route}?${params.toString()}`
   const headers = { "User-Agent": "zenith-bot/1.0", Accept: "application/json" }
   if (config.bypass) headers["x-vercel-protection-bypass"] = config.bypass
-  const response = await fetch(url, {
-    headers,
-    signal: AbortSignal.timeout(timeoutMs)
-  })
-  const contentType = response.headers.get("content-type") || ""
-  if (!/json/i.test(contentType)) {
-    throw new Error(`la API respondió HTML (HTTP ${response.status}); en Vercel: Settings → Deployment Protection → poner Disabled y redeploy`)
+  const bases = zetaCoreBases()
+  let ultimoError = null
+  for (let i = 0; i < bases.length; i++) {
+    const base = bases[i]
+    try {
+      const url = `${base}${route}?${params.toString()}`
+      const response = await fetch(url, { headers, signal: AbortSignal.timeout(timeoutMs) })
+      const contentType = response.headers.get("content-type") || ""
+      if (!/json/i.test(contentType)) throw new Error(`la API respondió HTML (HTTP ${response.status})`)
+      if (response.status === 401) throw new Error(`la API bloqueó el pedido (401)`)
+      const data = await response.json()
+      if (!data || data.ok !== true) {
+        const msg =
+          data?.error?.message ||
+          (typeof data?.error === "string" ? data.error : null) ||
+          data?.message ||
+          `HTTP ${response.status}`
+        const err = new Error(msg)
+        err.status = response.status
+        err.reintentar = data?.reintentar === true
+        // Base sin la ruta pedida: se prueba la siguiente base.
+        if (esRutaInexistente(response.status, msg) && i < bases.length - 1) {
+          ultimoError = err
+          continue
+        }
+        throw err
+      }
+      if (i > 0) log(`ZETA-CORE: respondió el respaldo ${base}`)
+      return data
+    } catch (e) {
+      ultimoError = e
+      if (i >= bases.length - 1) throw ultimoError
+      log(`ZETA-CORE falló en ${base} (${String(e?.message || e).slice(0, 80)}); probando ${bases[i + 1]}`)
+    }
   }
-  if (response.status === 401) {
-    throw new Error(`Vercel bloqueó el pedido (401); en Vercel: Settings → Deployment Protection → poner Disabled y redeploy`)
-  }
-  const data = await response.json()
-  if (!data || data.ok !== true) {
-    const msg =
-      data?.error?.message ||
-      (typeof data?.error === "string" ? data.error : null) ||
-      data?.message ||
-      `HTTP ${response.status}`
-    const err = new Error(msg)
-    err.status = response.status
-    err.reintentar = data?.reintentar === true
-    throw err
-  }
-  return data
+  throw ultimoError || new Error("sin base de ZETA-CORE")
 }
 
 async function zetaCoreSaveFile(directUrl, prefix, kind) {
@@ -1390,20 +1416,30 @@ async function zetaCoreDl(query, kind, prefix, quality) {
     key: config.dlKey
   })
   if (quality && (kind === "audio" || kind === "video")) params.set("quality", String(quality))
-  const url = `${config.base}/dl?${params.toString()}`
   const output = path.join(root, `${prefix}.part`)
-  const file = await downloadApiFile(
-    url,
-    output,
-    kind,
-    config.bypass ? { "x-vercel-protection-bypass": config.bypass } : {}
-  )
-  if (fs.existsSync(file) && fs.statSync(file).size > 10240) {
-    log(`descarga OK vía ZETA-CORE /dl`)
-    return file
+  const bases = zetaCoreBases()
+  let ultimoError = null
+  for (let i = 0; i < bases.length; i++) {
+    const url = `${bases[i]}/dl?${params.toString()}`
+    try {
+      const file = await downloadApiFile(
+        url,
+        output,
+        kind,
+        config.bypass ? { "x-vercel-protection-bypass": config.bypass } : {}
+      )
+      if (fs.existsSync(file) && fs.statSync(file).size > 10240) {
+        log(`descarga OK vía ZETA-CORE /dl (${bases[i]})`)
+        return file
+      }
+      removeFile(file)
+      throw new Error("archivo vacío de ZETA-CORE /dl")
+    } catch (e) {
+      ultimoError = e
+      if (i < bases.length - 1) log(`ZETA-CORE /dl falló en ${bases[i]} (${String(e?.message || e).slice(0, 80)}); probando ${bases[i + 1]}`)
+    }
   }
-  removeFile(file)
-  throw new Error("archivo vacío de ZETA-CORE /dl")
+  throw ultimoError || new Error("falló la descarga de ZETA-CORE /dl")
 }
 
 async function zetaCoreYt(query, kind, prefix) {
