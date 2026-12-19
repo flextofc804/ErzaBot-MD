@@ -1,4 +1,4 @@
-import { panel } from "../../lib/handler.js"
+import { numeroBotOficial } from "../../lib/handler.js"
 
 function duracion(segundos) {
   const total = Math.max(0, Math.floor(segundos))
@@ -8,6 +8,10 @@ function duracion(segundos) {
   if (horas > 0) return `${horas}h ${minutos}m`
   if (minutos > 0) return `${minutos}m ${segundosRestantes}s`
   return `${segundosRestantes}s`
+}
+
+function soloDigitos(valor) {
+  return String(valor || "").split(":")[0].split("@")[0].replace(/[^0-9]/g, "")
 }
 
 export default {
@@ -20,34 +24,59 @@ export default {
   description: "Muestra los sub-bots activos en tiempo real",
   async execute(sock, m, args, ctx) {
     if (!ctx.subbotManager) {
-      await m.reply(panel("SUB-BOT", "> El gestor de sub-bots no está disponible en esta instancia"))
+      await m.reply(
+        [
+          "✦ ˚₊‧ 𝓑𝓞𝓣𝓢 𝓐𝓒𝓣𝓘𝓥𝓞𝓢 ‧₊˚ ✦",
+          "─── ⋆⋅☆⋅⋆ ───",
+          "",
+          "✦ El gestor de sub-bots no está disponible en esta instancia",
+          "",
+          "✦ ˚₊‧ ErzaBot-MD ‧₊˚ ✦"
+        ].join("\n")
+      )
       return
     }
 
-    const numeroPrincipal = String(sock.user?.id || "").split(":")[0].split("@")[0] || "desconocido"
-    const lista = ctx.subbotManager.listar()
-    const lineas = ["⦿ *BOT PRINCIPAL*", `> +${numeroPrincipal} · ✅ En línea`, ""]
+    // El número principal sale de la sesión del bot oficial. Así el +57 sigue
+    // arriba como BOT PRINCIPAL aunque el comando lo escriba un sub-bot.
+    const numeroPrincipal =
+      numeroBotOficial() || soloDigitos(sock.user?.id) || "desconocido"
+    const lista = ctx.subbotManager
+      .listar()
+      .filter((sub) => String(sub.numero) !== numeroPrincipal)
+
+    const lineas = []
+    lineas.push("✦ ˚₊‧ 𝓑𝓞𝓣𝓢 𝓐𝓒𝓣𝓘𝓥𝓞𝓢 ‧₊˚ ✦")
+    lineas.push("─── ⋆⋅☆⋅⋆ ───")
+    lineas.push("")
+    lineas.push("⋆ 🤖 BOT PRINCIPAL ⋆")
+    lineas.push(`✦ +${numeroPrincipal} — ✅ En línea`)
+    lineas.push("")
 
     if (!lista.length) {
-      lineas.push("⦿ *SUB-BOTS*")
-      lineas.push("> No hay sub-bots vinculados")
-      lineas.push(`> Conectá uno con *${ctx.prefix}code*`)
+      lineas.push("⋆ 👥 SUB-BOTS ⋆")
+      lineas.push("✦ No hay sub-bots vinculados")
+      lineas.push(`✦ Conectá uno con ${ctx.prefix}code`)
     } else {
       const conectados = lista.filter((sub) => sub.conectado).length
-      lineas.push(`⦿ *SUB-BOTS* (${conectados}/${lista.length} conectados)`)
+      lineas.push("⋆ 👥 SUB-BOTS ⋆")
+      lineas.push(`✦ Activos: ${conectados} de ${lista.length}`)
+      lineas.push("")
       lista.forEach((sub, indice) => {
         const estado = sub.conectado ? "✅ Conectado" : "⏳ Reconectando"
-        lineas.push(`> ${indice + 1}. +${sub.numero}`)
-        lineas.push(`>    Estado: ${estado}`)
-        lineas.push(`>    Tiempo: ${duracion(sub.segundos)}`)
+        lineas.push(`✦ ${indice + 1}. +${sub.numero} — ${estado} (${duracion(sub.segundos)})`)
         // El código NUNCA se muestra acá: cualquiera que escriba .bots lo
         // vería y podría robar la vinculación del sub-bot con otro celular.
-        if (!sub.conectado && sub.codigo) lineas.push(">    🔒 Vinculación en curso (el código se envió por mensaje privado)")
+        if (!sub.conectado && sub.codigo) {
+          lineas.push("✦ 🔒 Vinculación en curso (el código se envió por mensaje privado)")
+        }
       })
     }
 
     lineas.push("")
-    lineas.push(`> 🧹 Borrar uno: *${ctx.prefix}delbot <número>*`)
-    await m.reply(panel("BOTS ACTIVOS", lineas.join("\n")))
+    lineas.push("─── ⋆⋅☆⋅⋆ ───")
+    lineas.push(`✦ 🧹 Borrar uno: ${ctx.prefix}delbot <número>`)
+    lineas.push("✦ ˚₊‧ ErzaBot-MD ‧₊˚ ✦")
+    await m.reply(lineas.join("\n"))
   }
 }
