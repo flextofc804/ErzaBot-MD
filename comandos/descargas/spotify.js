@@ -27,12 +27,32 @@ function esEnlaceSpotify(texto) {
   return /spotify\.com\/track\/|spotify:track:/i.test(String(texto || ""))
 }
 
-function extraerEnlaceSpotify(texto) {
-  const m = String(texto || "").match(/https?:\/\/open\.spotify\.com\/track\/[A-Za-z0-9]+/i)
-  if (m) return m[0]
-  const m2 = String(texto || "").match(/spotify:track:[A-Za-z0-9]+/i)
-  if (m2) return m2[0]
-  return String(texto || "").trim()
+async function buscarItunes(query) {
+  try {
+    const q = encodeURIComponent(String(query || "").trim())
+    const r = await fetch(`https://itunes.apple.com/search?term=${q}&media=music&limit=1`, {
+      headers: { "User-Agent": UA, Accept: "application/json" },
+      signal: AbortSignal.timeout(10000),
+    })
+    if (!r.ok) return null
+    const j = await r.json()
+    const it = Array.isArray(j?.results) && j.results[0]
+    if (!it) return null
+    return {
+      titulo: it.trackName || it.collectionName || "track",
+      artista: it.artistName || "",
+      album: it.collectionName || null,
+      genero: it.primaryGenreName || null,
+      duracion: it.trackTimeMillis ? Math.round(it.trackTimeMillis / 1000) : null,
+      fecha: it.releaseDate || null,
+      miniatura: it.artworkUrl100 ? it.artworkUrl100.replace("100x100", "600x600") : null,
+      preview: it.previewUrl || null,
+      spotify_url: null,
+      proveedor: "itunes+youtube",
+    }
+  } catch {
+    return null
+  }
 }
 
 function captionSpotify(info) {
@@ -66,46 +86,33 @@ export default {
   async execute(sock, m, args, ctx) {
     const texto = String(args.join(" ") || "").trim()
     if (!texto) {
-      await m.reply(panel("USO DEL COMANDO", `> Mandame el link del track:\n> *${ctx.prefix}spotify https://open.spotify.com/track/...*`))
-      return
-    }
-    const urls = texto.split(/\s+/).filter((u) => esEnlaceSpotify(u))
-    if (!urls.length) {
-      // aceptar texto suelto como link
-      if (esEnlaceSpotify(texto)) urls.push(texto)
-    }
-    if (!urls.length) {
-      await m.reply(panel("ENLACE INVÁLIDO", "> Mandame un link de Spotify"))
+      await m.reply(panel("USO DEL COMANDO", `> Mandame el link o el nombre del track:\n> *${ctx.prefix}spotify https://open.spotify.com/track/...*\n> *${ctx.prefix}spotify hola beba*`))
       return
     }
     m.reaccionar(["⏳", "🎵"]).catch(() => {})
     let archivos = []
     let info = null
-    let urlInfo = ""
     let motivo = ""
     try {
-      await m.reply(panel("DESCARGANDO", "> ⏳ Bajando el audio de Spotify..."))
-      for (const urlSp of urls.slice(0, 5)) {
-        let bajado = false
-        try {
-          const { zetaCoreSpotify } = await import("../../youtube.js")
-          const r = await zetaCoreSpotify(urlSp, `zenith_sp_${Date.now()}_${archivos.length}`)
-          if (r?.info && !info) { info = r.info; urlInfo = urlSp }
-          if (r?.file) { archivos.push({ archivo: r.file, tipo: "audio" }); bajado = true }
-        } catch (eZeta) {
-          motivo = String(eZeta?.message || eZeta)
-          console.log(`[SPOTIFY] ZETA-CORE fallo: ${motivo.slice(0, 140)}`)
-        }
-        if (!bajado) {
-          // sin respaldo adicional
-        }
+      await m.reply(panel("DESCARGANDO", "> ⏳ Bajando el audio..."))
+      if (esEnlaceSpotify(texto)) {
+        const { zetaCoreSpotify } = await import("../../youtube.js")
+        const r = await zetaCoreSpotify(texto, `zenith_sp_${Date.now()}_${archivos.length}`)
+        if (r?.info) info = r.info
+        if (r?.file) archivos.push({ archivo: r.file, tipo: "audio" })
+      } else {
+        // Busqueda por nombre: iTunes para metadata + YouTube para audio completo.
+        const it = await buscarItunes(texto)
+        if (!it) throw new Error("no se encontro la cancion")
+        info = it
+        const { zetaCoreYt } = await import("../../youtube.js")
+        const file = await zetaCoreYt(`${it.titulo} ${it.artista}`, "audio", `zenith_sp_${Date.now()}_${archivos.length}`)
+        if (file) archivos.push({ archivo: file, tipo: "audio" })
       }
       if (!archivos.length) throw new Error("sin audio descargable")
-      // Enviar portada con info completa primero
       if (info?.miniatura) {
         try {
-          const portada = info.miniatura
-          await sock.sendMessage(m.chat, { image: { url: portada }, caption: captionSpotify(info) }, { quoted: m.mensaje || undefined })
+          await sock.sendMessage(m.chat, { image: { url: info.miniatura }, caption: captionSpotify(info) }, { quoted: m.mensaje || undefined })
         } catch (e) {
           console.log(`[SPOTIFY] portada fallo: ${String(e?.message || e).slice(0, 120)}`)
           await m.reply(captionSpotify(info))
@@ -113,19 +120,14 @@ export default {
       } else if (info) {
         await m.reply(captionSpotify(info))
       }
-      // Enviar audio
       for (const item of archivos) {
         const buf = fs.readFileSync(item.archivo)
-        await sock.sendMessage(
-          m.chat,
-          { audio: buf, mimetype: "audio/mpeg", ptt: false },
-          { quoted: m.mensaje || undefined }
-        )
+        await sock.sendMessage(m.chat, { audio: buf, mimetype: "audio/mpeg", ptt: false }, { quoted: m.mensaje || undefined })
       }
       m.reaccionar(["✅", "🎵"]).catch(() => {})
     } catch (error) {
       console.log(`[SPOTIFY] fallo: ${String(error?.message || error).slice(0, 160)}`)
-      await m.reply(panel("ERROR EN SPOTIFY", `❌ No pude descargar ese track.\n> Probá con otro link${motivo ? `\n> Motivo: ${motivo.slice(0, 140)}` : ""}`))
+      await m.reply(panel("ERROR EN SPOTIFY", `❌ No pude descargar ese track.\n> Probá con otro nombre o link${motivo ? `\n> Motivo: ${motivo.slice(0, 140)}` : ""}`))
       m.reaccionar(["❌"]).catch(() => {})
     } finally {
       for (const item of archivos) borrar(item.archivo)
