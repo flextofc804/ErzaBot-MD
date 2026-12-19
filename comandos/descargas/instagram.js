@@ -33,27 +33,6 @@ function enlacesDe(data, salida = []) {
   return salida
 }
 
-async function bajarDeZeta(urlIg) {
-  const axios = (await import("axios")).default
-  const r = await axios.get("https://zeta-core-api.vercel.app/instagram", {
-    params: { query: urlIg },
-    timeout: 60000,
-    headers: { "User-Agent": "zenith-bot/1.0", Accept: "application/json" }
-  })
-  const data = r.data
-  if (!data || data.ok !== true) throw new Error("la API vieja no devolvió media")
-  const links = enlacesDe(data).filter((u) => /fbcdn|cdninstagram|\.(mp4|jpg|jpeg|webp|png)/i.test(u))
-  const archivos = []
-  for (const enlace of [...new Set(links)].slice(0, 10)) {
-    try {
-      const tipo = ES_IMAGEN.test(enlace) ? "imagen" : "video"
-      archivos.push({ archivo: await bajarUrl(enlace, tipo), tipo })
-    } catch {}
-  }
-  if (!archivos.length) throw new Error("sin media descargable")
-  return archivos
-}
-
 export default {
   command: ["instagram", "reel", "ig"],
   category: "descargas",
@@ -79,22 +58,23 @@ export default {
       await m.reply(panel("DESCARGANDO", "> ⏳ Bajando la publicación de Instagram..."))
       for (const urlIg of urls.slice(0, 10)) {
         let bajado = false
+        // Primero zeta-core (onrender): es la fuente que responde siempre.
         try {
-          const { nexuryVideoSocial } = await import("../../lib/nexury.js")
-          const archivo = await nexuryVideoSocial(urlIg)
-          if (archivo) { archivos.push({ archivo, tipo: "video" }); bajado = true }
-        } catch (eNexury) {
-          console.log(`[IG] Nexury fallo: ${String(eNexury?.message || eNexury).slice(0, 140)}`)
+          const { zetaCoreInstagram } = await import("../../youtube.js")
+          const r = await zetaCoreInstagram(urlIg, `zenith_ig_${Date.now()}_${archivos.length}`)
+          if (r?.tipo === "video" && r.file) { archivos.push({ archivo: r.file, tipo: "video" }); bajado = true }
+          else if (r?.tipo === "imagen" && Array.isArray(r.files) && r.files.length) { for (const f of r.files) archivos.push({ archivo: f, tipo: "imagen" }); bajado = true }
+          else if (r?.tipo === "album" && Array.isArray(r.items) && r.items.length) { for (const it of r.items) archivos.push({ archivo: it.file, tipo: it.tipo }); bajado = true }
+        } catch (eZeta) {
+          console.log(`[IG] ZETA-CORE fallo: ${String(eZeta?.message || eZeta).slice(0, 140)}`)
         }
         if (!bajado) {
           try {
-            const { zetaCoreInstagram } = await import("../../youtube.js")
-            const r = await zetaCoreInstagram(urlIg, `zenith_ig_${Date.now()}_${archivos.length}`)
-            if (r?.tipo === "video" && r.file) archivos.push({ archivo: r.file, tipo: "video" })
-            else if (r?.tipo === "imagen" && Array.isArray(r.files)) for (const f of r.files) archivos.push({ archivo: f, tipo: "imagen" })
-            else if (r?.tipo === "album" && Array.isArray(r.items)) for (const it of r.items) archivos.push({ archivo: it.file, tipo: it.tipo })
-          } catch (eZeta) {
-            console.log(`[IG] ZETA-CORE fallo: ${String(eZeta?.message || eZeta).slice(0, 140)}`)
+            const { nexuryVideoSocial } = await import("../../lib/nexury.js")
+            const archivo = await nexuryVideoSocial(urlIg)
+            if (archivo) { archivos.push({ archivo, tipo: "video" }); bajado = true }
+          } catch (eNexury) {
+            console.log(`[IG] Nexury fallo: ${String(eNexury?.message || eNexury).slice(0, 140)}`)
           }
         }
       }

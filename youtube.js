@@ -1271,6 +1271,8 @@ function esErrorReintentable(msg) {
   const texto = String(msg || "")
   // Restriccion de edad / video inexistente: PERMANENTES, reintentar no cambia nada
   if (/restriccion de edad|AGE_CHECK|VIDEO_UNAVAILABLE|no esta disponible/i.test(texto)) return false
+  // Corte de red/timeout (por ejemplo el arranque en frio de Render): se reintenta
+  if (/timeout|timed out|aborted|abort|fetch failed|ECONN|socket|network/i.test(texto)) return true
   return texto.includes("IP_BLOQUEADA") || /anti-bot/i.test(texto)
 }
 
@@ -1306,9 +1308,12 @@ const VERCEL_MUERTO = /zeta-core-api\.vercel\.app/i
 function zetaCoreConfig() {
   const envBase = String(process.env.ZETA_CORE_URL || "").trim().replace(/\/+$/, "")
   const envKey = String(process.env.ZETA_CORE_KEY || process.env.DL_KEY || "").trim()
-  let base = /^https?:\/\//i.test(envBase) ? envBase : ZETA_CORE_DEFAULT
+  const envValida = /^https?:\/\//i.test(envBase) && !VERCEL_MUERTO.test(envBase)
+  let base = envValida ? envBase : ZETA_CORE_DEFAULT
   let bypass = null
-  let dlKey = envKey || null
+  // La clave de /dl ya está en config.js y en la API; se usa como respaldo
+  // para que Instagram/Facebook funcionen aunque no exista zeta-core.txt.
+  let dlKey = envKey || "enzo-flext-2026"
   try {
     const file = path.join(root, "zeta-core.txt")
     if (fs.existsSync(file)) {
@@ -1318,7 +1323,7 @@ function zetaCoreConfig() {
         .map((l) => l.trim())
         .filter(Boolean)
       const baseArchivo = lines[0] && /^https?:\/\//.test(lines[0]) ? lines[0].replace(/\/+$/, "") : ""
-      if (!/^https?:\/\//i.test(envBase) && baseArchivo && !VERCEL_MUERTO.test(baseArchivo)) base = baseArchivo
+      if (!envValida && baseArchivo && !VERCEL_MUERTO.test(baseArchivo)) base = baseArchivo
       const segunda = lines[1] || ""
       const tercera = lines[2] || ""
       const pareceBypass = /^[a-zA-Z0-9]{25,}$/.test(segunda)
