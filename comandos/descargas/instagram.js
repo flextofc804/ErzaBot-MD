@@ -88,9 +88,13 @@ export default {
         }
         if (!bajado) {
           try {
-            archivos.push(...(await bajarDeZeta(urlIg)))
+            const { zetaCoreInstagram } = await import("../../youtube.js")
+            const r = await zetaCoreInstagram(urlIg, `zenith_ig_${Date.now()}_${archivos.length}`)
+            if (r?.tipo === "video" && r.file) archivos.push({ archivo: r.file, tipo: "video" })
+            else if (r?.tipo === "imagen" && Array.isArray(r.files)) for (const f of r.files) archivos.push({ archivo: f, tipo: "imagen" })
+            else if (r?.tipo === "album" && Array.isArray(r.items)) for (const it of r.items) archivos.push({ archivo: it.file, tipo: it.tipo })
           } catch (eZeta) {
-            console.log(`[IG] API vieja fallo: ${String(eZeta?.message || eZeta).slice(0, 140)}`)
+            console.log(`[IG] ZETA-CORE fallo: ${String(eZeta?.message || eZeta).slice(0, 140)}`)
           }
         }
       }

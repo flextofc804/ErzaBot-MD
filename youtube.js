@@ -1300,9 +1300,15 @@ async function zetaCoreDlRetry(query, kind, prefix, quality) {
   throw lastError
 }
 
-const ZETA_CORE_DEFAULT = "https://zeta-core-api.vercel.app"
+const ZETA_CORE_DEFAULT = "https://zeta-core-api-vercel-app.onrender.com"
+const VERCEL_MUERTO = /zeta-core-api\.vercel\.app/i
 
 function zetaCoreConfig() {
+  const envBase = String(process.env.ZETA_CORE_URL || "").trim().replace(/\/+$/, "")
+  const envKey = String(process.env.ZETA_CORE_KEY || process.env.DL_KEY || "").trim()
+  let base = /^https?:\/\//i.test(envBase) ? envBase : ZETA_CORE_DEFAULT
+  let bypass = null
+  let dlKey = envKey || null
   try {
     const file = path.join(root, "zeta-core.txt")
     if (fs.existsSync(file)) {
@@ -1311,18 +1317,16 @@ function zetaCoreConfig() {
         .split(/\r?\n/)
         .map((l) => l.trim())
         .filter(Boolean)
-      const base = lines[0] && /^https?:\/\//.test(lines[0]) ? lines[0].replace(/\/+$/, "") : ZETA_CORE_DEFAULT
+      const baseArchivo = lines[0] && /^https?:\/\//.test(lines[0]) ? lines[0].replace(/\/+$/, "") : ""
+      if (!/^https?:\/\//i.test(envBase) && baseArchivo && !VERCEL_MUERTO.test(baseArchivo)) base = baseArchivo
       const segunda = lines[1] || ""
       const tercera = lines[2] || ""
       const pareceBypass = /^[a-zA-Z0-9]{25,}$/.test(segunda)
-      return {
-        base,
-        bypass: pareceBypass ? segunda : null,
-        dlKey: tercera || (!pareceBypass && segunda ? segunda : null)
-      }
+      bypass = pareceBypass ? segunda : null
+      if (!dlKey) dlKey = tercera || (!pareceBypass && segunda ? segunda : null)
     }
   } catch {}
-  return { base: ZETA_CORE_DEFAULT, bypass: null, dlKey: null }
+  return { base, bypass, dlKey }
 }
 
 function zetaCoreBase() {
