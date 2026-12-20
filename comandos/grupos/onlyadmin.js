@@ -34,7 +34,12 @@ if (!isGroup) {
 }
 if (!(await isAdmin())) { await reply("Solo admins pueden usar este comando"); return }
 const onlyadminSettings = getGroupSettings(from)
-onlyadminSettings.onlyadmin = !onlyadminSettings.onlyadmin
+const accion = String(args[0] || "").toLowerCase()
+const ACCIONES_ON = ["on", "activar", "encender", "1", "true", "si", "sí"]
+const ACCIONES_OFF = ["off", "desactivar", "apagar", "0", "false", "no"]
+if (ACCIONES_ON.includes(accion)) onlyadminSettings.onlyadmin = true
+else if (ACCIONES_OFF.includes(accion)) onlyadminSettings.onlyadmin = false
+else onlyadminSettings.onlyadmin = !onlyadminSettings.onlyadmin
 saveDB()
 await reply(`Solo admins: ${onlyadminSettings.onlyadmin ? "Activado" : "Desactivado"}`)
   }
