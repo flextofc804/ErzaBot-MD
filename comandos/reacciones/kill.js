@@ -1,3 +1,4 @@
+import { enviarGifReaccion } from "../../lib/reacciones-gif.js"
 export default {
   command: ["kill"],
   category: "reacciones",
@@ -8,12 +9,15 @@ export default {
   description: "Reacción: elimina a",
   async execute(sock, m, args, ctx) {
     const emojis = ["🔪", "💀"]
-    m.reaccionar(emojis).catch(() => {})
+    await m.reaccionar(emojis).catch(() => {})
     const objetivo = (m.mentioned && m.mentioned[0]) || (m.key && m.key.participant) || ""
     const propio = String(m.sender || "").split("@")[0].split(":")[0]
     const ajeno = String(objetivo || "").split("@")[0].split(":")[0]
     const menciones = ajeno && ajeno !== propio ? [objetivo] : []
     const sufijo = menciones.length ? ` a @${ajeno}` : ""
-    await m.reply(`${emojis[0]} *@${m.senderNumber}* elimina a${sufijo}`, menciones.length ? { mentions: menciones } : undefined)
+    const texto = `${emojis[0]} *@${m.senderNumber}* elimina a${sufijo}`
+    const opciones = menciones.length ? { mentions: menciones } : {}
+    const enviado = await enviarGifReaccion(sock, m, "kill", texto, opciones)
+    if (!enviado) await m.reply(texto, menciones.length ? { mentions: menciones } : undefined)
   }
 }
