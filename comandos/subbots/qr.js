@@ -24,7 +24,8 @@ export default {
     let numeroObjetivo = soloDigitos(args[0] || "")
 
     if (!numeroObjetivo) {
-      const propio = soloDigitos(m.senderNumber || "")
+      // Si la cuenta es @lid (nombre de usuario), solo se usa un teléfono real resuelto.
+      const propio = m.senderEsLid ? soloDigitos(m.numeroReal || "") : soloDigitos(m.senderNumber || "")
       numeroObjetivo = esNumeroValido(propio) && propio !== numeroBot ? propio : ""
     }
 
@@ -38,8 +39,9 @@ export default {
           "NECESITO TU NÚMERO",
           [
             "> No pude detectar tu número automáticamente 😕",
-            "> Escribilo con código de país y sin +:",
-            "> *" + ctx.prefix + "qr 5491127289595*"
+            "> Si tu cuenta usa nombre de usuario, escribí igual tu número real:",
+            "> *" + ctx.prefix + "qr 5491127289595*",
+            "> Con código de país y sin +"
           ].join("\n")
         )
       )
@@ -90,12 +92,17 @@ export default {
       )
     )
 
+    const duenoSolicitante =
+      soloDigitos(m.numeroReal || "") ||
+      (m.senderEsLid ? "" : soloDigitos(m.senderNumber || "")) ||
+      numeroObjetivo
+
     try {
       const resultado = await ctx.subbotManager.crear(numeroObjetivo, {
         sock,
         jid: m.chat,
         modoQr: true,
-        dueno: m.senderNumber
+        dueno: duenoSolicitante
       })
       if (resultado?.yaVinculado) {
         await m.reply(

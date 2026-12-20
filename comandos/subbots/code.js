@@ -40,7 +40,8 @@ export default {
     let numeroObjetivo = soloDigitos(args[0] || "")
 
     if (!numeroObjetivo) {
-      const propio = soloDigitos(m.senderNumber || "")
+      // Si la cuenta es @lid (nombre de usuario), solo se usa un teléfono real resuelto.
+      const propio = m.senderEsLid ? soloDigitos(m.numeroReal || "") : soloDigitos(m.senderNumber || "")
       numeroObjetivo = esNumeroValido(propio) && propio !== numeroBot ? propio : ""
     }
 
@@ -54,8 +55,9 @@ export default {
           "NECESITO TU NÚMERO",
           [
             "> No pude detectar tu número automáticamente 😕",
-            "> Escribilo con código de país y sin +:",
-            "> *" + ctx.prefix + "code 5491127289595*"
+            "> Si tu cuenta usa nombre de usuario, escribí igual tu número real:",
+            "> *" + ctx.prefix + "code 5491127289595*",
+            "> Con código de país y sin +"
           ].join("\n")
         )
       )
@@ -101,12 +103,17 @@ export default {
       return
     }
 
+    const duenoSolicitante =
+      soloDigitos(m.numeroReal || "") ||
+      (m.senderEsLid ? "" : soloDigitos(m.senderNumber || "")) ||
+      numeroObjetivo
+
     try {
       const resultado = await ctx.subbotManager.crear(numeroObjetivo, {
         sock,
         jid: m.chat,
         pushName: m.pushName,
-        dueno: m.senderNumber
+        dueno: duenoSolicitante
       })
       if (!resultado.codigo) {
         const entrada = ctx.subbotManager.obtener?.(resultado.numero)
@@ -137,7 +144,8 @@ export default {
         const reintentado = await ctx.subbotManager.crear(numeroObjetivo, {
           sock,
           jid: m.chat,
-          pushName: m.pushName
+          pushName: m.pushName,
+          dueno: duenoSolicitante
         })
         if (!reintentado?.codigo) {
           // ÚNICO mensaje de error: corto y sin detalles técnicos.

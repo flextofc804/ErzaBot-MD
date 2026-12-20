@@ -15,7 +15,7 @@ export default {
       return
     }
 
-    const propio = soloDigitos(m.senderNumber || "")
+    const propio = m.senderEsLid ? soloDigitos(m.numeroReal || "") : soloDigitos(m.senderNumber || "")
     const numero = soloDigitos(args[0] || "") || propio
 
     if (!/^\d{8,13}$/.test(numero)) {
