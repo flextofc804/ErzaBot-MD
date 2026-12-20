@@ -1235,7 +1235,9 @@ async function downloadApiFile(url, destination, kind, extraHeaders = {}) {
     }
     head.stream.resume()
   } catch (e) {
-    if (/^HTTP \d/.test(String(e?.message || ""))) throw e
+    // HEAD no soportado por ese CDN: se sigue con GET simple.
+    disposition = ""
+    contentType = ""
   }
   if (/json/i.test(contentType)) {
     try {
