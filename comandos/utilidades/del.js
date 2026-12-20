@@ -28,6 +28,10 @@ export default {
     const saveDB = ctx.guardarDB
     const getGroupMeta = (s, j) => obtenerMetaGrupo(s, j || from)
 
+if (isGroup && !(await isAdmin())) {
+  await reply("Solo admins pueden usar este comando")
+  return
+}
 const delContext = msg.message.extendedTextMessage?.contextInfo || Object.values(msg.message).find(v => v && typeof v === "object" && v.contextInfo)?.contextInfo
 if (!delContext?.stanzaId) {
   await reply("Responde a un mensaje con #del")

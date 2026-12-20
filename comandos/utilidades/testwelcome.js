@@ -33,6 +33,10 @@ if (!isGroup) {
   await reply("Este comando solo funciona en grupos")
   return
 }
+if (!(await isAdmin())) {
+  await reply("Solo admins pueden usar este comando")
+  return
+}
 const testSettings = getGroupSettings(from)
 let testMeta = null
 try { testMeta = await sock.groupMetadata(from) } catch {}
