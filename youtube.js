@@ -1,4 +1,5 @@
 import fs from "fs"
+import { pedirJson, descargarArchivo, abrirRespuesta } from "./lib/zeta-download.js"
 import os from "os"
 import path from "path"
 import https from "https"
@@ -1220,24 +1221,37 @@ function esMediaReal(file, kind) {
 }
 
 async function downloadApiFile(url, destination, kind, extraHeaders = {}) {
-  const response = await fetch(url, {
-    headers: { "User-Agent": "zenith-bot/1.0", "bypass-tunnel-reminder": "true", ...extraHeaders },
-    signal: AbortSignal.timeout(900000)
-  })
-  if (!response.ok) {
-    throw new Error(await mensajeDeErrorApi(response, `HTTP ${response.status}`))
+  const headers = { "User-Agent": "zenith-bot/1.0", "bypass-tunnel-reminder": "true", ...extraHeaders }
+  let disposition = ""
+  let contentType = ""
+  try {
+    const head = await abrirRespuesta(url, { method: "HEAD", headers, timeout: 30000 })
+    if (head.status >= 200 && head.status < 300) {
+      disposition = String(head.headers["content-disposition"] || "")
+      contentType = String(head.headers["content-type"] || "")
+    } else if (head.status >= 400) {
+      head.stream.resume()
+      throw new Error(`HTTP ${head.status}`)
+    }
+    head.stream.resume()
+  } catch (e) {
+    if (/^HTTP \d/.test(String(e?.message || ""))) throw e
   }
-  if (/json/i.test(response.headers.get("content-type") || "")) {
-    throw new Error(await mensajeDeErrorApi(response, "error de la API propia"))
+  if (/json/i.test(contentType)) {
+    try {
+      const { data, status } = await pedirJson(url, { headers, timeout: 60000 })
+      throw new Error((data && (data.message || data.error?.message)) || `HTTP ${status}`)
+    } catch (e) {
+      throw new Error(String(e?.message || "error de la API propia"))
+    }
   }
-  const disposition = response.headers.get("content-disposition") || ""
   const nameMatch = disposition.match(/filename="?([^";]+)"?/i)
   const extension =
     nameMatch && /\.[a-z0-9]{2,4}$/i.test(nameMatch[1])
       ? path.extname(nameMatch[1]).toLowerCase()
-      : extensionFromType(response.headers.get("content-type") || "", kind)
+      : extensionFromType(contentType, kind)
   const finalPath = destination.replace(/\.part$/, extension)
-  await pipeline(Readable.fromWeb(response.body), fs.createWriteStream(finalPath))
+  await descargarArchivo(url, finalPath, { headers, timeout: 900000, minimo: 1 })
   if (!esMediaReal(finalPath, kind)) {
     try { fs.unlinkSync(finalPath) } catch {}
     throw new Error("lo que devolvi\u00f3 el enlace no es un video/audio/imagen v\u00e1lido (p\u00e1gina de error o login)")
@@ -1363,22 +1377,25 @@ async function zetaCoreJson(route, params, timeoutMs = 60000) {
     const base = bases[i]
     try {
       const url = `${base}${route}?${params.toString()}`
-      const response = await fetch(url, { headers, signal: AbortSignal.timeout(timeoutMs) })
-      const contentType = response.headers.get("content-type") || ""
-      if (!/json/i.test(contentType)) throw new Error(`la API respondió HTML (HTTP ${response.status})`)
-      if (response.status === 401) throw new Error(`la API bloqueó el pedido (401)`)
-      const data = await response.json()
+      const { status, headers: respHeaders, data } = await pedirJson(url, { headers, timeout: timeoutMs })
+      const contentType = String(respHeaders?.["content-type"] || "")
+      if (!/json/i.test(contentType)) throw new Error(`la API respondió HTML (HTTP ${status})`)
+      if (status === 401) throw new Error(`la API bloqueó el pedido (401)`)
+      if (status < 200 || status >= 300) {
+        const msg = (data && (data?.error?.message || (typeof data?.error === "string" ? data.error : null) || data?.message)) || `HTTP ${status}`
+        throw new Error(msg)
+      }
       if (!data || data.ok !== true) {
         const msg =
           data?.error?.message ||
           (typeof data?.error === "string" ? data.error : null) ||
           data?.message ||
-          `HTTP ${response.status}`
+          `HTTP ${status}`
         const err = new Error(msg)
-        err.status = response.status
+        err.status = status
         err.reintentar = data?.reintentar === true
         // Base sin la ruta pedida: se prueba la siguiente base.
-        if (esRutaInexistente(response.status, msg) && i < bases.length - 1) {
+        if (esRutaInexistente(status, msg) && i < bases.length - 1) {
           ultimoError = err
           continue
         }
@@ -2278,31 +2295,32 @@ async function descargarZetaDirecto(directo, config, claves) {
   }
   if (config.bypass) headers["x-vercel-protection-bypass"] = config.bypass
   for (let intento = 1; intento <= 3; intento++) {
+    const archivoTemporal = path.join(root, `erza_zeta_directo_${Date.now().toString(36)}.part`)
     try {
-      const respuesta = await axios.get(directo, { responseType: "arraybuffer", timeout: 60000, headers, maxRedirects: 5 })
-      const buffer = Buffer.from(respuesta?.data || [])
-      const ct = String(respuesta?.headers?.["content-type"] || respuesta?.headers?.["Content-Type"] || "")
+      await descargarArchivo(directo, archivoTemporal, { headers, timeout: 60000, minimo: 1 })
+      const buffer = fs.readFileSync(archivoTemporal)
+      try { fs.rmSync(archivoTemporal, { force: true }) } catch {}
       const pareceJson = buffer.length && (buffer[0] === 0x7b || buffer[0] === 0x5b)
       const pareceHtml = buffer.length && buffer[0] === 0x3c
-      if (pareceJson || /json/i.test(ct)) {
+      if (pareceJson) {
         let data = null
-        try {
-          data = JSON.parse(buffer.toString("utf8"))
-        } catch {}
+        try { data = JSON.parse(buffer.toString("utf8")) } catch {}
         if (data && (data.ok === false || data.error || data.message)) {
           const e = new Error(mensajeDeCuerpoJson(data, "la API no devolvio el archivo"))
-          e.status = Number(respuesta?.status) === 200 ? 502 : Number(respuesta?.status) || 0
+          e.status = 502
           e.reintentar = data?.reintentar === true
           throw e
         }
-      } else if (/html/i.test(ct) || pareceHtml) {
+      } else if (pareceHtml) {
         throw new Error("el enlace de descarga devolvio HTML en lugar del archivo (token del CDN vencido)")
       }
       if (!buffer.length) throw new Error("archivo vacío de ZETA-CORE")
       if (buffer.length < 1024) throw new Error("el archivo recibido es demasiado chico para ser un media valido")
       return buffer
     } catch (e) {
-      const status = Number(e?.response?.status || e?.status) || 0
+      try { fs.rmSync(archivoTemporal, { force: true }) } catch {}
+      let status = Number(e?.response?.status || e?.status) || 0
+      if (!status) { const m = String(e?.message || "").match(/HTTP (\d+)/); if (m) status = Number(m[1]) }
       let reintentar = e?.reintentar === true
       let mensaje = String(e?.message || e)
       if (status && e?.response?.data) {
