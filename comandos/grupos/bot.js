@@ -78,6 +78,7 @@ export default {
           `> Pausa general: ${instanciaPausada(numeroBot) ? "*PAUSADO* ⏸️" : "*ACTIVO* ✅"}`,
           `> Anti-link: ${ajustes.antilink ? "*ACTIVADO* 🔗🚫" : "*DESACTIVADO* 🔗✅"}`,
           `> Solo admins: ${ajustes.onlyadmin ? "*ACTIVADO* 🛡️" : "*DESACTIVADO* ✅"}`,
+          `> Comandos desactivados aquí: ${Array.isArray(ajustes.comandosOff) && ajustes.comandosOff.length ? ajustes.comandosOff.map((c) => ctx.prefix + c).join(", ") : "ninguno"}`,
           "",
           `> Prender: *${ctx.prefix}bot on*`,
           `> Apagar: *${ctx.prefix}bot off*`,
