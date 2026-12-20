@@ -11,11 +11,14 @@ export default {
     const emojis = ["🥶", "🧣"]
     await m.reaccionar(emojis).catch(() => {})
     const objetivo = (m.mentioned && m.mentioned[0]) || (m.key && m.key.participant) || ""
-    const propio = String(m.sender || "").split("@")[0].split(":")[0]
+    const jidPropio = String((m.key && m.key.participant) || m.sender || "")
+    const propio = jidPropio.split("@")[0].split(":")[0]
     const ajeno = String(objetivo || "").split("@")[0].split(":")[0]
-    const menciones = ajeno && ajeno !== propio ? [objetivo] : []
-    const sufijo = menciones.length ? ` a @${ajeno}` : ""
-    const texto = `${emojis[0]} *@${m.senderNumber}* tiene frío${sufijo}`
+    const menciones = []
+    if (jidPropio.includes("@")) menciones.push(jidPropio)
+    if (ajeno && ajeno !== propio) menciones.push(objetivo)
+    const sufijo = ajeno && ajeno !== propio ? ` a @${ajeno}` : ""
+    const texto = `${emojis[0]} @${propio} tiene frío${sufijo}`
     const opciones = menciones.length ? { mentions: menciones } : {}
     const enviado = await enviarGifReaccion(sock, m, "cold", texto, opciones)
     if (!enviado) await m.reply(texto, menciones.length ? { mentions: menciones } : undefined)
