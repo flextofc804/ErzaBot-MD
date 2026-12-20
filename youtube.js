@@ -205,7 +205,7 @@ function ensureFfmpeg() {
       const mod = await import("ffmpeg-static")
       const candidate = mod.default || mod
       if (candidate && fs.existsSync(candidate)) {
-        await execAsync(`"${candidate}" -version`, { timeout: 30000 })
+        await execAsync(`"${candidate}" -version`, { timeout: 60000 })
         addToPath(path.dirname(candidate))
         log("ffmpeg OK (ffmpeg-static)")
         return candidate
@@ -285,7 +285,7 @@ function request(url, { method = "GET", headers = {}, body = null, redirects = 0
           ...headers,
           ...(payload ? { "Content-Length": Buffer.byteLength(payload) } : {})
         },
-        timeout: 30000
+        timeout: 60000
       },
       (res) => {
         const status = res.statusCode || 0
@@ -832,7 +832,7 @@ function jsRuntimeFlag(binary) {
       if (!base.includes("node")) return ""
       const flag = `--js-runtimes "node:${process.execPath}"`
       try {
-        await execAsync(`"${binary}" ${flag} --version`, { timeout: 30000 })
+        await execAsync(`"${binary}" ${flag} --version`, { timeout: 60000 })
         return flag
       } catch {
         return ""
@@ -931,7 +931,7 @@ let jsRuntimeLocalOk = null
 async function soportaJsRuntimeLocal(binary) {
   if (jsRuntimeLocalOk !== null) return jsRuntimeLocalOk
   try {
-    await execAsync(`"${binary}" --js-runtimes "node:${process.execPath}" --version`, { timeout: 30000 })
+    await execAsync(`"${binary}" --js-runtimes "node:${process.execPath}" --version`, { timeout: 60000 })
     jsRuntimeLocalOk = true
   } catch {
     jsRuntimeLocalOk = false
@@ -1225,7 +1225,7 @@ async function downloadApiFile(url, destination, kind, extraHeaders = {}) {
   let disposition = ""
   let contentType = ""
   try {
-    const head = await abrirRespuesta(url, { method: "HEAD", headers, timeout: 30000 })
+    const head = await abrirRespuesta(url, { method: "HEAD", headers, timeout: 60000 })
     if (head.status >= 200 && head.status < 300) {
       disposition = String(head.headers["content-disposition"] || "")
       contentType = String(head.headers["content-type"] || "")
@@ -1369,7 +1369,7 @@ function esRutaInexistente(status, msg) {
   return status === 404 || /ruta no encontrada/i.test(String(msg || ""))
 }
 
-async function zetaCoreJson(route, params, timeoutMs = 60000) {
+async function zetaCoreJson(route, params, timeoutMs = 120000) {
   const config = zetaCoreConfig()
   const headers = { "User-Agent": "zenith-bot/1.0", Accept: "application/json" }
   if (config.bypass) headers["x-vercel-protection-bypass"] = config.bypass
@@ -2051,7 +2051,7 @@ export async function diagnose() {
   const binary = await ensureYtDlp()
   if (binary) {
     try {
-      const { stdout } = await execAsync(`"${binary}" --version`, { timeout: 30000 })
+      const { stdout } = await execAsync(`"${binary}" --version`, { timeout: 60000 })
       lines.push(`yt-dlp: ${String(stdout).trim()} (${binary})`)
     } catch (e) {
       lines.push(`yt-dlp: presente pero falla al ejecutar (${binary})`)
@@ -2299,7 +2299,7 @@ async function descargarZetaDirecto(directo, config, claves) {
   for (let intento = 1; intento <= 3; intento++) {
     const archivoTemporal = path.join(root, `erza_zeta_directo_${Date.now().toString(36)}.part`)
     try {
-      await descargarArchivo(directo, archivoTemporal, { headers, timeout: 60000, minimo: 1 })
+      await descargarArchivo(directo, archivoTemporal, { headers, timeout: 600000, minimo: 1 })
       const buffer = fs.readFileSync(archivoTemporal)
       try { fs.rmSync(archivoTemporal, { force: true }) } catch {}
       const pareceJson = buffer.length && (buffer[0] === 0x7b || buffer[0] === 0x5b)
@@ -2427,14 +2427,14 @@ export async function descargarYoutubeLocal(consulta, tipo = "video", opciones =
   const prefijo = `erza_rapido_${tipo}_${Date.now().toString(36)}`
   const salida = path.join(YT_TMP_DIR, `${prefijo}.%(ext)s`)
   const formatos = esAudio
-    ? ["ba[ext=m4a]/ba/b", "ba/b"]
+    ? ["ba[abr<=128][ext=m4a]/ba[ext=m4a]/ba/b", "ba[ext=m4a]/ba/b"]
     : [
         "bv*[height<=480][vcodec^=avc1]+ba[ext=m4a]/b[height<=480][ext=mp4]/b[height<=480]/b",
         "bestvideo[height<=480][ext=mp4]+bestaudio[ext=m4a]/best[ext=mp4]/best"
       ]
   const cookiesPath = path.join(root, "cookies.txt")
   const ffmpeg = await ensureFfmpeg()
-  const timeoutMs = Number(opciones?.timeoutMs) > 0 ? Number(opciones.timeoutMs) : esAudio ? 90000 : 180000
+  const timeoutMs = Number(opciones?.timeoutMs) > 0 ? Number(opciones.timeoutMs) : esAudio ? 300000 : 600000
   const intentar = async (formato, cliente) => {
     const args = [
       "-f", formato,
