@@ -14,7 +14,7 @@ export default {
     const propio = String(m.sender || "").split("@")[0].split(":")[0]
     const ajeno = String(objetivo || "").split("@")[0].split(":")[0]
     const menciones = ajeno && ajeno !== propio ? [objetivo] : []
-    const sufijo = menciones.length ? ` a @${ajeno}` : ""
+    const sufijo = menciones.length ? ` de @${ajeno}` : ""
     const texto = `${emojis[0]} *@${m.senderNumber}* besa la cabeza de${sufijo}`
     const opciones = menciones.length ? { mentions: menciones } : {}
     const enviado = await enviarGifReaccion(sock, m, "kisshead", texto, opciones)
