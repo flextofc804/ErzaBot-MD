@@ -26,6 +26,7 @@ import {
   guardarInterruptores
 } from "../lib/panelState.js"
 import subbots from "../lib/subbotManager.js"
+import { leerCredsEnDisco } from "../lib/auth-state-cifrado.js"
 import { revisar as revisarEscudo, recordar, blindar, modoAtaque } from "../lib/escudo.js"
 import { listaEnVivo, topComandos, totalEjecutados } from "../lib/actividad.js"
 
@@ -2720,14 +2721,8 @@ function cleanText(value, max) {
   return String(value ?? '').replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, max)
 }
 function sessionLinked(number) {
-  try {
-    const file = path.join(SUBS_DIR, String(number), 'creds.json')
-    if (!fs.existsSync(file)) return false
-    const creds = JSON.parse(fs.readFileSync(file, 'utf8'))
-    return creds?.registered === true
-  } catch {
-    return false
-  }
+  // Lee creds.json descifrando si SESSIONS_ENCRYPTION_KEY está activa.
+  return leerCredsEnDisco(path.join(SUBS_DIR, String(number))).vinculada
 }
 
 function stopSubBot(n){ try { subbots.detener(n) } catch {} }

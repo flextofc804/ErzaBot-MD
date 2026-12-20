@@ -6,7 +6,7 @@ import makeWASocket, {
   makeCacheableSignalKeyStore,
   proto
 } from "@whiskeysockets/baileys"
-import { useMultiFileAuthStateEncrypted as useMultiFileAuthState } from "./lib/auth-state-cifrado.js"
+import { useMultiFileAuthStateEncrypted as useMultiFileAuthState, leerCredsEnDisco } from "./lib/auth-state-cifrado.js"
 import pino from "pino"
 import fs from "fs"
 import path from "path"
@@ -93,6 +93,13 @@ function enviarIPC(mensaje) {
   } catch {}
 }
 
+// Latido constante hacia el maestro: cualquier worker vivo (conectado o
+// reconectando) avisa que sigue ahí, así la vigilancia no lo mata por error
+// cuando la red tarda en responder.
+setInterval(() => {
+  if (!apagandoAhora) enviarIPC({ type: "latido" })
+}, 30000).unref()
+
 // Deja anotado POR QUÉ se cierra la sesión. El proceso maestro lee este
 // archivo antes de revivir el sub-bot: si la sesión se cerró a propósito
 // (WhatsApp la cerró o venció el código) no se reconecta nunca.
@@ -138,25 +145,15 @@ function rpc(method, args = []) {
 }
 
 function existeSesionLocal(numero) {
-  try {
-    const datos = JSON.parse(fs.readFileSync(path.join(RAIZ, "sessions", "subbots", soloDigitos(numero), "creds.json"), "utf8"))
-    return Boolean(datos?.registered || datos?.me?.id || datos?.me?.lid)
-  } catch {
-    return false
-  }
+  return leerCredsEnDisco(path.join(RAIZ, "sessions", "subbots", soloDigitos(numero))).vinculada
 }
 
 // Lee creds.json del disco. "existe" dice si el archivo está; "legible" si se
 // pudo parsear; "vinculada" si el contenido confirma la sesión. Un JSON a
 // medio escribir deja existe=true y legible=false: NO se debe borrar nada.
 function leerCredsDisco() {
-  try {
-    const datos = JSON.parse(fs.readFileSync(path.join(CARPETA_SESION, "creds.json"), "utf8"))
-    return { existe: true, legible: true, vinculada: Boolean(datos?.registered || datos?.me?.id || datos?.me?.lid) }
-  } catch (error) {
-    if (error?.code === "ENOENT") return { existe: false, legible: false, vinculada: false }
-    return { existe: true, legible: false, vinculada: false }
-  }
+  const r = leerCredsEnDisco(CARPETA_SESION)
+  return { existe: r.existe, legible: r.legible, vinculada: r.vinculada }
 }
 
 function credsRegistradoEnDisco() {
@@ -259,12 +256,14 @@ process.on("message", (msg) => {
 })
 
 async function obtenerVersion() {
+  // Tope de espera: si la red está caída, no se queda colgado sin conectar.
+  const señal = () => (typeof AbortSignal !== "undefined" && AbortSignal.timeout ? AbortSignal.timeout(10000) : undefined)
   try {
-    const r1 = await fetchLatestWaWebVersion()
+    const r1 = await fetchLatestWaWebVersion({}, { signal: señal() })
     if (r1?.isLatest && Array.isArray(r1?.version)) return r1.version
   } catch {}
   try {
-    const r2 = await fetchLatestBaileysVersion()
+    const r2 = await fetchLatestBaileysVersion({ signal: señal() })
     if (r2?.isLatest && Array.isArray(r2?.version)) return r2.version
   } catch {}
   return undefined
@@ -284,8 +283,11 @@ async function conectar(reconexion = false) {
     } catch {}
     sock = null
     try {
-      const actuales = JSON.parse(fs.readFileSync(path.join(CARPETA_SESION, "creds.json"), "utf8"))
-      if (!(actuales?.registered || actuales?.me?.id || actuales?.me?.lid)) fs.rmSync(CARPETA_SESION, { recursive: true, force: true })
+      const disco = leerCredsDisco()
+      // Solo se limpia una sesión que se pudo leer y NO está vinculada.
+      // Si el archivo no se puede leer (a medio escribir o cifrado sin clave)
+      // se conserva para no perder una sesión buena.
+      if (disco.existe && disco.legible && !disco.vinculada) fs.rmSync(CARPETA_SESION, { recursive: true, force: true })
     } catch {}
     fs.mkdirSync(CARPETA_SESION, { recursive: true })
     const { state, saveCreds } = await useMultiFileAuthState(CARPETA_SESION)
@@ -409,7 +411,7 @@ async function conectar(reconexion = false) {
       // y una lectura en el momento justo devolvía "sin vincular". Antes eso
       // borraba una sesión buena y el sub-bot quedaba apagado.
       const credsEnMemoria = Boolean(newSock.authState?.creds?.registered || newSock.authState?.creds?.me?.id || newSock.authState?.creds?.me?.lid)
-      const sesionRegistrada = credsEnMemoria || estuvoConectado || (await sesionVinculadaEnDisco())
+      let sesionRegistrada = credsEnMemoria || estuvoConectado || (await sesionVinculadaEnDisco())
       const cierreReal =
         codigo === DisconnectReason.loggedOut ||
         codigo === 401 ||
@@ -417,23 +419,24 @@ async function conectar(reconexion = false) {
         codigo === 403
       if (codigo === DisconnectReason.badSession || codigo === 500) fallosSesion += 1
       else if (codigo) fallosSesion = 0
-      const desvinculacion = cierreReal || (codigo === DisconnectReason.badSession && fallosSesion >= 3)
+      // Solo un cierre real (loggedOut/401/403) desvincula. badSession/500 se
+      // reintenta siempre: un error pasajero no debe borrar una sesión buena.
+      const desvinculacion = cierreReal
       if (!sesionRegistrada) {
         const disco = leerCredsDisco()
-        // Archivo ilegible (se estaba guardando): NO es una sesión sin
-        // vincular. Se sale sin avisar "expired" y sin borrar nada; el maestro
-        // vuelve a levantar el sub-bot con su sesión.
+        // Archivo ilegible (se estaba guardando o cifrado sin clave): NO es
+        // una sesión sin vincular. Se reconecta sin borrar nada.
         if (disco.existe && !disco.legible) {
-          logSubbot(`+${NUMERO}`, "creds.json ilegible al desconectar: se reinicia sin borrar la sesión")
-          setTimeout(() => process.exit(0), 600)
+          logSubbot(`+${NUMERO}`, "creds.json ilegible al desconectar: se reconecta sin borrar la sesión")
+          sesionRegistrada = true
+        } else {
+          logSubbot(`+${NUMERO}`, `sesión no vinculada (${codigo ?? "sin código"}): deteniendo sin reintentar`)
+          try {
+            fs.rmSync(CARPETA_SESION, { recursive: true, force: true })
+          } catch {}
+          salirLimpio({ type: "expired" }, "expirada")
           return
         }
-        logSubbot(`+${NUMERO}`, `sesión no vinculada (${codigo ?? "sin código"}): deteniendo sin reintentar`)
-        try {
-          fs.rmSync(CARPETA_SESION, { recursive: true, force: true })
-        } catch {}
-        salirLimpio({ type: "expired" }, "expirada")
-        return
       }
 
       if (desvinculacion) {
