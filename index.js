@@ -13,7 +13,7 @@ import QRCode from "qrcode"
 import { obtenerDB, guardarDB } from "./lib/db.js"
 import { envolverEnvioCanal } from "./lib/canal.js"
 import { registrarSockAvisosCanal, iniciarAvisosCanal } from "./lib/avisos-canal.js"
-import { cargarComandos, procesarMensaje, comandosDisponibles } from "./lib/handler.js"
+import { cargarComandos, procesarMensaje, comandosDisponibles, desenvuelto, extraerTexto } from "./lib/handler.js"
 import subbots from "./lib/subbotManager.js"
 import { iniciarPanelWeb } from "./web/panel.js"
 import { logBanner, logArranque, logActivo, logEvento, logError, logSistema, logEnvio, logEntrante } from "./lib/logger.js"
@@ -214,9 +214,19 @@ async function iniciarPrincipal() {
   })
 
   sock.ev.on("messages.upsert", async (evento) => {
-    if (evento?.type !== "notify") return
+    const tipo = evento?.type
+    if (tipo !== "notify" && tipo !== "append") return
     for (const mensaje of evento.messages || []) {
       if (mensaje?.key?.id && idsPropios.has(String(mensaje.key.id))) continue
+      // Los mensajes escritos desde el telefono de la propia cuenta del bot
+      // llegan como "append" (sincronizacion entre dispositivos). Se procesan
+      // los propios que traen un comando: asi el bot oficial responde en su
+      // chat, en privado o en grupos. El resto del "append" se ignora.
+      if (tipo === "append") {
+        if (!mensaje?.key?.fromMe) continue
+        const cuerpo = extraerTexto(desenvuelto(mensaje?.message)).trim()
+        if (!cuerpo || !PREFIJOS_TEXTO.includes(cuerpo[0])) continue
+      }
       if (mensaje?.key?.id && mensaje?.message) {
         mensajes.set(mensaje.key.id, mensaje.message)
       }

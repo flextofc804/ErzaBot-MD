@@ -12,7 +12,7 @@ import fs from "fs"
 import path from "path"
 import { fileURLToPath } from "url"
 import { envolverEnvioCanal } from "./lib/canal.js"
-import { cargarComandos, procesarMensaje } from "./lib/handler.js"
+import { cargarComandos, procesarMensaje, desenvuelto, extraerTexto } from "./lib/handler.js"
 import { logSubbot, logEvento, logError, logCodigo, logEnvio, logEntrante } from "./lib/logger.js"
 import { registrarEventosGrupo } from "./lib/eventos-grupo.js"
 
@@ -65,6 +65,9 @@ let pairingTimer = null
 let estuvoConectado = false
 const metaGrupos = new Map()
 const mensajes = new Map()
+// Ids de mensajes que mando este mismo sub-bot: su eco no se vuelve a procesar.
+const idsEnviados = new Map()
+const PREFIJOS_TEXTO = "# $ % & / . ! ? ;"
 const rpcPendientes = new Map()
 const snapshotSubbots = new Map()
 let rpcSeq = 0
@@ -328,10 +331,12 @@ async function conectar(reconexion = false) {
       const resultado = await envioBase(...args)
       if (resultado?.key?.id) {
         mensajes.set(resultado.key.id, args[1] || {})
+        idsEnviados.set(String(resultado.key.id), Date.now())
         if (mensajes.size > 500) {
           const primero = mensajes.keys().next().value
           mensajes.delete(primero)
         }
+        if (idsEnviados.size > 3000) idsEnviados.clear()
       }
       logEnvio({ instancia: `SUB-BOT +${NUMERO}`, destino: args[0], contenido: args[1] })
       return resultado
@@ -342,8 +347,19 @@ async function conectar(reconexion = false) {
     newSock.ev.on("creds.update", saveCreds)
 
     newSock.ev.on("messages.upsert", async (evento) => {
-      if (evento?.type !== "notify") return
+      const tipo = evento?.type
+      if (tipo !== "notify" && tipo !== "append") return
       for (const mensaje of evento.messages || []) {
+        const idEntrante = String(mensaje?.key?.id || "")
+        if (idEntrante && idsEnviados.has(idEntrante)) continue
+        // Mensajes escritos desde el telefono de la propia cuenta del sub-bot
+        // (llegan como "append"): se procesan si traen un comando, asi el
+        // sub-bot responde en su chat, en privado o en grupos.
+        if (tipo === "append") {
+          if (!mensaje?.key?.fromMe) continue
+          const cuerpo = extraerTexto(desenvuelto(mensaje?.message)).trim()
+          if (!cuerpo || !PREFIJOS_TEXTO.includes(cuerpo[0])) continue
+        }
         if (mensaje?.key?.id && mensaje?.message) {
           mensajes.set(mensaje.key.id, mensaje.message)
         }
