@@ -30,6 +30,6 @@ export default {
 
 const balTarget = mentioned.length > 0 ? mentioned[0] : sender
 const balUser = getUserEconomy(balTarget)
-await reply(`${panel(`BALANCE DE @${balTarget.split("@")[0]}`, `> 💰 Cartera: ${formatCoins(balUser.coins)} coins\n> 🏦 Banco: ${formatCoins(balUser.bank)} coins\n> 📊 Total: ${formatCoins(balUser.coins + balUser.bank)} coins`)}`)
+await reply(`${panel(`BALANCE DE @${balTarget.split("@")[0]}`, `> 💰 Cartera: ${formatCoins(balUser.coins)} coins\n> 🏦 Banco: ${formatCoins(balUser.bank)} coins\n> 📊 Total: ${formatCoins(balUser.coins + balUser.bank)} coins`)}`, { mentions: [balTarget] })
   }
 }
