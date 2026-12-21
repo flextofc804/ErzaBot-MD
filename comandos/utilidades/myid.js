@@ -29,7 +29,7 @@ export default {
     const getGroupMeta = (s, j) => obtenerMetaGrupo(s, j || from)
 
 await reply(
-  `🪪 Tu identificador de WhatsApp:\n\nJID: ${sender}\nNúmero: ${cleanSenderNum}\n\nPara hacerte dueño, agregá ese número en *database.json* dentro de settings.owners`
+  `🪪 Tu identificador de WhatsApp:\n\nJID: ${sender}\nNúmero: ${senderNumber}\n\nPara hacerte dueño, agregá ese número en *database.json* dentro de settings.owners`
 )
   }
 }
