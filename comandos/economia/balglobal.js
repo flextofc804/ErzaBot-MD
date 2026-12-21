@@ -39,8 +39,16 @@ export default {
       }
     }
 
-    const sorted = Object.entries(db.economy || {})
-      .map(([id, data]) => ({ id, total: (data?.coins || 0) + (data?.bank || 0) }))
+    const agregado = new Map()
+    for (const [id, data] of Object.entries(db.economy || {})) {
+      const base = jidCore(id) || id
+      const total = (data?.coins || 0) + (data?.bank || 0)
+      const prev = agregado.get(base) || 0
+      agregado.set(base, prev + total)
+    }
+
+    const sorted = [...agregado.entries()]
+      .map(([id, total]) => ({ id, total }))
       .sort((a, b) => b.total - a.total)
 
     const totalPages = Math.max(1, Math.ceil(sorted.length / pageSize))
@@ -54,12 +62,12 @@ export default {
     slice.forEach((entry, i) => {
       const pos = start + i + 1
       const medal = pos === 1 ? "🥇" : pos === 2 ? "🥈" : pos === 3 ? "🥉" : `${pos}.`
-      body += `> ${medal} @${entry.id.split("@")[0]}: ${formatCoins(entry.total)} coins\\n`
+      body += "> " + medal + " @" + entry.id.split("@")[0] + ": " + formatCoins(entry.total) + " coins\n"
     })
-    if (!body) body = "> Todavía no hay datos\\n"
-    body += `\\n> Página ${page}/${totalPages} (${sorted.length} usuarios)\\n`
-    body += "> Respondé a este mensaje con un número para ir a otra página"
+    if (!body) body = "> Todavia no hay datos\n"
+    body += "\n> Pagina " + page + "/" + totalPages + " (" + sorted.length + " usuarios)\n"
+    body += "> Responde a este mensaje con un numero para ir a otra pagina"
 
-    await reply(panel(`BALANCE GLOBAL TOP`, body), { mentions })
+    await reply(panel("BALANCE GLOBAL TOP", body), { mentions })
   }
 }
