@@ -1,6 +1,5 @@
 import fs from "fs"
 import { panel } from "../../lib/handler.js"
-import { captionFicha } from "../../lib/legacy-bridge.js"
 
 const TIEMPO_INTENTO_MS = 45000
 const ESPERA_INFO_MS = 5000
@@ -29,36 +28,26 @@ async function intentarDescarga(fn, ms = TIEMPO_INTENTO_MS) {
   }
 }
 
-// Pide la ficha del video a ZETA-CORE y a Nexury al mismo tiempo. Va en
-// paralelo con la descarga: si tarda o falla, el video sale igual.
-function pedirInfo(texto) {
-  return Promise.all([
-    import("../../youtube.js")
-      .then(({ zetaCoreFacebookInfo }) => zetaCoreFacebookInfo(texto))
-      .catch(() => null),
-    import("../../lib/nexury.js")
-      .then(({ nexuryInfoSocial }) => nexuryInfoSocial(texto))
-      .catch(() => null)
-  ])
-    .then(([zf, nx]) => ({ zf, nx }))
-    .catch(() => ({ zf: null, nx: null }))
+function fmtDuracion(segundos) {
+  const total = Math.max(0, Math.floor(Number(segundos) || 0))
+  if (!total) return ""
+  const h = Math.floor(total / 3600)
+  const m = Math.floor((total % 3600) / 60)
+  const s = total % 60
+  const p = (n) => String(n).padStart(2, "0")
+  return h > 0 ? `${h}:${p(m)}:${p(s)}` : `${m}:${p(s)}`
 }
 
-// Arma la ficha del video para el pie de foto. Si no hay ningun dato, devuelve
-// un texto simple.
-function captionFacebook({ zf, nx }, link) {
-  const meta = { link }
-  if (nx?.creador) meta.canal = nx.creador
-  const titulo = nx?.titulo || zf?.titulo || (nx?.descripcion ? nx.descripcion.slice(0, 90) : "")
-  if (titulo) meta.titulo = titulo
-  const duracion = Number(nx?.duracion) || Number(zf?.duracion) || 0
-  if (duracion > 0) meta.duracion = duracion
-  if (zf?.calidad) meta.calidad = zf.calidad.toUpperCase()
-  if (nx?.publicacion) meta.publicacion = nx.publicacion
-  if (nx?.visitas) meta.visitas = nx.visitas
-  if (nx?.likes) meta.likes = nx.likes
-  if (nx?.descripcion) meta.descripcion = nx.descripcion
-  return captionFicha(meta, "facebook") || "୲୳ EʀᴢᴀBᴏᴛ-MD/OFC - Facebook"
+// Ficha con la info del video que da ZETA-CORE (la API propia). Si no hay
+// datos, devuelve un texto simple.
+function captionFacebook(zf, link) {
+  const lineas = ["📹 INFO DEL VIDEO — .fb", ""]
+  const duracion = fmtDuracion(zf?.duracion)
+  if (zf?.titulo) lineas.push(`📌 Título: ${zf.titulo}`)
+  lineas.push(`🔗 Link: ${link}`)
+  if (duracion) lineas.push(`⏱️ Duración: ${duracion}`)
+  if (zf?.calidad) lineas.push(`🎥 Calidad: ${zf.calidad.toUpperCase()}`)
+  return lineas.join("\n")
 }
 
 // Descarga videos de Facebook con ZETA-CORE, Nexury y la API propia. Cada plan
@@ -82,7 +71,9 @@ export default {
       return
     }
     m.reaccionar(["⏳", "📥"]).catch(() => {})
-    const infoPromesa = pedirInfo(texto)
+    const infoPromesa = import("../../youtube.js")
+      .then(({ zetaCoreFacebookInfo }) => zetaCoreFacebookInfo(texto))
+      .catch(() => null)
     let archivo = null
     try {
       try {
@@ -110,9 +101,9 @@ export default {
         }
       }
       if (!archivo) throw new Error("sin video descargable")
-      const espera = new Promise((r) => setTimeout(() => r({ zf: null, nx: null }), ESPERA_INFO_MS))
-      const info = await Promise.race([infoPromesa, espera])
-      const caption = captionFacebook(info || {}, texto)
+      const espera = new Promise((r) => setTimeout(() => r(null), ESPERA_INFO_MS))
+      const infoZeta = await Promise.race([infoPromesa, espera])
+      const caption = captionFacebook(infoZeta, texto)
       await sock.sendMessage(
         m.chat,
         { video: fs.readFileSync(archivo), mimetype: "video/mp4", caption },
