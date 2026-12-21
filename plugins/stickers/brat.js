@@ -21,23 +21,30 @@ async function loadSharp() {
 
 const UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36"
 
-const GENERADORES = [(t) => `https://api.siputzx.my.id/api/m/brat?text=${encodeURIComponent(t)}`]
+async function bajarBratWebp(texto) {
+  const url = `https://bratapi-ochre.vercel.app/api/v1/generate?text=${encodeURIComponent(texto)}`
+  const r = await axios.get(url, { responseType: "arraybuffer", timeout: 30000, headers: { "User-Agent": UA } })
+  const buf = Buffer.from(r?.data || [])
+  if (buf.length > 1000 && buf.toString("ascii", 0, 4) === "RIFF" && buf.toString("ascii", 8, 12) === "WEBP") return buf
+  throw new Error(`respuesta invalida (${buf.length} bytes)`)
+}
 
 async function bajarBratPng(texto) {
-  let ultimoError = null
-  for (const armar of GENERADORES) {
-    for (let intento = 1; intento <= 2; intento++) {
-      try {
-        const r = await axios.get(armar(texto), { responseType: "arraybuffer", timeout: 30000, headers: { "User-Agent": UA } })
-        const buf = Buffer.from(r?.data || [])
-        if (buf.length > 1000 && buf[0] === 0x89 && buf[1] === 0x50) return buf
-        ultimoError = new Error(`respuesta invalida (${buf.length} bytes)`)
-      } catch (e) {
-        ultimoError = e
-      }
-    }
+  const url = `https://api.siputzx.my.id/api/m/brat?text=${encodeURIComponent(texto)}`
+  const r = await axios.get(url, { responseType: "arraybuffer", timeout: 30000, headers: { "User-Agent": UA } })
+  const buf = Buffer.from(r?.data || [])
+  if (buf.length > 1000 && buf[0] === 0x89 && buf[1] === 0x50) return buf
+  throw new Error(`respuesta invalida (${buf.length} bytes)`)
+}
+
+async function bajarBrat(texto) {
+  try {
+    const webp = await bajarBratWebp(texto)
+    return { buffer: webp, esWebp: true }
+  } catch (e1) {
+    const png = await bajarBratPng(texto)
+    return { buffer: png, esWebp: false }
   }
-  throw ultimoError || new Error("ningun generador respondio")
 }
 
 function binarioFfmpeg() {
@@ -88,8 +95,8 @@ export default {
       return
     }
     await ctx.reaccionar(["🖼️"])
-    const png = await bajarBratPng(texto)
-    const webp = await pngAStickerWebp(png)
+    const resultado = await bajarBrat(texto)
+    const webp = resultado.esWebp ? resultado.buffer : await pngAStickerWebp(resultado.buffer)
     await ctx.sock.sendMessage(ctx.from, { sticker: webp }, { quoted: ctx.msg })
     await ctx.reaccionar(["✅"])
   }
