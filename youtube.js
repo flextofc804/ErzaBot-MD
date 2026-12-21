@@ -1675,6 +1675,51 @@ async function zetaCoreFacebook(url, prefix) {
   }
 }
 
+// Duracion en segundos que Facebook guarda en el parametro efg del enlace del
+// video. ZETA envuelve ese enlace dentro de un token JWT, asi que se abre uno
+// u otro. Si no se puede leer, devuelve 0.
+function zetaCoreDuracionFb(url) {
+  try {
+    const texto = String(url || "")
+    const candidatos = []
+    const directo = texto.match(/[?&]efg=([^&]+)/)
+    if (directo) candidatos.push(directo[1])
+    const jwt = texto.match(/[?&]token=([A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+)/)
+    if (jwt) {
+      const payload = JSON.parse(
+        Buffer.from(jwt[1].split(".")[1].replace(/-/g, "+").replace(/_/g, "/"), "base64").toString("utf8")
+      )
+      const real = String(payload?.url || "")
+      const m = real.match(/[?&]efg=([^&]+)/)
+      if (m) candidatos.push(m[1])
+    }
+    for (const efg of candidatos) {
+      const limpio = decodeURIComponent(efg).replace(/-/g, "+").replace(/_/g, "/")
+      const datos = JSON.parse(Buffer.from(limpio, "base64").toString("utf8"))
+      const dur = Number(datos?.duration_s) || 0
+      if (dur > 0) return dur
+    }
+  } catch {}
+  return 0
+}
+
+// Ficha del video de Facebook (titulo, calidad y duracion) desde /facebook.
+async function zetaCoreFacebookInfo(url) {
+  try {
+    const data = await zetaCoreJson("/facebook", new URLSearchParams({ query: String(url) }), 9000)
+    const candidatos = Array.isArray(data?.candidatos) ? data.candidatos.map((u) => String(u || "")) : []
+    const directo = String(data?.descarga_directa || data?.link || data?.url || candidatos[0] || "")
+    const titulo = String(data?.titulo || data?.title || "").trim()
+    return {
+      titulo: /^video de facebook$/i.test(titulo) ? "" : titulo,
+      calidad: String(data?.calidad || "").trim(),
+      duracion: zetaCoreDuracionFb(directo) || candidatos.map(zetaCoreDuracionFb).find((n) => n > 0) || 0
+    }
+  } catch {
+    return null
+  }
+}
+
 async function zetaCoreSpotify(url, prefix) {
   let info = null
   try {
@@ -2499,6 +2544,7 @@ export {
   patchedStream,
   customApiInfo,
   customApiDownloadUrl,
+  zetaCoreFacebookInfo,
   zetaCoreBase,
   zetaCoreYt,
   zetaCoreMeta,
