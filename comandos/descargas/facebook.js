@@ -1,7 +1,34 @@
 import fs from "fs"
 import { panel } from "../../lib/handler.js"
 
-// Descarga videos de Facebook con Nexury. Si Nexury falla, prueba la API vieja.
+const TIEMPO_INTENTO_MS = 45000
+
+// Corre una descarga con limite de tiempo. Si se agota, limpia el archivo que
+// llegue tarde para no dejar basura ni seguir esperando al usuario.
+async function intentarDescarga(fn, ms = TIEMPO_INTENTO_MS) {
+  const tarea = Promise.resolve().then(fn)
+  let temporizador = null
+  const limite = new Promise((_, rechazar) => {
+    temporizador = setTimeout(() => rechazar(new Error("tiempo agotado")), ms)
+  })
+  try {
+    return await Promise.race([tarea, limite])
+  } catch (error) {
+    tarea
+      .then((archivo) => {
+        if (archivo) {
+          try { fs.rmSync(archivo, { force: true }) } catch {}
+        }
+      })
+      .catch(() => {})
+    throw error
+  } finally {
+    clearTimeout(temporizador)
+  }
+}
+
+// Descarga videos de Facebook con ZETA-CORE, Nexury y la API propia. Cada plan
+// tiene su propio limite para que el comando no supere el corte del handler.
 export default {
   command: ["facebook", "fb"],
   category: "descargas",
@@ -9,7 +36,7 @@ export default {
   admin: false,
   botAdmin: false,
   owner: false,
-  description: "Descarga un video de Facebook (Nexury)",
+  description: "Descarga un video de Facebook",
   async execute(sock, m, args, ctx) {
     const texto = String(args.join(" ") || "").trim()
     if (!texto) {
@@ -24,20 +51,27 @@ export default {
     let archivo = null
     try {
       try {
-        const { nexuryVideoSocial } = await import("../../lib/nexury.js")
-        archivo = await nexuryVideoSocial(texto)
-      } catch (eNexury) {
-        console.log(`[FB] Nexury fallo: ${String(eNexury?.message || eNexury).slice(0, 140)}`)
+        const { zetaCoreFacebook } = await import("../../youtube.js")
+        archivo = await intentarDescarga(() => zetaCoreFacebook(texto, `zenith_facebook_${Date.now()}`))
+      } catch (eZeta) {
+        console.log(`[FB] ZETA fallo: ${String(eZeta?.message || eZeta).slice(0, 140)}`)
       }
       if (!archivo) {
-        const { zetaCoreFacebook, customApiInfo, customApiDownloadUrl } = await import("../../youtube.js")
         try {
-          archivo = await zetaCoreFacebook(texto, `zenith_facebook_${Date.now()}`)
-        } catch {}
-        if (!archivo && customApiInfo()) {
-          try {
-            archivo = await customApiDownloadUrl(texto, "video", `zenith_facebook_${Date.now()}`)
-          } catch {}
+          const { nexuryVideoSocial } = await import("../../lib/nexury.js")
+          archivo = await intentarDescarga(() => nexuryVideoSocial(texto))
+        } catch (eNexury) {
+          console.log(`[FB] Nexury fallo: ${String(eNexury?.message || eNexury).slice(0, 140)}`)
+        }
+      }
+      if (!archivo) {
+        try {
+          const { customApiInfo, customApiDownloadUrl } = await import("../../youtube.js")
+          if (customApiInfo()) {
+            archivo = await intentarDescarga(() => customApiDownloadUrl(texto, "video", `zenith_facebook_${Date.now()}`))
+          }
+        } catch (eApi) {
+          console.log(`[FB] API propia fallo: ${String(eApi?.message || eApi).slice(0, 140)}`)
         }
       }
       if (!archivo) throw new Error("sin video descargable")
