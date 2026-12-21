@@ -81,8 +81,15 @@ export default {
       return false
     }
 
-    const miembrosGrupo = new Set(Array.isArray(db?.settings?.miembrosGrupo?.[from]) ? db.settings.miembrosGrupo[from] : [])
-    const enGrupoFinal = (id) => miembrosGrupo.has(id) || enGrupoMeta(id)
+    const miembrosGrupo = Array.isArray(db?.settings?.miembrosGrupo?.[from]) ? db.settings.miembrosGrupo[from] : []
+    const miembrosBase = new Set(miembrosGrupo.map((id) => jidCore(id)).filter(Boolean))
+
+    const enGrupoFinal = (id) => {
+      const base = jidCore(id)
+      if (base && miembrosBase.has(base)) return true
+      if (enGrupoMeta(id)) return true
+      return false
+    }
 
     const pageSize = 10
     let page = 1
@@ -92,9 +99,17 @@ export default {
       if (/baltop/i.test(qtext) && /^\d+$/.test(text)) page = Number(text)
     }
 
-    const sorted = Object.entries(db.economy || {})
-      .filter(([id]) => enGrupoFinal(id))
-      .map(([id, data]) => ({ id, total: (data?.coins || 0) + (data?.bank || 0) }))
+    const agregado = new Map()
+    for (const [id, data] of Object.entries(db.economy || {})) {
+      if (!enGrupoFinal(id)) continue
+      const base = jidCore(id) || id
+      const total = (data?.coins || 0) + (data?.bank || 0)
+      const prev = agregado.get(base) || 0
+      agregado.set(base, prev + total)
+    }
+
+    const sorted = [...agregado.entries()]
+      .map(([id, total]) => ({ id, total }))
       .sort((a, b) => b.total - a.total)
 
     const totalPages = Math.max(1, Math.ceil(sorted.length / pageSize))
