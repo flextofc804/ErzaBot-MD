@@ -32,6 +32,40 @@ const profileTarget = mentioned.length > 0 ? mentioned[0] : sender
 const profileUser = getUserProfile(profileTarget)
 const profileEcon = getUserEconomy(profileTarget)
 const profileGacha = getUserGacha(profileTarget)
-await reply(`${panel(`PERFIL DE @${profileTarget.split("@")[0]}`, `> 📊 Nivel: ${profileUser.level}\n> ✨ XP: ${profileUser.xp}/${profileUser.level * 100}\n> 💰 Coins: ${formatCoins(profileEcon.coins + profileEcon.bank)}\n> 🎴 Waifus: ${profileGacha.characters.length}\n> 📝 Descripción: ${profileUser.description}\n> 🎂 Cumpleaños: ${profileUser.birthday || "No establecido"}\n> 🎭 Género: ${profileUser.genre || "No establecido"}\n> ⭐ Favorito: ${profileUser.favourite || "No establecido"}\n> 💍 Casado con: ${profileUser.married ? "@" + profileUser.married.split("@")[0] : "Soltero"}`)}`)
+const esPropio = profileTarget === sender
+const mencionesPerfil = []
+const nombrePerfil = esPropio ? `*${m.pushName || "Tú"}*` : `@${profileTarget.split("@")[0]}`
+if (!esPropio) mencionesPerfil.push(profileTarget)
+const nivelPerfil = Math.max(1, Number(profileUser.level) || 1)
+const xpPerfil = Math.max(0, Number(profileUser.xp) || 0)
+const xpNecesario = nivelPerfil * 100
+const progresoPerfil = Math.min(100, Math.floor((xpPerfil / xpNecesario) * 100))
+const llenosPerfil = Math.round(progresoPerfil / 10)
+const barraPerfil = "█".repeat(llenosPerfil) + "░".repeat(10 - llenosPerfil)
+let parejaPerfil = "Soltero/a"
+if (profileUser.married) {
+  const pareja = String(profileUser.married)
+  if (pareja === sender) {
+    parejaPerfil = esPropio ? `*${m.pushName || "Tú"}*` : "@" + pareja.split("@")[0]
+    if (!esPropio) mencionesPerfil.push(pareja)
+  } else {
+    parejaPerfil = "@" + pareja.split("@")[0]
+    mencionesPerfil.push(pareja)
+  }
+}
+const cuerpoPerfil = [
+  `> 👤 Usuario: ${nombrePerfil}`,
+  `> 🏅 Nivel: *${nivelPerfil}*`,
+  `> ✨ XP: ${xpPerfil}/${xpNecesario} (${progresoPerfil}%)`,
+  `> ${barraPerfil}`,
+  `> 💰 Coins: ${formatCoins(profileEcon.coins + profileEcon.bank)}`,
+  `> 🎴 Waifus: ${profileGacha.characters.length}`,
+  `> 📝 Descripción: ${profileUser.description || "Sin descripción"}`,
+  `> 🎂 Cumpleaños: ${profileUser.birthday || "No establecido"}`,
+  `> 🎭 Género: ${profileUser.genre || "No establecido"}`,
+  `> ⭐ Favorito: ${profileUser.favourite || "No establecido"}`,
+  `> 💍 Casado con: ${parejaPerfil}`
+].join("\n")
+await reply(panel(esPropio ? "MI PERFIL" : "PERFIL", cuerpoPerfil), mencionesPerfil.length ? { mentions: [...new Set(mencionesPerfil)] } : {})
   }
 }

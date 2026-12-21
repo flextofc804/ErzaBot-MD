@@ -1,7 +1,7 @@
 import { panel, panelStart, PANEL_FOOTER, obtenerMetaGrupo, getGroupSettings, getUserEconomy, getUserProfile, getUserGacha, getWarns, addXP, formatCoins, getRarityColor, reaccionar, startTyping, stopTyping, sleep, tempFile, removeFile, searchHistory, ttSearchCooldown, gachaCharacters, config, downloadMediaMessage, getContentType, fs, path, pino, axios, crypto, enviarPortada, decorarPortada, fmtDuracion, fmtVisitas, isNsfwText, normalizeText, menuCategorias, contarUsuariosBot, formatearUptime, fechaHoraArgentina, imageToSticker, videoToSticker, stickerToImage, primerFrameVideo, loadSharp, loadFfmpeg, stickerListo, spackPorNombre, SPACK_PENDIENTES, mandarPackReal, sendAlbumVideos, enviarMenuVisual, elegirSimbolos, estilizarLetra, jidCore, jidVariantSet, jidANumero, numeroLimpioSub, pinSearchCooldown, iniciarSubBot, detenerSubBot, SUBBOTS, PEDIGO_CODIGO, PREFIJOS_BASE } from "../../lib/legacy-bridge.js"
 
 export default {
-  command: ["waifus","claims"],
+  command: ["waifus","claims","waifu"],
   category: "gacha",
   group: false,
   admin: false,
@@ -30,15 +30,21 @@ export default {
 
 const haremTarget = mentioned.length > 0 ? mentioned[0] : sender
 const haremUser = getUserGacha(haremTarget)
-if (haremUser.characters.length === 0) {
-  await reply("No hay personajes en este harem")
+const listaHarem = haremUser.characters || []
+const haremEsPropio = haremTarget === sender
+if (listaHarem.length === 0) {
+  await reply(panel(haremEsPropio ? "MI HAREM" : "HAREM", "> 🎴 Todavía no tenés personajes\n> Tira con *.wr* y reclama con *.c*"))
   return
 }
-let haremText = panelStart(`HAREM DE @${haremTarget.split("@")[0]}`, `> Total: ${haremUser.characters.length} personajes\n`)
-haremUser.characters.slice(0, 20).forEach((char, i) => {
-  haremText += `> ${i + 1}. ${getRarityColor(char.rarity)} ${char.name} - ${char.series}\n`
+let haremText = panelStart(haremEsPropio ? "MI HAREM" : `HAREM DE @${haremTarget.split("@")[0]}`, `> Total: ${listaHarem.length} ${listaHarem.length === 1 ? "personaje" : "personajes"}\n`)
+listaHarem.slice(0, 20).forEach((char, i) => {
+  const nombreChar = char.nombre || char.name || "?"
+  const serieChar = char.serie || char.series || ""
+  const rarezaChar = char.rareza || char.rarity || ""
+  haremText += `> ${i + 1}. ${getRarityColor(rarezaChar)} ${nombreChar}${serieChar ? ` — ${serieChar}` : ""}\n`
 })
+if (listaHarem.length > 20) haremText += `> ...y ${listaHarem.length - 20} más\n`
 haremText += PANEL_FOOTER
-await replyWithMention(haremText, [haremTarget])
+await reply(haremText, haremEsPropio ? {} : { mentions: [haremTarget] })
   }
 }

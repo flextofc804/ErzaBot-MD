@@ -35,10 +35,13 @@ if (historyUser.marryHistory.length === 0) {
   return
 }
 let historyText = panelStart(`HISTORIAL MATRIMONIAL`, ``)
+const historyMenciones = [histTarget]
 historyUser.marryHistory.forEach(h => {
-  historyText += `> ${h.action === "marry" ? "💍 Casado" : "💔 Divorciado"} con @${h.partner.split("@")[0]}\n`
+  const pareja = String(h.partner || "")
+  if (pareja) historyMenciones.push(pareja)
+  historyText += `> ${h.action === "marry" ? "💍 Casado" : "💔 Divorciado"} con @${pareja.split("@")[0]}\n`
 })
 historyText += PANEL_FOOTER
-await replyWithMention(historyText, [histTarget])
+await replyWithMention(historyText, [...new Set(historyMenciones)])
   }
 }

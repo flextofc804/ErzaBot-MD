@@ -1,7 +1,7 @@
 import { panel, obtenerMetaGrupo, getGroupSettings, getUserEconomy, getUserProfile, getUserGacha, getWarns, addXP, formatCoins, getRarityColor, reaccionar, startTyping, stopTyping, sleep, tempFile, removeFile, searchHistory, ttSearchCooldown, gachaCharacters, config, downloadMediaMessage, getContentType, fs, path, pino, axios, crypto, enviarPortada, decorarPortada, fmtDuracion, fmtVisitas, isNsfwText, normalizeText, menuCategorias, contarUsuariosBot, formatearUptime, fechaHoraArgentina, imageToSticker, videoToSticker, stickerToImage, primerFrameVideo, loadSharp, loadFfmpeg, stickerListo, spackPorNombre, SPACK_PENDIENTES, mandarPackReal, sendAlbumVideos, enviarMenuVisual, elegirSimbolos, estilizarLetra, jidCore, jidVariantSet, jidANumero, numeroLimpioSub, pinSearchCooldown, iniciarSubBot, detenerSubBot, SUBBOTS, PEDIGO_CODIGO, PREFIJOS_BASE } from "../../lib/legacy-bridge.js"
 
 export default {
-  command: ["level","lvl"],
+  command: ["level","lvl","xp","nivel"],
   category: "perfil",
   group: false,
   admin: false,
@@ -30,6 +30,27 @@ export default {
 
 const lvlTarget = mentioned.length > 0 ? mentioned[0] : sender
 const lvlUser = getUserProfile(lvlTarget)
-await reply(`${panel(`NIVEL DE @${lvlTarget.split("@")[0]}`, `> Nivel: ${lvlUser.level}\n> XP: ${lvlUser.xp}/${lvlUser.level * 100}\n> Progreso: ${Math.floor((lvlUser.xp / (lvlUser.level * 100)) * 100)}%`)}`)
+const lvlEsPropio = lvlTarget === sender
+const lvlMenciones = lvlEsPropio ? [] : [lvlTarget]
+const lvlNombre = lvlEsPropio ? `*${m.pushName || "Tú"}*` : `@${lvlTarget.split("@")[0]}`
+const lvlNivel = Math.max(1, Number(lvlUser.level) || 1)
+const lvlXp = Math.max(0, Number(lvlUser.xp) || 0)
+const lvlNecesario = lvlNivel * 100
+const lvlProgreso = Math.min(100, Math.floor((lvlXp / lvlNecesario) * 100))
+const lvlLlenos = Math.round(lvlProgreso / 10)
+const lvlBarra = "█".repeat(lvlLlenos) + "░".repeat(10 - lvlLlenos)
+const lvlRanking = Object.entries(db.profiles)
+  .map(([id, data]) => ({ id, level: Math.max(1, Number(data.level) || 1), xp: Number(data.xp) || 0 }))
+  .sort((a, b) => b.level - a.level || b.xp - a.xp)
+const lvlPuesto = lvlRanking.findIndex(e => e.id === lvlTarget) + 1
+const lvlCuerpo = [
+  `> 👤 Usuario: ${lvlNombre}`,
+  `> 🏅 Nivel: *${lvlNivel}*`,
+  `> ✨ XP: ${lvlXp}/${lvlNecesario} (${lvlProgreso}%)`,
+  `> ${lvlBarra}`,
+  `> 📈 Falta: ${lvlNecesario - lvlXp} XP para nivel ${lvlNivel + 1}`,
+  `> 🏆 Puesto: ${lvlPuesto > 0 ? "#" + lvlPuesto : "Sin puesto"} de ${lvlRanking.length}`
+].join("\n")
+await reply(panel(lvlEsPropio ? "TU NIVEL" : "NIVEL", lvlCuerpo), lvlMenciones.length ? { mentions: lvlMenciones } : {})
   }
 }
