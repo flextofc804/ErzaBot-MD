@@ -71,7 +71,7 @@ export default {
 
     try { saveDB() } catch {}
 
-    const enGrupo = (id) => {
+    const enGrupoMeta = (id) => {
       const lid = digitosJid(id)
       if (lid && participantesDigitos.has(lid)) return true
       const mapped = db.settings.mapLid[lid]
@@ -80,6 +80,9 @@ export default {
       if (num && participantesDigitos.has(num)) return true
       return false
     }
+
+    const miembrosGrupo = new Set(Array.isArray(db?.settings?.miembrosGrupo?.[from]) ? db.settings.miembrosGrupo[from] : [])
+    const enGrupoFinal = (id) => miembrosGrupo.has(id) || enGrupoMeta(id)
 
     const pageSize = 10
     let page = 1
@@ -90,36 +93,27 @@ export default {
     }
 
     const sorted = Object.entries(db.economy || {})
-      .filter(([id]) => enGrupo(id))
+      .filter(([id]) => enGrupoFinal(id))
       .map(([id, data]) => ({ id, total: (data?.coins || 0) + (data?.bank || 0) }))
       .sort((a, b) => b.total - a.total)
 
-    // Si no se pudo detectar a nadie del grupo, mostramos el global para no dejar vacio.
-    const usarGlobal = sorted.length === 0
-    const lista = usarGlobal
-      ? Object.entries(db.economy || {})
-          .map(([id, data]) => ({ id, total: (data?.coins || 0) + (data?.bank || 0) }))
-          .sort((a, b) => b.total - a.total)
-      : sorted
-
-    const totalPages = Math.max(1, Math.ceil(lista.length / pageSize))
+    const totalPages = Math.max(1, Math.ceil(sorted.length / pageSize))
     if (page < 1) page = 1
     if (page > totalPages) page = totalPages
     const start = (page - 1) * pageSize
-    const slice = lista.slice(start, start + pageSize)
+    const slice = sorted.slice(start, start + pageSize)
 
     const mentions = slice.map((e) => e.id)
     let body = ""
     slice.forEach((entry, i) => {
       const pos = start + i + 1
       const medal = pos === 1 ? "🥇" : pos === 2 ? "🥈" : pos === 3 ? "🥉" : `${pos}.`
-      body += `> ${medal} @${entry.id.split("@")[0]}: ${formatCoins(entry.total)} coins\\n`
+      body += "> " + medal + " @" + entry.id.split("@")[0] + ": " + formatCoins(entry.total) + " coins\n"
     })
-    if (!body) body = "> Todavía no hay datos\\n"
-    if (usarGlobal) body += "\\n> (no se pudo detectar miembros del grupo; mostrando global)\\n"
-    body += `\\n> Página ${page}/${totalPages} (${lista.length} usuarios)\\n`
-    body += "> Respondé a este mensaje con un número para ir a otra página"
+    if (!body) body = "> Todavia no hay datos en este grupo. Usa .daily para empezar\n"
+    body += "\n> Pagina " + page + "/" + totalPages + " (" + sorted.length + " usuarios)\n"
+    body += "> Responde a este mensaje con un numero para ir a otra pagina"
 
-    await reply(panel(`TOP COINS DEL GRUPO`, body), { mentions })
+    await reply(panel("TOP COINS DEL GRUPO", body), { mentions })
   }
 }
