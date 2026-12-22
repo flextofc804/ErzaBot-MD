@@ -387,7 +387,6 @@ async function conectar(reconexion = false) {
           pairingTimer = null
         }
         enviarIPC({ type: "status", conectado: true })
-        if (primeraConexion) logSubbot(`+${NUMERO}`, "conectado correctamente ✅")
         if (yaRegistrada) enviarIPC({ type: "ready", registered: true })
         return
       }
@@ -462,10 +461,7 @@ async function conectar(reconexion = false) {
       reconectar()
     })
 
-    if (yaRegistrada) {
-      if (!estuvoConectado) logSubbot(`+${NUMERO}`, "sesión existente: conectando")
-      return
-    }
+    if (yaRegistrada) return
 
     if (MODO_QR) {
       const limite = Date.now() + 30000
@@ -516,7 +512,6 @@ async function main() {
     fs.rmSync(ARCHIVO_SALIDA, { force: true })
   } catch {}
   await cargarComandos(CARPETA_COMANDOS)
-  logEvento(`SUB-BOT +${NUMERO}`, `iniciando (modoQR=${MODO_QR}, silencioso=${SILENCIOSO})`, "ok")
   await conectar(false)
 }
 
