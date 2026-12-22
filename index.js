@@ -16,7 +16,7 @@ import { registrarSockAvisosCanal, iniciarAvisosCanal } from "./lib/avisos-canal
 import { cargarComandos, procesarMensaje, comandosDisponibles, desenvuelto, extraerTexto } from "./lib/handler.js"
 import subbots from "./lib/subbotManager.js"
 import { iniciarPanelWeb } from "./web/panel.js"
-import { logBanner, logArranque, logActivo, logEvento, logError, logSistema, logEnvio, logEntrante } from "./lib/logger.js"
+import { logBanner, logArranque, logActivo, logEvento, logError, logSistema, logEnvio, logEntrante, esErrorIgnorable } from "./lib/logger.js"
 import { registrarEventosGrupo } from "./lib/eventos-grupo.js"
 
 const RAIZ = path.dirname(fileURLToPath(import.meta.url))
@@ -208,6 +208,7 @@ async function iniciarPrincipal() {
 }
 
 function registrarErrorGlobal(tipo, error) {
+  if (esErrorIgnorable(error)) return
   erroresGlobales += 1
   logError("PROCESO", error, tipo)
   if (erroresGlobales % 100 === 0) {

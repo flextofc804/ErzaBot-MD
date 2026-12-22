@@ -13,11 +13,17 @@ import path from "path"
 import { fileURLToPath } from "url"
 import { envolverEnvioCanal } from "./lib/canal.js"
 import { cargarComandos, procesarMensaje, desenvuelto, extraerTexto } from "./lib/handler.js"
-import { logSubbot, logEvento, logError, logCodigo, logEnvio, logEntrante } from "./lib/logger.js"
+import { logSubbot, logEvento, logError, logCodigo, logEnvio, logEntrante, esErrorIgnorable } from "./lib/logger.js"
 import { registrarEventosGrupo } from "./lib/eventos-grupo.js"
 
-process.on("uncaughtException", (err) => console.error("[CRASH EVITADO]", err))
-process.on("unhandledRejection", (reason) => console.error("[PROMESA RECHAZADA]", reason))
+process.on("uncaughtException", (err) => {
+  if (esErrorIgnorable(err)) return
+  console.error("[CRASH EVITADO]", err?.message || err)
+})
+process.on("unhandledRejection", (reason) => {
+  if (esErrorIgnorable(reason)) return
+  console.error("[PROMESA RECHAZADA]", reason?.message || reason)
+})
 
 let apagandoAhora = false
 
