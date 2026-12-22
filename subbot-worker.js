@@ -483,30 +483,28 @@ async function conectar(reconexion = false) {
     }
     if (newSock.user?.id) return
 
-    let ultimoError = null
-    for (let intento = 1; intento <= 5; intento += 1) {
+    // Un solo intento por comando .code: si falla, se cierra sin reintentar
+    // y el usuario pide otro código con .code.
+    try {
+      const codigo = await newSock.requestPairingCode(numeroParaPairing(NUMERO))
+      const formateado = formatearCodigo(codigo)
+      logCodigo(NUMERO, formateado)
+      enviarIPC({ type: "pairing", code: formateado, vence: Date.now() + 60000 })
+      if (pairingTimer) clearTimeout(pairingTimer)
+      pairingTimer = setTimeout(() => {
+        if (newSock.authState?.creds?.registered || credsRegistradoEnDisco()) return
+        try {
+          fs.rmSync(CARPETA_SESION, { recursive: true, force: true })
+        } catch {}
+        salirLimpio({ type: "expired" }, "expirada")
+      }, TTL_PAIRING_MS)
+    } catch (error) {
+      logSubbot(`+${NUMERO}`, `no se pudo generar el código: ${error?.message || error}`)
       try {
-        const codigo = await newSock.requestPairingCode(numeroParaPairing(NUMERO))
-        const formateado = formatearCodigo(codigo)
-        logCodigo(NUMERO, formateado)
-        enviarIPC({ type: "pairing", code: formateado, vence: Date.now() + 60000 })
-        if (pairingTimer) clearTimeout(pairingTimer)
-        pairingTimer = setTimeout(() => {
-          if (newSock.authState?.creds?.registered || credsRegistradoEnDisco()) return
-          logSubbot(`+${NUMERO}`, "código vencido sin vincular: cerrando y borrando la sesión")
-          try {
-            fs.rmSync(CARPETA_SESION, { recursive: true, force: true })
-          } catch {}
-          salirLimpio({ type: "expired" }, "expirada")
-        }, TTL_PAIRING_MS)
-        return
-      } catch (error) {
-        ultimoError = error
-        logSubbot(`+${NUMERO}`, `intento ${intento}/5 de pairing falló: ${error?.message || error}`)
-        if (intento < 5) await esperar(4000)
-      }
+        fs.rmSync(CARPETA_SESION, { recursive: true, force: true })
+      } catch {}
+      salirLimpio({ type: "expired" }, "expirada")
     }
-    throw new Error(`No se pudo generar el código de vinculación: ${ultimoError?.message || "conexión fallida"}`)
   } finally {
     conectando = false
   }

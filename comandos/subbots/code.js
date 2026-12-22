@@ -132,36 +132,21 @@ export default {
           )
           return
         }
-        // Sesión guardada pero NO conectada: se borra la sesión rota y se
-        // Re-vinculación SILENCIOSA: se borra la sesión rota y se genera
-        // un código fresco sin mandar mensajes intermedios.
+        // Sin código no hay vinculación: se limpia la sesión a medio hacer
+        // y se pide al usuario que escriba .code de nuevo. Sin reintentos.
         try {
           await ctx.subbotManager.eliminar(resultado.numero)
         } catch {}
-        // Margen extra: que el worker viejo termine su flush final de Baileys
-        // antes de que el worker nuevo lea creds.json
-        await new Promise((r) => setTimeout(r, 500))
-        const reintentado = await ctx.subbotManager.crear(numeroObjetivo, {
-          sock,
-          jid: m.chat,
-          pushName: m.pushName,
-          dueno: duenoSolicitante
-        })
-        if (!reintentado?.codigo) {
-          // ÚNICO mensaje de error: corto y sin detalles técnicos.
-          await m.reply(
-            panel(
-              "NO SE PUDO CONECTAR EL SUB-BOT",
-              [
-                `> ❌ No se pudo conectar el sub-bot +${resultado.numero}`,
-                "> 🔁 Poné .code de nuevo en unos minutos"
-              ].join("\n")
-            )
+        await m.reply(
+          panel(
+            "NO SE PUDO CONECTAR EL SUB-BOT",
+            [
+              `> ❌ No se pudo conectar el sub-bot +${resultado.numero}`,
+              "> 🔁 Poné .code de nuevo"
+            ].join("\n")
           )
-          return
-        }
-        resultado.numero = reintentado.numero
-        resultado.codigo = reintentado.codigo
+        )
+        return
       }
       if (resultado?.expirado) {
         await m.reply(
@@ -225,9 +210,19 @@ export default {
       }
     } catch {
       // Limpiar cualquier sesión a medio hacer para que el próximo .code
-      // arranque con una carpeta pristine (claves nuevas).
+      // arranque con claves nuevas. Sin reintentos automáticos.
       try { await ctx.subbotManager.eliminar(numeroObjetivo) } catch {}
-      // ÚNICO mensaje de error posible: el sub-bot no se pudo conectar.
+      try {
+        await m.reply(
+          panel(
+            "NO SE PUDO CONECTAR EL SUB-BOT",
+            [
+              `> ❌ No se pudo conectar el sub-bot +${numeroObjetivo}`,
+              "> 🔁 Poné .code de nuevo"
+            ].join("\n")
+          )
+        )
+      } catch {}
     }
   }
 }
