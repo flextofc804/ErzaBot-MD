@@ -26,17 +26,13 @@ const SESION_PRINCIPAL = path.join(CARPETA_SESIONES, "principal")
 const SESION_HEREDADA = path.join(RAIZ, "zenith_session")
 const VERSION_BOT = "2.1.0"
 const PREFIJOS_TEXTO = "# $ % & / . ! ? ;"
-// Backoff exponencial con techo fijo: 3s -> 6s -> 12s -> 25s -> 45s (nunca deja de reintentar)
-const BACKOFF = [3, 6, 12, 25, 45]
-const HEARTBEAT_MS = 25000
 const LIMPIEZA_MS = 10 * 60 * 1000
 const TTL_IDS_PROPIOS_MS = 5 * 60 * 1000
 
 let sockPrincipal = null
 let tokenSocket = null
-let intentosReconexion = 0
 let temporizadorReconexion = null
-let heartbeatTimer = null
+let yaAvisoConectado = false
 let limpiezaTimer = null
 let apagando = false
 let erroresGlobales = 0
@@ -62,46 +58,20 @@ async function mostrarQrEnTerminal(qr) {
   }
 }
 
-function detenerHeartbeat() {
-  if (heartbeatTimer) {
-    clearInterval(heartbeatTimer)
-    heartbeatTimer = null
-  }
-}
+// Reconexión silenciosa: si WhatsApp corta el stream, se abre un socket nuevo
+// al instante sin avisos ni intentos visibles. El bot sigue conectado y listo.
+const REINTENTO_MS = 600
 
-function iniciarHeartbeat(sock) {
-  detenerHeartbeat()
-  let fallosLatido = 0
-  heartbeatTimer = setInterval(async () => {
-    try {
-      await sock.sendPresenceUpdate("available")
-      fallosLatido = 0
-    } catch {
-      fallosLatido += 1
-      // Socket zombi: se cierra para forzar el "close" y que el backoff actúe.
-      if (fallosLatido >= 4) {
-        fallosLatido = 0
-        try {
-          sock.end(undefined)
-        } catch {}
-      }
-    }
-  }, HEARTBEAT_MS)
-}
-
-function programarReconexion(motivo) {
+function programarReconexion() {
   if (apagando) return
-  const indice = Math.min(intentosReconexion, BACKOFF.length - 1)
-  const espera = BACKOFF[indice] * 1000
-  intentosReconexion += 1
-  logEvento("BOT PRINCIPAL", `${motivo}: reconectando en ${espera / 1000}s (intento ${intentosReconexion})`, "warn")
   clearTimeout(temporizadorReconexion)
   temporizadorReconexion = setTimeout(() => {
+    if (apagando) return
     iniciarPrincipal().catch((error) => {
       logError("BOT PRINCIPAL", error, "reconexión")
-      programarReconexion("fallo al reconectar")
+      programarReconexion()
     })
-  }, espera)
+  }, REINTENTO_MS)
 }
 
 function limpiarCaches() {
@@ -188,29 +158,26 @@ async function iniciarPrincipal() {
     const { connection, lastDisconnect, qr } = actualizacion
     if (qr && !state.creds?.registered) await mostrarQrEnTerminal(qr)
     if (connection === "open") {
-      intentosReconexion = 0
       clearTimeout(temporizadorReconexion)
-      iniciarHeartbeat(sock)
       const propio = String(sock.user?.id || "").split(":")[0].split("@")[0]
-      logEvento("BOT PRINCIPAL", `conectado como +${propio} ✅`, "ok")
-      logActivo({ numero: propio, version: VERSION_BOT, subbots: subbots.total() })
+      if (!yaAvisoConectado) {
+        yaAvisoConectado = true
+        logEvento("BOT PRINCIPAL", `conectado como +${propio} ✅`, "ok")
+        logActivo({ numero: propio, version: VERSION_BOT, subbots: subbots.total() })
+      }
       iniciarAvisosCanal(sock, { subbots })
       return
     }
     if (connection !== "close") return
-    detenerHeartbeat()
     const codigo = lastDisconnect?.error?.output?.statusCode
-    const motivo = lastDisconnect?.error?.message || "sin detalle"
-    logEvento("BOT PRINCIPAL", `desconectado (${codigo ?? "sin código"}) ${motivo}`, "warn")
     const registrada = Boolean(state.creds?.registered)
     if (registrada && (codigo === DisconnectReason.loggedOut || codigo === 401 || codigo === DisconnectReason.forbidden || codigo === 403)) {
       logEvento("BOT PRINCIPAL", "sesión cerrada desde el teléfono: no se reconecta automáticamente", "error")
       return
     }
-    if (codigo === DisconnectReason.restartRequired || codigo === 515) {
-      await new Promise((resolver) => setTimeout(resolver, 500))
-    }
-    programarReconexion("conexión cerrada")
+    // Cualquier otro cierre (500, 428, red, etc.): se reabre el socket en
+    // silencio. No se avisa ni se cuenta como intento.
+    programarReconexion()
   })
 
   sock.ev.on("messages.upsert", async (evento) => {
@@ -257,7 +224,6 @@ function cierreOrdenado(senal) {
     guardarDB()
   } catch {}
   clearTimeout(temporizadorReconexion)
-  detenerHeartbeat()
   if (limpiezaTimer) {
     clearInterval(limpiezaTimer)
     limpiezaTimer = null

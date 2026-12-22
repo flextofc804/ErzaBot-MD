@@ -380,43 +380,19 @@ async function conectar(reconexion = false) {
       if (connection === "open") {
         intentos = 0
         fallosSesion = 0
+        const primeraConexion = !estuvoConectado
         estuvoConectado = true
         if (pairingTimer) {
           clearTimeout(pairingTimer)
           pairingTimer = null
         }
-        if (heartbeatTimer) clearInterval(heartbeatTimer)
-        let fallosLatido = 0
-        heartbeatTimer = setInterval(async () => {
-          // El latido al maestro va primero: si WhatsApp corta la presencia,
-          // el maestro igual sabe que este worker está vivo.
-          enviarIPC({ type: "latido" })
-          try {
-            await newSock.sendPresenceUpdate("available")
-            fallosLatido = 0
-          } catch {
-            fallosLatido += 1
-            if (fallosLatido >= 6) {
-              fallosLatido = 0
-              try {
-                newSock.end(undefined)
-              } catch {}
-            }
-          }
-        }, 45000)
         enviarIPC({ type: "status", conectado: true })
-        logSubbot(`+${NUMERO}`, "conectado correctamente ✅")
+        if (primeraConexion) logSubbot(`+${NUMERO}`, "conectado correctamente ✅")
         if (yaRegistrada) enviarIPC({ type: "ready", registered: true })
         return
       }
       if (connection !== "close") return
-      if (heartbeatTimer) {
-        clearInterval(heartbeatTimer)
-        heartbeatTimer = null
-      }
       const codigo = lastDisconnect?.error?.output?.statusCode
-      const motivo = lastDisconnect?.error?.message || "sin detalle"
-      logSubbot(`+${NUMERO}`, `desconectado (${codigo ?? "sin código"}) ${motivo}`)
       enviarIPC({ type: "status", conectado: false })
 
       if (codigo === DisconnectReason.restartRequired || codigo === 515) {
@@ -464,27 +440,30 @@ async function conectar(reconexion = false) {
         return
       }
 
+      // Reconexión silenciosa: si WhatsApp corta el stream, se abre un socket
+      // nuevo al instante, sin avisos ni intentos visibles.
       if (reconectando) return
       reconectando = true
-      intentos += 1
-      const indice = Math.min(intentos - 1, BACKOFF.length - 1)
-      const espera = BACKOFF[indice] * 1000
-      logSubbot(`+${NUMERO}`, `reconectando en ${espera / 1000}s (intento ${intentos})`)
-      await esperar(espera)
+      await esperar(600)
       if (token !== thisToken) return
       if (newSock !== sock) {
         reconectando = false
         return
       }
       enviarIPC({ type: "latido" })
-      conectar(true).catch((error) => {
-        reconectando = false
-        logError(`SUB-BOT +${NUMERO}`, error, "reconexión")
-      })
+      const reconectar = () => {
+        conectar(true).catch(() => {
+          // Si la reconexión falla de verdad, se reintenta en silencio.
+          setTimeout(() => {
+            if (token === thisToken) reconectar()
+          }, 1500)
+        })
+      }
+      reconectar()
     })
 
     if (yaRegistrada) {
-      logSubbot(`+${NUMERO}`, "sesión existente: reconectando sin pedir código")
+      if (!estuvoConectado) logSubbot(`+${NUMERO}`, "sesión existente: conectando")
       return
     }
 
