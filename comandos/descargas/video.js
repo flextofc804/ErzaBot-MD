@@ -278,7 +278,9 @@ async function bajarYEnviar(sock, m, consulta) {
     try {
       const { xcasperMeta } = await import("../../lib/xcasper.js")
       const mx = await xcasperMeta(consulta)
-      if (mx?.videoId) {
+      // Con link directo xcasper devuelve el titulo vacio: no se manda la
+      // portada con datos a medias; se espera a la info real de ZETA-CORE.
+      if (mx?.videoId && mx.titulo) {
         metaPrev = {
           videoId: mx.videoId,
           titulo: mx.titulo || consulta,
