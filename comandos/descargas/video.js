@@ -1,4 +1,6 @@
 import fs from "fs"
+import { spawn } from "child_process"
+import ffmpegPath from "ffmpeg-static"
 import { panel } from "../../lib/handler.js"
 import { enviarPortada, captionFicha, searchHistory } from "../../lib/legacy-bridge.js"
 import { seguirHasta } from "../../lib/tarea-larga.js"
@@ -84,6 +86,46 @@ async function mandarDocumento(sock, m, media, nombreArchivo, existeArchivo) {
     }
   }
   return null
+}
+
+// Deja el video con el moov atom al principio (faststart) para que WhatsApp
+// muestre la duracion real y permita adelantar la barra.
+function ffmpegBinario() {
+  return ffmpegPath && fs.existsSync(ffmpegPath) ? ffmpegPath : "ffmpeg"
+}
+
+function procesarFaststart(entrada) {
+  return new Promise((resolve) => {
+    const salida = `${entrada}.fast.mp4`
+    let terminado = false
+    try {
+      const proc = spawn(ffmpegBinario(), [
+        "-y", "-i", entrada,
+        "-c:v", "libx264", "-preset", "veryfast",
+        "-c:a", "aac",
+        "-movflags", "+faststart",
+        salida
+      ], { stdio: "ignore" })
+      proc.on("error", () => {
+        if (terminado) return
+        terminado = true
+        resolve(null)
+      })
+      proc.on("close", (code) => {
+        if (terminado) return
+        terminado = true
+        if (code === 0 && fs.existsSync(salida) && fs.statSync(salida).size > 0) {
+          try { fs.rmSync(entrada, { force: true }) } catch {}
+          resolve(salida)
+        } else {
+          try { fs.rmSync(salida, { force: true }) } catch {}
+          resolve(null)
+        }
+      })
+    } catch {
+      resolve(null)
+    }
+  })
 }
 
 // Limites de WhatsApp: como mensaje de video se corta cerca de 64 MB; como
@@ -211,6 +253,8 @@ async function bajarYEnviar(sock, m, consulta) {
     const bajado = { archivo: r.archivo, videoId: r.meta?.videoId || "", titulo: r.meta?.titulo || "" }
     const metaNexury = r.meta || null
     archivoLocal = await verificarVideo(bajado.archivo)
+    // Antes de enviar: moov al principio para que el video sea seekable.
+    archivoLocal = (await procesarFaststart(archivoLocal)) || archivoLocal
 
     let meta = metaNexury || metaPrev || {
       videoId: bajado.videoId || "",

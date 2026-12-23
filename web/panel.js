@@ -3463,8 +3463,10 @@ function pintarAdminSubs() {
 
 function formatearUptimeSeg(s) {
   if (s < 60) return s + 's';
-  var h = Math.floor(s / 3600);
+  var d = Math.floor(s / 86400);
+  var h = Math.floor((s % 86400) / 3600);
   var m = Math.floor((s % 3600) / 60);
+  if (d > 0) return d + 'd:' + String(h).padStart(2, '0') + ':' + String(m).padStart(2, '0');
   if (h > 0) return h + 'h ' + m + 'm';
   return m + 'm';
 }
