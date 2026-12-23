@@ -131,6 +131,9 @@ function procesarFaststart(entrada) {
 // Limites de WhatsApp: como mensaje de video se corta cerca de 64 MB; como
 // documento aguanta hasta 2 GB. Todo lo que pase de 60 MB va como documento.
 const LIMITE_VIDEO_MB = 60
+// Duracion: hasta 45 minutos (ej. 40 min) va como video normal; de ahi en
+// adelante (ej. 50 min) va como documento.
+const LIMITE_VIDEO_SEG = 45 * 60
 
 async function bajarConZetaCore(consulta) {
   const { zetaCoreInfo, zetaCoreBajar } = await import("../../lib/zeta-core.js")
@@ -274,7 +277,8 @@ async function bajarYEnviar(sock, m, consulta) {
     const nombreArchivo = nombreDeArchivo(meta, "erzabot_video.mp4")
     const tamanoMB = Math.round((fs.statSync(archivoLocal).size || 0) / 1024 / 1024)
 
-    const comoDocumento = meta.duracion > 8 * 60 || tamanoMB > LIMITE_VIDEO_MB
+    const duracion = Number(meta?.duracion || 0)
+    const comoDocumento = (duracion >= LIMITE_VIDEO_SEG) || tamanoMB > LIMITE_VIDEO_MB
     const media = { url: archivoLocal }
     let errorSubida = null
     try {
