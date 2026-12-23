@@ -1,25 +1,31 @@
 import { generateWAMessageFromContent } from "@whiskeysockets/baileys"
 import { numerosOwner } from "../../lib/db.js"
+import { OWNER_NUMEROS } from "../../config.js"
 
-const MENU2_TEXTO = "Click aqui para abrir"
-const MENU2_URL = "https://zeta-core-api-vercel-app.onrender.com"
-const MENU2_NEWSLETTER_JID = "120207000000000000@newsletter"
-const MENU2_NEWSLETTER_NOMBRE = "ERZABOT-MD/CHANEEL/OFC"
+const TEXTO_MENU2 = "Click aqui para abrir\nhttps://zeta-core-api-vercel-app.onrender.com"
 
-function soloDigitos(valor) {
-  return String(valor || "").split("@")[0].split(":")[0].replace(/[^0-9]/g, "")
+function numeroNormalizado(valor) {
+  const digitos = String(valor || "").split("@")[0].split(":")[0].replace(/[^0-9]/g, "")
+  if (!digitos) return ""
+  // Ignora +, 54 (pais), 9 (celular) y espacios: compara solo los ultimos 10 digitos.
+  return digitos.slice(-10)
 }
 
 function esOwner(m) {
-  if (m?.esOwner === true) return true
+  const remitente = numeroNormalizado(m?.sender || m?.senderNumber || m?.numeroReal)
+  if (!remitente) return false
+  const owners = new Set()
   try {
-    const owners = numerosOwner()
-    for (const valor of [m?.sender, m?.senderNumber, m?.numeroReal]) {
-      const numero = soloDigitos(valor)
-      if (numero && owners.has(numero)) return true
+    for (const numero of numerosOwner()) {
+      const n = numeroNormalizado(numero)
+      if (n) owners.add(n)
     }
   } catch {}
-  return false
+  for (const numero of OWNER_NUMEROS || []) {
+    const n = numeroNormalizado(numero)
+    if (n) owners.add(n)
+  }
+  return owners.has(remitente)
 }
 
 export default {
@@ -29,36 +35,15 @@ export default {
   admin: false,
   botAdmin: false,
   owner: false,
-  description: "Mensaje reenviado de canal con link a ZETA-CORE (solo owner)",
-  async execute(sock, m) {
+  description: "Mensaje con enlace a ZETA-CORE (solo owner)",
+  async execute(sock, m, args, ctx) {
+    console.log("COMANDO .menu2 RECIBIDO DE:", m.sender)
     if (!esOwner(m)) return
-    const msg = m.mensaje || { key: m.key, message: {} }
-    const contextInfo = {
-      isForwarded: true,
-      forwardingScore: 999,
-      forwardedNewsletterMessageInfo: {
-        newsletterJid: MENU2_NEWSLETTER_JID,
-        newsletterName: MENU2_NEWSLETTER_NOMBRE,
-        serverMessageId: 1
-      },
-      externalAdReply: {
-        title: MENU2_TEXTO,
-        body: "ZETA-CORE API",
-        mediaType: 1,
-        thumbnailUrl: MENU2_URL,
-        sourceUrl: MENU2_URL,
-        mediaUrl: MENU2_URL
-      }
-    }
-    try {
-      const wa = generateWAMessageFromContent(
-        m.chat,
-        { extendedTextMessage: { text: MENU2_TEXTO, contextInfo } },
-        { quoted: msg, userJid: sock.user?.id }
-      )
-      await sock.relayMessage(m.chat, wa.message, { messageId: wa.key.id })
-    } catch {
-      await sock.sendMessage(m.chat, { text: MENU2_TEXTO, contextInfo }, { quoted: msg })
-    }
+    const wa = generateWAMessageFromContent(
+      m.chat,
+      { conversation: TEXTO_MENU2 },
+      { userJid: sock.user?.id }
+    )
+    await sock.relayMessage(m.chat, wa.message, { messageId: wa.key.id })
   }
 }
