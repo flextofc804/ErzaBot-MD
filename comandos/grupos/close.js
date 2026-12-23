@@ -33,7 +33,12 @@ if (!isGroup) {
   return
 }
 if (!(await isAdmin())) { await reply("Solo admins pueden usar este comando"); return }
-await sock.groupSettingUpdate(from, "announcement")
-await reply("Grupo cerrado")
+if (!(await isBotAdmin())) { await reply("Necesito ser admin del grupo para cerrarlo"); return }
+try {
+  await sock.groupSettingUpdate(from, "announcement")
+  await reply("Grupo cerrado")
+} catch (error) {
+  await reply(`No pude cerrar el grupo: ${String(error?.message || error).slice(0, 200)}`)
+}
   }
 }

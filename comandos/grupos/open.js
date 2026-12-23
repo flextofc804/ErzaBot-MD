@@ -33,7 +33,12 @@ if (!isGroup) {
   return
 }
 if (!(await isAdmin())) { await reply("Solo admins pueden usar este comando"); return }
-await sock.groupSettingUpdate(from, "not_announcement")
-await reply("Grupo abierto")
+if (!(await isBotAdmin())) { await reply("Necesito ser admin del grupo para abrirlo"); return }
+try {
+  await sock.groupSettingUpdate(from, "not_announcement")
+  await reply("Grupo abierto")
+} catch (error) {
+  await reply(`No pude abrir el grupo: ${String(error?.message || error).slice(0, 200)}`)
+}
   }
 }
