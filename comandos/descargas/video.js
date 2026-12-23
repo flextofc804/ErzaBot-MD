@@ -165,17 +165,27 @@ const LIMITE_VIDEO_MB = 60
 // adelante (ej. 50 min) va como documento.
 const LIMITE_VIDEO_SEG = 45 * 60
 
-async function bajarConZetaCore(consulta) {
+// Calidad del video segun los minutos: corto en 1080p, medio en 720p y muy
+// largo en 480p. Asi se ve bien y pesa lo justo para llegar rapido.
+function calidadPorDuracion(duracionSeg) {
+  const d = Number(duracionSeg) || 0
+  if (!d) return "720p"
+  if (d <= 10 * 60) return "1080p"
+  if (d <= 45 * 60) return "720p"
+  return "480p"
+}
+
+async function bajarConZetaCore(consulta, metaLista) {
   const { zetaCoreInfo, zetaCoreBajar } = await import("../../lib/zeta-core.js")
   const { xcasperMeta, xcasperDescargar } = await import("../../lib/xcasper.js")
   const { verificarVideo } = await import("../../lib/media-valida.js")
   let ultimo = null
   let videoId = null
 
-  // Resolver ID y ficha con xcasper (rapido).
-  let metaXc = null
+  // Resolver ID y ficha con xcasper (rapido). Si ya la tenemos, no se repite.
+  let metaXc = metaLista || null
   try {
-    metaXc = await xcasperMeta(consulta)
+    if (!metaXc) metaXc = await xcasperMeta(consulta)
     if (metaXc?.videoId) videoId = metaXc.videoId
   } catch (e) {
     ultimo = e
@@ -183,6 +193,33 @@ async function bajarConZetaCore(consulta) {
   if (!videoId) {
     const m = String(consulta).match(/(?:v=|youtu\.be\/|shorts\/|embed\/|live\/)([A-Za-z0-9_-]{11})/)
     if (m) videoId = m[1]
+  }
+
+  // Plan 0: Nexury (API propia). Entrega el video ya listo en un CDN, sin
+  // recodificar en el servidor: es el camino mas rapido. La calidad se elige
+  // segun la duracion.
+  try {
+    const { nexuryListo, nexuryVideoRapido } = await import("../../lib/nexury.js")
+    if (nexuryListo()) {
+      const duracion = Number(metaXc?.duracion || 0)
+      const calidad = calidadPorDuracion(duracion)
+      const objetivo = videoId ? `https://www.youtube.com/watch?v=${videoId}` : consulta
+      console.log(`[VIDEO] Nexury ${calidad} (${duracion}s)`)
+      const r = await nexuryVideoRapido(objetivo, calidad)
+      const meta = {
+        videoId,
+        titulo: r.meta?.titulo || r.titulo || metaXc?.titulo || consulta,
+        link: videoId ? `https://www.youtube.com/watch?v=${videoId}` : r.meta?.link || "",
+        miniatura: videoId ? `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg` : "",
+        canal: r.meta?.canal || metaXc?.canal || "",
+        duracion: Number(r.meta?.duracion || duracion) || 0,
+        visitas: r.meta?.visitas ? String(r.meta.visitas) : metaXc?.visitas ? String(metaXc.visitas) : ""
+      }
+      return { archivo: await verificarVideo(r.archivo), meta }
+    }
+  } catch (e) {
+    ultimo = e
+    console.log(`[VIDEO] Nexury fallo: ${String(e?.message || e).slice(0, 120)}`)
   }
 
   // Plan A: xcasper (gratuito y rapido, hasta 720p).
@@ -282,7 +319,7 @@ async function bajarYEnviar(sock, m, consulta) {
 
     const { verificarVideo } = await import("../../lib/media-valida.js")
 
-    const r = await bajarConZetaCore(consulta)
+    const r = await bajarConZetaCore(consulta, metaPrev)
     const bajado = { archivo: r.archivo, videoId: r.meta?.videoId || "", titulo: r.meta?.titulo || "" }
     const metaNexury = r.meta || null
     archivoLocal = await verificarVideo(bajado.archivo)
