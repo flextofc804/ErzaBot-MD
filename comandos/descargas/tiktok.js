@@ -156,8 +156,6 @@ export default {
     const archivosTemporales = []
 
     try {
-      await m.reply(panel("DESCARGANDO", "> ⏳ Bajando el contenido de TikTok..."))
-
       let meta = await metaTiktokNexury(enlace)
       let linkMuerto = false
       if (!meta) {
