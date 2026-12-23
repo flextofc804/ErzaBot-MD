@@ -6,7 +6,8 @@ import { enviarPortada, captionFicha, searchHistory } from "../../lib/legacy-bri
 import { seguirHasta } from "../../lib/tarea-larga.js"
 
 // Comando unico para bajar videos de YouTube. Aliases: .play2, .playvideo,
-// .video, .mp4, .ytmp4. Cadena: xcasper (primero, rapido) -> zeta-core -> yt-dlp local.
+// .video, .mp4, .ytmp4. Cadena: zeta-core (API propia, calidad por duracion)
+// -> xcasper -> yt-dlp local.
 
 // Nombre del documento con el titulo real del video (en vez de "erzabot_video.mp4").
 // Se sacan los caracteres que Windows/WhatsApp no aceptan en nombres de archivo.
@@ -195,34 +196,36 @@ async function bajarConZetaCore(consulta, metaLista) {
     if (m) videoId = m[1]
   }
 
-  // Plan 0: Nexury (API propia). Entrega el video ya listo en un CDN, sin
-  // recodificar en el servidor: es el camino mas rapido. La calidad se elige
-  // segun la duracion.
-  try {
-    const { nexuryListo, nexuryVideoRapido } = await import("../../lib/nexury.js")
-    if (nexuryListo()) {
+  // Plan A: ZETA-CORE (API propia). Se le pide el video en la calidad que
+  // corresponde a los minutos (1080p/720p/480p) y se baja el archivo ya
+  // listo que entrega la API, sin recodificarlo en el bot.
+  for (let i = 1; i <= 1; i++) {
+    try {
       const duracion = Number(metaXc?.duracion || 0)
       const calidad = calidadPorDuracion(duracion)
-      const objetivo = videoId ? `https://www.youtube.com/watch?v=${videoId}` : consulta
-      console.log(`[VIDEO] Nexury ${calidad} (${duracion}s)`)
-      const r = await nexuryVideoRapido(objetivo, calidad)
+      console.log(`[VIDEO] zeta-core ${calidad} (${duracion}s)`)
+      const data = await zetaCoreInfo(videoId || consulta, "video", calidad)
+      const calidadFinal = calidadPorDuracion(Number(data?.duracion_segundos || duracion || 0))
+      const { archivo } = await zetaCoreBajar(data, "video", calidadFinal)
+      videoId = data?.videoId || videoId
       const meta = {
-        videoId,
-        titulo: r.meta?.titulo || r.titulo || metaXc?.titulo || consulta,
-        link: videoId ? `https://www.youtube.com/watch?v=${videoId}` : r.meta?.link || "",
-        miniatura: videoId ? `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg` : "",
-        canal: r.meta?.canal || metaXc?.canal || "",
-        duracion: Number(r.meta?.duracion || duracion) || 0,
-        visitas: r.meta?.visitas ? String(r.meta.visitas) : metaXc?.visitas ? String(metaXc.visitas) : ""
+        videoId: data?.videoId || videoId || "",
+        titulo: data?.titulo || metaXc?.titulo || consulta,
+        link: (data?.videoId || videoId) ? `https://www.youtube.com/watch?v=${data.videoId || videoId}` : "",
+        miniatura: (data?.videoId || videoId) ? `https://i.ytimg.com/vi/${data.videoId || videoId}/hqdefault.jpg` : "",
+        canal: data?.canal || metaXc?.canal || "",
+        duracion: Number(data?.duracion_segundos || duracion || 0),
+        visitas: data?.visitas ? String(data.visitas) : metaXc?.visitas ? String(metaXc.visitas) : "",
+        descripcion: data?.descripcion || ""
       }
-      return { archivo: await verificarVideo(r.archivo), meta }
+      return { archivo: await verificarVideo(archivo), meta }
+    } catch (e) {
+      ultimo = e
+      console.log(`[VIDEO] zeta-core intento ${i}/1 fallo: ${String(e?.message || e).slice(0, 120)}`)
     }
-  } catch (e) {
-    ultimo = e
-    console.log(`[VIDEO] Nexury fallo: ${String(e?.message || e).slice(0, 120)}`)
   }
 
-  // Plan A: xcasper (gratuito y rapido, hasta 720p).
+  // Plan B: xcasper (gratuito y rapido, hasta 720p).
   if (videoId) {
     try {
       const r = await xcasperDescargar(videoId, "video", { duracion: metaXc?.duracion || 0 })
@@ -239,29 +242,6 @@ async function bajarConZetaCore(consulta, metaLista) {
     } catch (e) {
       ultimo = e
       console.log(`[VIDEO] xcasper fallo: ${String(e?.message || e).slice(0, 120)}`)
-    }
-  }
-
-  // Plan B: zeta-core (respaldo, un solo intento).
-  for (let i = 1; i <= 1; i++) {
-    try {
-      const data = await zetaCoreInfo(videoId || consulta, "video")
-      const { archivo } = await zetaCoreBajar(data, "video")
-      videoId = data?.videoId || videoId
-      const meta = {
-        videoId: data?.videoId || videoId || "",
-        titulo: data?.titulo || consulta,
-        link: (data?.videoId || videoId) ? `https://www.youtube.com/watch?v=${data.videoId || videoId}` : "",
-        miniatura: (data?.videoId || videoId) ? `https://i.ytimg.com/vi/${data.videoId || videoId}/hqdefault.jpg` : "",
-        canal: data?.canal || "",
-        duracion: data?.duracion_segundos ? data.duracion_segundos : 0,
-        visitas: data?.visitas ? String(data.visitas) : "",
-        descripcion: data?.descripcion || ""
-      }
-      return { archivo: await verificarVideo(archivo), meta }
-    } catch (e) {
-      ultimo = e
-      console.log(`[VIDEO] zeta-core intento ${i}/1 fallo: ${String(e?.message || e).slice(0, 120)}`)
     }
   }
 
