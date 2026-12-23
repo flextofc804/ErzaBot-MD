@@ -121,12 +121,33 @@ function correrFfmpeg(entrada, salida, extra) {
 // muestre la duracion real y permita adelantar la barra. Primero sin
 // recomprimir (copia el video tal cual, no pierde calidad); si falla,
 // recomprime en buena calidad.
+// Revisa en los primeros MB si el indice (moov) ya esta antes del video
+// (mdat). Si ya esta, no hace falta tocar el archivo: se ahorra tiempo.
+function yaTieneFaststart(archivo) {
+  let fd = null
+  try {
+    fd = fs.openSync(archivo, "r")
+    const tam = Math.min(fs.statSync(archivo).size, 4 * 1024 * 1024)
+    const buf = Buffer.alloc(tam)
+    fs.readSync(fd, buf, 0, tam, 0)
+    const iMoov = buf.indexOf("moov")
+    const iMdat = buf.indexOf("mdat")
+    if (iMoov < 0) return false
+    return iMdat < 0 || iMoov < iMdat
+  } catch {
+    return false
+  } finally {
+    if (fd !== null) { try { fs.closeSync(fd) } catch {} }
+  }
+}
+
 async function procesarFaststart(entrada) {
+  if (yaTieneFaststart(entrada)) return entrada
   const salida = `${entrada}.fast.mp4`
   const copia = await correrFfmpeg(entrada, salida, ["-c", "copy", "-movflags", "+faststart"])
   if (!copia) {
     await correrFfmpeg(entrada, salida, [
-      "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p",
+      "-c:v", "libx264", "-preset", "ultrafast", "-crf", "22", "-pix_fmt", "yuv420p", "-threads", "0",
       "-c:a", "aac", "-b:a", "128k", "-movflags", "+faststart"
     ])
   }
