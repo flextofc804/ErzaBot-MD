@@ -67,8 +67,7 @@ export default {
           [
             "> Elegí a quién expulsar de una de estas formas:",
             `> *${ctx.prefix}kick @usuario*`,
-            `> Respondé su mensaje con *${ctx.prefix}kick*`,
-            `> *${ctx.prefix}kick 51925304501*`
+            `> Respondé su mensaje con *${ctx.prefix}kick*`
           ].join("\n")
         )
       )
