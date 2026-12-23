@@ -2186,12 +2186,17 @@ async function metaVistaYoutube(videoId) {
         numeroDe(cuerpo.match(/junto con ([\d.,]+) personas/i)?.[1]) ??
         numeroDe(cuerpo.match(/"likeCount":"?(\d+)"?/)?.[1]) ??
         numeroDe(detalles.likeCount)
+      const micro = player?.microformat?.playerMicroformatRenderer || {}
+      const publicacion = String(
+        cuerpo.match(/"publishDate":"([^"]+)"/)?.[1] || micro.publishDate || micro.uploadDate || ""
+      ).slice(0, 10)
       const datos = {
         titulo: String(detalles.title || "").trim(),
         canal: String(detalles.author || "").trim(),
         visitas: numeroDe(detalles.viewCount),
         likes,
         duracion: Number(detalles.lengthSeconds) || 0,
+        publicacion,
         miniatura: detalles.thumbnail?.thumbnails?.slice(-1)?.[0]?.url || ""
       }
       if (datos.titulo || datos.canal || datos.visitas || datos.likes || datos.duracion) return datos
@@ -2555,7 +2560,8 @@ export {
   zetaCoreFacebook,
   zetaCoreSpotify,
   zetaCoreTtSearch,
-  zetaCorePin
+  zetaCorePin,
+  metaVistaYoutube
 }
 
 log(`cookies: ${readCookiesHeader() ? "sí" : "no (subí cookies.txt si YouTube bloquea la IP del servidor)"}`)

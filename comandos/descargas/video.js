@@ -176,12 +176,76 @@ function calidadPorDuracion(duracionSeg) {
   return "480p"
 }
 
+// Un titulo real no es una URL. Si la API no manda titulo, se completa con
+// los datos publicos del video en vez de mostrar el link como titulo.
+function tituloValido(titulo) {
+  const texto = String(titulo || "").trim()
+  return Boolean(texto) && !/^https?:\/\//i.test(texto)
+}
+
+// Completa la ficha con datos publicos del video (canal, likes, vistas,
+// duracion, fecha) cuando la API los manda vacios o en 0.
+async function enriquecerMeta(meta) {
+  const base = { ...(meta || {}) }
+  const id = base.videoId || ""
+  if (!tituloValido(base.titulo)) base.titulo = ""
+  if (id) {
+    base.link = base.link || `https://www.youtube.com/watch?v=${id}`
+    base.miniatura = base.miniatura || `https://i.ytimg.com/vi/${id}/maxresdefault.jpg`
+    const falta =
+      !base.titulo || !base.canal || !Number(base.likes) || !Number(base.visitas) ||
+      !Number(base.duracion) || !base.publicacion
+    if (falta) {
+      try {
+        const { metaVistaYoutube } = await import("../../youtube.js")
+        const extra = await metaVistaYoutube(id)
+        if (extra) {
+          if (!base.titulo && tituloValido(extra.titulo)) base.titulo = extra.titulo
+          if (!base.canal && extra.canal) base.canal = extra.canal
+          if (!Number(base.likes) && extra.likes) base.likes = extra.likes
+          if (!Number(base.visitas) && extra.visitas) base.visitas = extra.visitas
+          if (!Number(base.duracion) && extra.duracion) base.duracion = extra.duracion
+          if (!base.publicacion && extra.publicacion) base.publicacion = extra.publicacion
+        }
+      } catch {}
+    }
+    // Si la pagina de YouTube no respondio, al menos titulo y canal con oEmbed.
+    if (!base.titulo || !base.canal) {
+      try {
+        const r = await fetch(`https://www.youtube.com/oembed?url=https://www.youtube.com/watch?v=${id}&format=json`, {
+          signal: AbortSignal.timeout(4000)
+        })
+        if (r.ok) {
+          const o = await r.json()
+          if (!base.titulo && tituloValido(o?.title)) base.titulo = String(o.title).trim()
+          if (!base.canal && o?.author_name) base.canal = String(o.author_name).trim()
+        }
+      } catch {}
+    }
+  }
+  return base
+}
+
+// Junta dos fichas: los datos con valor de la primera ganan; la segunda
+// completa los campos vacios.
+function juntarMeta(principal, respaldo) {
+  const salida = { ...(principal || {}) }
+  for (const [clave, valor] of Object.entries(respaldo || {})) {
+    if (valor === undefined || valor === null || valor === "") continue
+    if (salida[clave] !== undefined && salida[clave] !== null && salida[clave] !== "" && salida[clave] !== 0) continue
+    salida[clave] = valor
+  }
+  if (!tituloValido(salida.titulo)) salida.titulo = ""
+  return salida
+}
+
 async function bajarConZetaCore(consulta, metaLista) {
   const { zetaCoreInfo, zetaCoreBajar } = await import("../../lib/zeta-core.js")
   const { xcasperMeta, xcasperDescargar } = await import("../../lib/xcasper.js")
   const { verificarVideo } = await import("../../lib/media-valida.js")
   let ultimo = null
   let videoId = null
+  let infoZeta = null
 
   // Resolver ID y ficha con xcasper (rapido). Si ya la tenemos, no se repite.
   let metaXc = metaLista || null
@@ -205,19 +269,22 @@ async function bajarConZetaCore(consulta, metaLista) {
       const calidad = calidadPorDuracion(duracion)
       console.log(`[VIDEO] zeta-core ${calidad} (${duracion}s)`)
       const data = await zetaCoreInfo(videoId || consulta, "video", calidad)
+      infoZeta = data
       const calidadFinal = calidadPorDuracion(Number(data?.duracion_segundos || duracion || 0))
       const { archivo } = await zetaCoreBajar(data, "video", calidadFinal)
       videoId = data?.videoId || videoId
-      const meta = {
+      const meta = await enriquecerMeta({
         videoId: data?.videoId || videoId || "",
         titulo: data?.titulo || metaXc?.titulo || consulta,
         link: (data?.videoId || videoId) ? `https://www.youtube.com/watch?v=${data.videoId || videoId}` : "",
         miniatura: (data?.videoId || videoId) ? `https://i.ytimg.com/vi/${data.videoId || videoId}/hqdefault.jpg` : "",
         canal: data?.canal || metaXc?.canal || "",
+        likes: data?.likes || 0,
         duracion: Number(data?.duracion_segundos || duracion || 0),
-        visitas: data?.visitas ? String(data.visitas) : metaXc?.visitas ? String(metaXc.visitas) : "",
+        visitas: data?.visitas || metaXc?.visitas || 0,
+        publicacion: data?.publicacion || "",
         descripcion: data?.descripcion || ""
-      }
+      })
       return { archivo: await verificarVideo(archivo), meta }
     } catch (e) {
       ultimo = e
@@ -229,15 +296,27 @@ async function bajarConZetaCore(consulta, metaLista) {
   if (videoId) {
     try {
       const r = await xcasperDescargar(videoId, "video", { duracion: metaXc?.duracion || 0 })
-      const meta = {
+      const meta = await enriquecerMeta(juntarMeta(infoZeta ? {
         videoId,
-        titulo: r.titulo || metaXc?.titulo || consulta,
+        titulo: infoZeta.titulo,
+        link: `https://www.youtube.com/watch?v=${videoId}`,
+        miniatura: infoZeta.miniatura || `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`,
+        canal: infoZeta.canal,
+        likes: infoZeta.likes || 0,
+        duracion: infoZeta.duracion_segundos || 0,
+        visitas: infoZeta.visitas || 0,
+        publicacion: infoZeta.publicacion || ""
+      } : null, {
+        videoId,
+        titulo: r.titulo || metaXc?.titulo || "",
         link: `https://www.youtube.com/watch?v=${videoId}`,
         miniatura: `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`,
         canal: metaXc?.canal || "",
+        likes: metaXc?.likes || 0,
         duracion: metaXc?.duracion || 0,
-        visitas: metaXc?.visitas ? String(metaXc.visitas) : ""
-      }
+        visitas: metaXc?.visitas || 0,
+        publicacion: metaXc?.publicacion || ""
+      }))
       return { archivo: await verificarVideo(r.archivo), meta }
     } catch (e) {
       ultimo = e
@@ -249,15 +328,25 @@ async function bajarConZetaCore(consulta, metaLista) {
   try {
     const { descargarYoutubeLocal } = await import("../../youtube.js")
     const r = await descargarYoutubeLocal(consulta, "video")
-    const meta = {
+    const meta = await enriquecerMeta(juntarMeta(infoZeta ? {
       videoId: videoId || "",
-      titulo: r.titulo || consulta,
+      titulo: infoZeta.titulo,
+      link: videoId ? `https://www.youtube.com/watch?v=${videoId}` : "",
+      miniatura: infoZeta.miniatura || "",
+      canal: infoZeta.canal,
+      likes: infoZeta.likes || 0,
+      duracion: infoZeta.duracion_segundos || 0,
+      visitas: infoZeta.visitas || 0,
+      publicacion: infoZeta.publicacion || ""
+    } : null, {
+      videoId: videoId || "",
+      titulo: r.titulo || "",
       link: videoId ? `https://www.youtube.com/watch?v=${videoId}` : "",
       miniatura: videoId ? `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg` : "",
       canal: "",
       duracion: 0,
       visitas: ""
-    }
+    }))
     return { archivo: await verificarVideo(r.archivo), meta }
   } catch (e) {
     ultimo = e
@@ -278,23 +367,27 @@ async function bajarYEnviar(sock, m, consulta) {
     try {
       const { xcasperMeta } = await import("../../lib/xcasper.js")
       const mx = await xcasperMeta(consulta)
-      // Con link directo xcasper devuelve el titulo vacio: no se manda la
-      // portada con datos a medias; se espera a la info real de ZETA-CORE.
-      if (mx?.videoId && mx.titulo) {
-        metaPrev = {
+      // Con link directo xcasper devuelve el titulo vacio: se completa con los
+      // datos reales del video (canal, likes, vistas, duracion) antes de
+      // mandar la portada, asi sale bien y al instante mientras descarga.
+      if (mx?.videoId) {
+        metaPrev = await enriquecerMeta({
           videoId: mx.videoId,
-          titulo: mx.titulo || consulta,
+          titulo: mx.titulo || "",
           link: mx.link || `https://www.youtube.com/watch?v=${mx.videoId}`,
           miniatura: mx.miniatura || `https://i.ytimg.com/vi/${mx.videoId}/hqdefault.jpg`,
           canal: mx.canal || "",
+          likes: mx.likes || 0,
           duracion: mx.duracion || 0,
-          visitas: mx.visitas || ""
-        }
-        const fichaPrev = captionFicha(metaPrev, "video")
-        portadaEnviada = await enviarPortada(sock, m.chat, m.mensaje, metaPrev, "video", fichaPrev)
-        if (!portadaEnviada && fichaPrev) {
-          await m.reply(fichaPrev)
-          portadaEnviada = true
+          visitas: mx.visitas || 0
+        })
+        if (tituloValido(metaPrev.titulo)) {
+          const fichaPrev = captionFicha(metaPrev, "video")
+          portadaEnviada = await enviarPortada(sock, m.chat, m.mensaje, metaPrev, "video", fichaPrev)
+          if (!portadaEnviada && fichaPrev) {
+            await m.reply(fichaPrev)
+            portadaEnviada = true
+          }
         }
       }
     } catch {}
@@ -303,17 +396,11 @@ async function bajarYEnviar(sock, m, consulta) {
 
     const r = await bajarConZetaCore(consulta, metaPrev)
     const bajado = { archivo: r.archivo, videoId: r.meta?.videoId || "", titulo: r.meta?.titulo || "" }
-    const metaNexury = r.meta || null
     archivoLocal = await verificarVideo(bajado.archivo)
     // Antes de enviar: moov al principio para que el video sea seekable.
     archivoLocal = (await procesarFaststart(archivoLocal)) || archivoLocal
 
-    let meta = metaNexury || metaPrev || {
-      videoId: bajado.videoId || "",
-      titulo: bajado.titulo || consulta,
-      link: bajado.videoId ? `https://www.youtube.com/watch?v=${bajado.videoId}` : "",
-      miniatura: bajado.videoId ? `https://i.ytimg.com/vi/${bajado.videoId}/hqdefault.jpg` : ""
-    }
+    let meta = await enriquecerMeta(juntarMeta(r.meta, metaPrev))
 
     if (!portadaEnviada) {
       const ficha = captionFicha(meta, "video")
