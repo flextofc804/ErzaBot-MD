@@ -62,12 +62,10 @@ export default {
     const participantes = [...objetivo.values()].filter(Boolean)
     if (!participantes.length) {
       await m.reply(
-        [
-          "🦋 EʀᴢᴀBᴏᴛ-MD 🦋",
-          "ʚ USO DEL COMANDO ɞ",
-          `> *${ctx.prefix}kick @usuario*`,
-          `> Respondé su mensaje con *${ctx.prefix}kick*`
-        ].join("\n")
+        panel(
+          "USO DEL COMANDO",
+          [`> *${ctx.prefix}kick @usuario*`, `> Respondé su mensaje con *${ctx.prefix}kick*`].join("\n")
+        )
       )
       return
     }
