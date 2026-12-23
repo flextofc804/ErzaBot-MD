@@ -62,14 +62,12 @@ export default {
     const participantes = [...objetivo.values()].filter(Boolean)
     if (!participantes.length) {
       await m.reply(
-        panel(
-          "USO DEL COMANDO",
-          [
-            "> Elegí a quién expulsar de una de estas formas:",
-            `> *${ctx.prefix}kick @usuario*`,
-            `> Respondé su mensaje con *${ctx.prefix}kick*`
-          ].join("\n")
-        )
+        [
+          "🦋 EʀᴢᴀBᴏᴛ-MD 🦋",
+          "ʚ USO DEL COMANDO ɞ",
+          `> *${ctx.prefix}kick @usuario*`,
+          `> Respondé su mensaje con *${ctx.prefix}kick*`
+        ].join("\n")
       )
       return
     }
