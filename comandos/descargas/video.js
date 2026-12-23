@@ -94,38 +94,47 @@ function ffmpegBinario() {
   return ffmpegPath && fs.existsSync(ffmpegPath) ? ffmpegPath : "ffmpeg"
 }
 
-function procesarFaststart(entrada) {
+function correrFfmpeg(entrada, salida, extra) {
   return new Promise((resolve) => {
-    const salida = `${entrada}.fast.mp4`
     let terminado = false
     try {
-      const proc = spawn(ffmpegBinario(), [
-        "-y", "-i", entrada,
-        "-c:v", "libx264", "-preset", "veryfast",
-        "-c:a", "aac",
-        "-movflags", "+faststart",
-        salida
-      ], { stdio: "ignore" })
+      const proc = spawn(ffmpegBinario(), ["-y", "-i", entrada, ...extra, salida], { stdio: "ignore" })
       proc.on("error", () => {
         if (terminado) return
         terminado = true
-        resolve(null)
+        resolve(false)
       })
       proc.on("close", (code) => {
         if (terminado) return
         terminado = true
-        if (code === 0 && fs.existsSync(salida) && fs.statSync(salida).size > 0) {
-          try { fs.rmSync(entrada, { force: true }) } catch {}
-          resolve(salida)
-        } else {
-          try { fs.rmSync(salida, { force: true }) } catch {}
-          resolve(null)
-        }
+        const ok = code === 0 && fs.existsSync(salida) && fs.statSync(salida).size > 0
+        if (!ok) { try { fs.rmSync(salida, { force: true }) } catch {} }
+        resolve(ok)
       })
     } catch {
-      resolve(null)
+      resolve(false)
     }
   })
+}
+
+// Deja el video con el moov atom al principio (faststart) para que WhatsApp
+// muestre la duracion real y permita adelantar la barra. Primero sin
+// recomprimir (copia el video tal cual, no pierde calidad); si falla,
+// recomprime en buena calidad.
+async function procesarFaststart(entrada) {
+  const salida = `${entrada}.fast.mp4`
+  const copia = await correrFfmpeg(entrada, salida, ["-c", "copy", "-movflags", "+faststart"])
+  if (!copia) {
+    await correrFfmpeg(entrada, salida, [
+      "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p",
+      "-c:a", "aac", "-b:a", "128k", "-movflags", "+faststart"
+    ])
+  }
+  if (fs.existsSync(salida) && fs.statSync(salida).size > 0) {
+    try { fs.rmSync(entrada, { force: true }) } catch {}
+    return salida
+  }
+  return null
 }
 
 // Limites de WhatsApp: como mensaje de video se corta cerca de 64 MB; como
