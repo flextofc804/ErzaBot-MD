@@ -1,8 +1,23 @@
+import fs from "fs"
+import path from "path"
+import { fileURLToPath } from "url"
 import { generateWAMessageFromContent } from "@whiskeysockets/baileys"
 import { numerosOwner } from "../../lib/db.js"
 import { OWNER_NUMEROS } from "../../config.js"
 
-const TEXTO_MENU2 = "Click aqui para abrir\nhttps://zeta-core-api-vercel-app.onrender.com"
+const TEXTO_MENU2 = "Click aqui para abrir"
+const URL_MENU2 = "https://zeta-core-api-vercel-app.onrender.com"
+const RAIZ = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..")
+
+function leerMiniatura() {
+  for (const nombre of ["menu.jpg", "menu2.png", "menu.png"]) {
+    try {
+      const ruta = path.join(RAIZ, nombre)
+      if (fs.existsSync(ruta)) return fs.readFileSync(ruta)
+    } catch {}
+  }
+  return undefined
+}
 
 function numeroNormalizado(valor) {
   const digitos = String(valor || "").split("@")[0].split(":")[0].replace(/[^0-9]/g, "")
@@ -35,13 +50,26 @@ export default {
   admin: false,
   botAdmin: false,
   owner: false,
-  description: "Mensaje con enlace a ZETA-CORE (solo owner)",
+  description: "Tarjeta clickeable a ZETA-CORE (solo owner)",
   async execute(sock, m, args, ctx) {
     console.log("COMANDO .menu2 RECIBIDO DE:", m.sender)
     if (!esOwner(m)) return
+    const thumbnail = leerMiniatura()
+    const contextInfo = {
+      externalAdReply: {
+        title: "Click aqui para abrir",
+        body: "ZETA-CORE API",
+        mediaType: 1,
+        renderLargerThumbnail: true,
+        showAdAttribution: false,
+        ...(thumbnail ? { thumbnail } : {}),
+        sourceUrl: URL_MENU2,
+        mediaUrl: URL_MENU2
+      }
+    }
     const wa = generateWAMessageFromContent(
       m.chat,
-      { conversation: TEXTO_MENU2 },
+      { extendedTextMessage: { text: TEXTO_MENU2, contextInfo } },
       { userJid: sock.user?.id }
     )
     await sock.relayMessage(m.chat, wa.message, { messageId: wa.key.id })
