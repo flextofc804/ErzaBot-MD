@@ -43,7 +43,7 @@ const menuCategories = {
     title: "OWNER",
     sections: [
       {
-        title: "⚙️ SISTEMA",
+        title: "⚙️ SISTEMA · ajustes y respaldo del bot",
         items: [
           { cmd: "update", desc: "actualizar el bot con git pull" },
           { cmd: "reload", desc: "recargar la base de datos" },
@@ -52,7 +52,7 @@ const menuCategories = {
         ]
       },
       {
-        title: "👤 IDENTIDAD DEL BOT",
+        title: "👤 IDENTIDAD DEL BOT · nombre, foto y datos del bot",
         items: [
           { cmd: "setname", desc: "nombre del bot" },
           { cmd: "setpfp", desc: "foto de perfil del bot" },
@@ -64,14 +64,14 @@ const menuCategories = {
         ]
       },
       {
-        title: "🖼️ MENÚ",
+        title: "🖼️ MENÚ · imagen del menú",
         items: [
           { cmd: "setmenu", desc: "imagen propia del menú (foto o URL)" },
           { cmd: "setmenu off", desc: "volver a la imagen por defecto" }
         ]
       },
       {
-        title: "🎴 GACHA",
+        title: "🎴 GACHA · control del gacha",
         items: [
           { cmd: "givechar", desc: "dar un personaje" },
           { cmd: "giveallharem", desc: "dar el harem completo" },
@@ -81,7 +81,7 @@ const menuCategories = {
         ]
       },
       {
-        title: "📥 SESIÓN Y SUB-BOTS",
+        title: "📥 SESIÓN Y SUB-BOTS · sesión y grupos del bot",
         items: [
           { cmd: "logout", desc: "cerrar la sesión del bot" },
           { cmd: "join", desc: "unir el bot a un grupo" },
@@ -89,7 +89,7 @@ const menuCategories = {
         ]
       },
       {
-        title: "🛠️ DIAGNÓSTICO",
+        title: "🛠️ DIAGNÓSTICO · revisar YouTube",
         items: [
           { cmd: "ytdebug", desc: "diagnóstico de YouTube" }
         ]
@@ -101,7 +101,7 @@ const menuCategories = {
     title: "ECONOMÍA",
     sections: [
       {
-        title: "💵 GANANCIAS",
+        title: "💵 GANANCIAS · ganar coins cada día",
         items: [
           { cmd: "daily", desc: "recompensa cada 24 h" },
           { cmd: "work", desc: "trabajar cada hora" },
@@ -110,14 +110,14 @@ const menuCategories = {
         ]
       },
       {
-        title: "🎲 APUESTAS",
+        title: "🎲 APUESTAS · apostar coins",
         items: [
           { cmd: "coinflip", desc: "apostar cara o cruz" },
           { cmd: "roulette", desc: "ruleta rojo / negro / verde" }
         ]
       },
       {
-        title: "🏦 BANCO Y COINS",
+        title: "🏦 BANCO Y COINS · guardar y mover coins",
         items: [
           { cmd: "balance", desc: "ver tus coins y tu banco" },
           { cmd: "deposit", desc: "guardar coins en el banco" },
@@ -126,7 +126,7 @@ const menuCategories = {
         ]
       },
       {
-        title: "📊 RANKING E INFO",
+        title: "📊 RANKING E INFO · tablas y guía de economía",
         items: [
           { cmd: "economyboard", desc: "ranking de economía" },
           { cmd: "economyinfo", desc: "cómo funciona la economía" }
@@ -139,7 +139,7 @@ const menuCategories = {
     title: "STICKERS",
     sections: [
       {
-        title: "🖌️ CREAR",
+        title: "🖌️ CREAR · crear y editar stickers",
         items: [
           { cmd: "sticker", desc: "imagen o video a sticker" },
           { cmd: "brat", desc: "sticker de texto estilo brat" },
@@ -149,7 +149,7 @@ const menuCategories = {
         ]
       },
       {
-        title: "📦 PACKS",
+        title: "📦 PACKS · ver y borrar tus packs",
         items: [
           { cmd: "stickerpacks", desc: "ver tus packs" },
           { cmd: "getpack", desc: "ver un pack completo" },
@@ -157,7 +157,7 @@ const menuCategories = {
         ]
       },
       {
-        title: "⚙️ AJUSTES",
+        title: "⚙️ AJUSTES · privacidad y datos del pack",
         items: [
           { cmd: "setstickermeta", desc: "metadata del sticker" },
           { cmd: "delstickermeta", desc: "borrar metadata" },
@@ -175,7 +175,7 @@ const menuCategories = {
     title: "GACHA",
     sections: [
       {
-        title: "🎰 JUGAR",
+        title: "🎰 JUGAR · tirar y reclamar personajes",
         items: [
           { cmd: "rollwaifu", desc: "tirar el gacha (personaje aleatorio)" },
           { cmd: "c", desc: "reclamar el personaje que salio" },
@@ -184,7 +184,7 @@ const menuCategories = {
         ]
       },
       {
-        title: "🛒 TIENDA Y TRUEQUES",
+        title: "🛒 TIENDA Y TRUEQUES · comprar, vender e intercambiar",
         items: [
           { cmd: "haremshop", desc: "tienda de personajes" },
           { cmd: "buycharacter", desc: "comprar un personaje" },
@@ -194,7 +194,7 @@ const menuCategories = {
         ]
       },
       {
-        title: "📖 INFORMACIÓN",
+        title: "📖 INFORMACIÓN · datos de personajes y series",
         items: [
           { cmd: "charinfo", desc: "info de un personaje" },
           { cmd: "charimage", desc: "imagen del personaje" },
@@ -205,7 +205,7 @@ const menuCategories = {
         ]
       },
       {
-        title: "🏆 RANKINGS",
+        title: "🏆 RANKINGS · mejores harenes",
         items: [
           { cmd: "waifusboard", desc: "ranking de harenes" },
           { cmd: "favoritetop", desc: "top de favoritos" }
@@ -218,7 +218,7 @@ const menuCategories = {
     title: "DESCARGAS",
     sections: [
       {
-        title: "🎬 YOUTUBE",
+        title: "🎬 YOUTUBE · audio, video y búsqueda",
         items: [
           { cmd: "play", aliases: ["audio", "mp3", "playaudio", "ytaudio", "song", "musica"], desc: "audio de YouTube" },
           { cmd: "play2", aliases: ["playvideo", "video", "mp4", "ytmp4"], desc: "video de YouTube" },
@@ -226,7 +226,7 @@ const menuCategories = {
         ]
       },
       {
-        title: "🌐 REDES SOCIALES",
+        title: "🌐 REDES SOCIALES · TikTok, Facebook, Instagram, X y Pinterest",
         items: [
           { cmd: "tiktok", aliases: ["tt", "ttdl"], desc: "descargar de TikTok" },
           { cmd: "facebook", aliases: ["fb"], desc: "descargar de Facebook" },
@@ -237,7 +237,7 @@ const menuCategories = {
         ]
       },
       {
-        title: "📁 ARCHIVOS",
+        title: "📁 ARCHIVOS · MediaFire y Pixiv",
         items: [
           { cmd: "mediafire", aliases: ["mf"], desc: "descargar de MediaFire" },
           { cmd: "pixiv", aliases: ["px", "pixivpdf"], desc: "buscar en Pixiv" }
@@ -250,7 +250,7 @@ const menuCategories = {
     title: "PERFIL",
     sections: [
       {
-        title: "🪪 TU PERFIL",
+        title: "🪪 TU PERFIL · tu nivel y estadísticas",
         items: [
           { cmd: "profile", desc: "ver tu perfil" },
           { cmd: "level", desc: "ver tu nivel y XP" },
@@ -258,7 +258,7 @@ const menuCategories = {
         ]
       },
       {
-        title: "💍 MATRIMONIO",
+        title: "💍 MATRIMONIO · parejas e historial",
         items: [
           { cmd: "marry", desc: "casarte con alguien" },
           { cmd: "divorce", desc: "divorciarte" },
@@ -266,7 +266,7 @@ const menuCategories = {
         ]
       },
       {
-        title: "✏️ PERSONALIZAR",
+        title: "✏️ PERSONALIZAR · descripción, cumpleaños y favoritos",
         items: [
           { cmd: "setdescription", desc: "cambiar tu descripción" },
           { cmd: "setbirth", desc: "tu cumpleaños" },
@@ -275,7 +275,7 @@ const menuCategories = {
         ]
       },
       {
-        title: "🎂 CUMPLEAÑOS Y DATOS",
+        title: "🎂 CUMPLEAÑOS Y DATOS · cumpleaños del grupo",
         items: [
           { cmd: "birthdays", desc: "cumpleaños del grupo" },
           { cmd: "allbirthdays", desc: "todos los cumpleaños" },
@@ -285,7 +285,7 @@ const menuCategories = {
         ]
       },
       {
-        title: "🏘️ GRUPO",
+        title: "🏘️ GRUPO · datos del grupo",
         items: [
           { cmd: "group", desc: "info del grupo" }
         ]
@@ -297,7 +297,7 @@ const menuCategories = {
     title: "SUB-BOTS",
     sections: [
       {
-        title: "🔑 ACCESO",
+        title: "🔑 ACCESO · vincular tu sub-bot",
         items: [
           { cmd: "qr", desc: "código QR" },
           { cmd: "code", desc: "código de pairing" },
@@ -307,7 +307,7 @@ const menuCategories = {
         ]
       },
       {
-        title: "🚪 GRUPOS",
+        title: "🚪 GRUPOS · grupos y sub-bots",
         items: [
           { cmd: "leave", desc: "salir del grupo" },
           { cmd: "autojoin", desc: "auto unirse" },
@@ -316,7 +316,7 @@ const menuCategories = {
         ]
       },
       {
-        title: "⚙️ PREFIJOS",
+        title: "⚙️ PREFIJOS · prefijos extra del bot",
         items: [
           { cmd: "setprefix add", desc: "agregar un prefijo extra (ej: #setprefix add >)" },
           { cmd: "setprefix del", desc: "quitar un prefijo extra (ej: #setprefix del >)" },
@@ -330,7 +330,7 @@ const menuCategories = {
     title: "UTILIDADES",
     sections: [
       {
-        title: "⚡ SISTEMA",
+        title: "⚡ SISTEMA · ping y estado",
         items: [
           { cmd: "ping", desc: "velocidad de respuesta" },
           { cmd: "status", desc: "estado y uptime" },
@@ -338,7 +338,7 @@ const menuCategories = {
         ]
       },
       {
-        title: "🛠️ HERRAMIENTAS",
+        title: "🛠️ HERRAMIENTAS · borrar mensajes y perfiles",
         items: [
           { cmd: "del", desc: "borrar un mensaje" },
           { cmd: "getpic", desc: "foto de perfil" },
@@ -347,7 +347,7 @@ const menuCategories = {
         ]
       },
       {
-        title: "📮 OTROS",
+        title: "📮 OTROS · dueño, idioma y sugerencias",
         items: [
           { cmd: "owner", desc: "contacto del dueño" },
           { cmd: "setlang", desc: "cambiar idioma" },
@@ -361,7 +361,7 @@ const menuCategories = {
     title: "ADMIN",
     sections: [
       {
-        title: "⚠️ MODERACIÓN",
+        title: "⚠️ MODERACIÓN · warns y límites",
         items: [
           { cmd: "warn", desc: "advertir a alguien" },
           { cmd: "warns", desc: "ver los warns" },
@@ -370,7 +370,7 @@ const menuCategories = {
         ]
       },
       {
-        title: "👥 MIEMBROS",
+        title: "👥 MIEMBROS · expulsar, promover y mencionar",
         items: [
           { cmd: "kick", desc: "expulsar del grupo" },
           { cmd: "promote", desc: "ascender a admin" },
@@ -379,7 +379,7 @@ const menuCategories = {
         ]
       },
       {
-        title: "🔓 GRUPO",
+        title: "🔓 GRUPO · abrir, cerrar y anti-enlaces",
         items: [
           { cmd: "open", desc: "abrir el grupo" },
           { cmd: "close", desc: "cerrar el grupo" },
@@ -388,7 +388,7 @@ const menuCategories = {
         ]
       },
       {
-        title: "👋 BIENVENIDAS",
+        title: "👋 BIENVENIDAS · bienvenida y despedida",
         items: [
           { cmd: "welcome", desc: "activar y enviar bienvenida + menú" },
           { cmd: "welcome off", desc: "desactivar la bienvenida" },
@@ -399,7 +399,7 @@ const menuCategories = {
         ]
       },
       {
-        title: "📊 ESTADÍSTICAS",
+        title: "📊 ESTADÍSTICAS · mensajes del grupo",
         items: [
           { cmd: "msgcount", desc: "contar mensajes" },
           { cmd: "topcount", desc: "top de mensajes" },
@@ -408,7 +408,7 @@ const menuCategories = {
         ]
       },
       {
-        title: "🔧 ACTIVACIÓN",
+        title: "🔧 ACTIVACIÓN · prender o apagar funciones",
         items: [
           { cmd: "bot on/off", desc: "activar o apagar el bot" },
           { cmd: "economy on/off", desc: "activar economía" },
@@ -423,7 +423,7 @@ const menuCategories = {
     title: "REACCIONES",
     sections: [
       {
-        title: "😊 EMOCIONES",
+        title: "😊 EMOCIONES · stickers de emociones",
         items: [
           { cmd: "angry" }, { cmd: "blush" }, { cmd: "bored" }, { cmd: "cry" },
           { cmd: "dramatic" }, { cmd: "happy" }, { cmd: "sad" }, { cmd: "scared" },
@@ -431,7 +431,7 @@ const menuCategories = {
         ]
       },
       {
-        title: "🤗 AFECTO",
+        title: "🤗 AFECTO · caricias y cariño",
         items: [
           { cmd: "hug" }, { cmd: "cuddle" }, { cmd: "kiss" }, { cmd: "kisscheek" },
           { cmd: "kisshead" }, { cmd: "pat" }, { cmd: "poke" }, { cmd: "tickle" },
@@ -439,7 +439,7 @@ const menuCategories = {
         ]
       },
       {
-        title: "🎮 ACCIONES",
+        title: "🎮 ACCIONES · acciones y juegos",
         items: [
           { cmd: "bite" }, { cmd: "call" }, { cmd: "clap" }, { cmd: "dance" },
           { cmd: "draw" }, { cmd: "eat" }, { cmd: "gaming" }, { cmd: "jump" },
@@ -450,7 +450,7 @@ const menuCategories = {
         ]
       },
       {
-        title: "☕ VIDA DIARIA",
+        title: "☕ VIDA DIARIA · acciones cotidianas",
         items: [
           { cmd: "bath" }, { cmd: "bleh" }, { cmd: "coffee" }, { cmd: "cold" },
           { cmd: "cook" }, { cmd: "drunk" }, { cmd: "facepalm" }, { cmd: "greet" },
@@ -467,7 +467,7 @@ const menuCategories = {
     title: "UNO",
     sections: [
       {
-        title: "🎮 PARTIDA",
+        title: "🎮 PARTIDA · crear o entrar a una partida",
         items: [
           { cmd: "uno create", desc: "crear partida con apuesta" },
           { cmd: "uno join", desc: "unirte a la partida" },
@@ -476,7 +476,7 @@ const menuCategories = {
         ]
       },
       {
-        title: "📊 ESTADÍSTICAS",
+        title: "📊 ESTADÍSTICAS · historial y ranking",
         items: [
           { cmd: "unohistory", desc: "historial de partidas" },
           { cmd: "unostats", desc: "tus estadísticas" },
@@ -490,7 +490,7 @@ const menuCategories = {
     title: "ANIME",
     sections: [
       {
-        title: "🍥 BUSCAR Y DESCARGAR",
+        title: "🍥 BUSCAR Y DESCARGAR · buscar y bajar anime",
         items: [
           { cmd: "ani", desc: "búsqueda, temporada, calidad e idioma" }
         ]
