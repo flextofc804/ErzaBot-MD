@@ -1255,6 +1255,7 @@ function renderMenuHome() {
   for (const key of menuOrder) {
     const cat = menuCategories[key]
     lines.push(`│ ${cat.emoji} ${key} » ${countCategoryCommands(key)} ⌁`)
+    if (cat.desc) lines.push(`│   ↳ ${cat.desc}`)
   }
   lines.push("╰───────────────────────╯")
   lines.push(`  ✦ ${config.prefix}menu <categoría>  ▸  ver comandos`)
