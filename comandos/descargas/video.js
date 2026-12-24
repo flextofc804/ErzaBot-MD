@@ -2,6 +2,7 @@ import fs from "fs"
 import { spawn } from "child_process"
 import ffmpegPath from "ffmpeg-static"
 import { panel } from "../../lib/handler.js"
+import { verificarVideo } from "../../lib/media-valida.js"
 import { enviarPortada, captionFicha, searchHistory } from "../../lib/legacy-bridge.js"
 import { seguirHasta } from "../../lib/tarea-larga.js"
 
