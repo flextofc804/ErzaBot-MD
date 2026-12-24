@@ -1323,13 +1323,9 @@ const VERCEL_MUERTO = /zeta-core-api\.vercel\.app/i
 
 function zetaCoreConfig() {
   const envBase = String(process.env.ZETA_CORE_URL || "").trim().replace(/\/+$/, "")
-  const envKey = String(process.env.ZETA_CORE_KEY || process.env.DL_KEY || "").trim()
   const envValida = /^https?:\/\//i.test(envBase) && !VERCEL_MUERTO.test(envBase)
   let base = envValida ? envBase : ZETA_CORE_DEFAULT
   let bypass = null
-  // La clave de /dl ya está en config.js y en la API; se usa como respaldo
-  // para que Instagram/Facebook funcionen aunque no exista zeta-core.txt.
-  let dlKey = envKey || "enzo-flext-2026"
   try {
     const file = path.join(root, "zeta-core.txt")
     if (fs.existsSync(file)) {
@@ -1341,13 +1337,11 @@ function zetaCoreConfig() {
       const baseArchivo = lines[0] && /^https?:\/\//.test(lines[0]) ? lines[0].replace(/\/+$/, "") : ""
       if (!envValida && baseArchivo && !VERCEL_MUERTO.test(baseArchivo)) base = baseArchivo
       const segunda = lines[1] || ""
-      const tercera = lines[2] || ""
       const pareceBypass = /^[a-zA-Z0-9]{25,}$/.test(segunda)
       bypass = pareceBypass ? segunda : null
-      if (!dlKey) dlKey = tercera || (!pareceBypass && segunda ? segunda : null)
     }
   } catch {}
-  return { base, bypass, dlKey }
+  return { base, bypass, dlKey: null }
 }
 
 function zetaCoreBase() {
@@ -1428,11 +1422,9 @@ async function zetaCoreSaveFile(directUrl, prefix, kind) {
 
 async function zetaCoreDl(query, kind, prefix, quality) {
   const config = zetaCoreConfig()
-  if (!config.dlKey) throw new Error("falta la clave /dl en la línea 3 de zeta-core.txt")
   const params = new URLSearchParams({
     query: String(query),
-    kind: ["audio", "video", "tiktok", "x", "instagram", "facebook"].includes(kind) ? kind : "video",
-    key: config.dlKey
+    kind: ["audio", "video", "tiktok", "x", "instagram", "facebook"].includes(kind) ? kind : "video"
   })
   if (quality && (kind === "audio" || kind === "video")) params.set("quality", String(quality))
   const output = path.join(root, `${prefix}.part`)
@@ -1464,7 +1456,6 @@ async function zetaCoreDl(query, kind, prefix, quality) {
 async function zetaCoreYt(query, kind, prefix) {
   const config = zetaCoreConfig()
   const params = new URLSearchParams({ query })
-  if (config.dlKey) params.set("key", config.dlKey)
   if (kind !== "audio") params.set("quality", "720p")
   const data = await zetaCoreJsonReintentado(kind === "audio" ? "/ytmp3" : "/ytmp4", params)
   const duracion = Number(data?.duracion_segundos) || 0
@@ -1476,10 +1467,6 @@ async function zetaCoreYt(query, kind, prefix) {
     const dlMsg = String(dlError?.message || dlError)
     log(`ZETA-CORE /dl falló (${dlMsg.slice(0, 80)}); probando enlace directo...`)
     const directo = String(data.descarga_directa || data.link || "")
-    if (directo.includes("/dl?") && !config.dlKey && !/[?&]key=[^&\s]/.test(directo)) {
-      // la API devuelve el /dl con key vacia: sin la clave guardada en zeta-core.txt no hay forma de descargar
-      throw new Error("falta la clave /dl en la línea 3 de zeta-core.txt")
-    }
     try {
       return await zetaCoreSaveFile(directo, prefix, kind)
     } catch (directError) {
