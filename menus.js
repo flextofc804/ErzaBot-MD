@@ -41,7 +41,6 @@ const menuCategories = {
   owner: {
     emoji: "👑",
     title: "OWNER",
-    desc: "dueño y configuración del bot",
     sections: [
       {
         title: "⚙️ SISTEMA · ajustes y respaldo del bot",
@@ -100,7 +99,6 @@ const menuCategories = {
   economia: {
     emoji: "💰",
     title: "ECONOMÍA",
-    desc: "coins, banco, trabajo y apuestas",
     sections: [
       {
         title: "💵 GANANCIAS · ganar coins cada día",
@@ -139,7 +137,6 @@ const menuCategories = {
   stickers: {
     emoji: "🎨",
     title: "STICKERS",
-    desc: "crear y administrar stickers y packs",
     sections: [
       {
         title: "🖌️ CREAR · crear y editar stickers",
@@ -176,7 +173,6 @@ const menuCategories = {
   gacha: {
     emoji: "🎴",
     title: "GACHA",
-    desc: "personajes, tienda y rankings",
     sections: [
       {
         title: "🎰 JUGAR · tirar y reclamar personajes",
@@ -220,7 +216,6 @@ const menuCategories = {
   descargas: {
     emoji: "📥",
     title: "DESCARGAS",
-    desc: "música y videos de YouTube y redes",
     sections: [
       {
         title: "🎬 YOUTUBE · audio, video y búsqueda",
@@ -253,7 +248,6 @@ const menuCategories = {
   perfil: {
     emoji: "👤",
     title: "PERFIL",
-    desc: "tu perfil, nivel, pareja y datos",
     sections: [
       {
         title: "🪪 TU PERFIL · tu nivel y estadísticas",
@@ -301,7 +295,6 @@ const menuCategories = {
   subbots: {
     emoji: "🤖",
     title: "SUB-BOTS",
-    desc: "vincular y controlar sub-bots",
     sections: [
       {
         title: "🔑 ACCESO · vincular tu sub-bot",
@@ -335,7 +328,6 @@ const menuCategories = {
   utilidades: {
     emoji: "🧰",
     title: "UTILIDADES",
-    desc: "ping, estado y herramientas",
     sections: [
       {
         title: "⚡ SISTEMA · ping y estado",
@@ -367,7 +359,6 @@ const menuCategories = {
   admin: {
     emoji: "🛡️",
     title: "ADMIN",
-    desc: "moderación y ajustes del grupo",
     sections: [
       {
         title: "⚠️ MODERACIÓN · warns y límites",
@@ -430,7 +421,6 @@ const menuCategories = {
   reacciones: {
     emoji: "💞",
     title: "REACCIONES",
-    desc: "stickers de reacciones",
     sections: [
       {
         title: "😊 EMOCIONES · stickers de emociones",
@@ -475,7 +465,6 @@ const menuCategories = {
   uno: {
     emoji: "🃏",
     title: "UNO",
-    desc: "jugar UNO con apuestas",
     sections: [
       {
         title: "🎮 PARTIDA · crear o entrar a una partida",
@@ -499,7 +488,6 @@ const menuCategories = {
   anime: {
     emoji: "📺",
     title: "ANIME",
-    desc: "buscar y descargar anime",
     sections: [
       {
         title: "🍥 BUSCAR Y DESCARGAR · buscar y bajar anime",
