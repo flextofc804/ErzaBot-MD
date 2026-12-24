@@ -52,7 +52,8 @@ function explicarError(mensaje) {
   if (/no hay espacio|ENOSPC|no space left/i.test(texto)) {
     return "💾 El servidor se quedó sin espacio libre para bajar y enviar ese video.\n> Probá de nuevo en un minuto"
   }
-  return "❌ No se pudo descargar ese video. Probá de nuevo en unos minutos"
+  const detalle = String(mensaje || "").trim().slice(0, 100)
+  return detalle ? `❌ No se pudo descargar ese video.\n> ${detalle}` : "❌ No se pudo descargar ese video. Probá de nuevo en unos minutos"
 }
 
 // Manda el video como video normal (se ve y suena en el chat). Si WhatsApp
