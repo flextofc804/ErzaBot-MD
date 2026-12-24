@@ -168,41 +168,51 @@ async function mandarS2(ctx, webp, ogg, msgOrigen) {
 function desenrollarVistaUnica(mm) {
   let actual = mm
   let guardia = 0
-  while (actual && guardia < 5) {
+  while (actual && guardia < 6) {
     guardia++
     const siguiente =
       actual.viewOnceMessage?.message ||
       actual.viewOnceMessageV2?.message ||
       actual.viewOnceMessageV2Extension?.message ||
       actual.ephemeralMessage?.message ||
-      actual.documentWithCaptionMessage?.message
+      actual.documentWithCaptionMessage?.message ||
+      actual.deviceSentMessage?.message ||
+      actual.editedMessage?.message
     if (!siguiente) break
     actual = siguiente
   }
   return actual
 }
 
+// contextInfo del mensaje, venga en el tipo de contenido que venga
+function contextoDe(m) {
+  if (!m || typeof m !== "object") return null
+  const claves = [
+    "extendedTextMessage",
+    "imageMessage",
+    "videoMessage",
+    "audioMessage",
+    "documentMessage",
+    "stickerMessage"
+  ]
+  for (const clave of claves) {
+    const ci = m[clave]?.contextInfo
+    if (ci) return ci
+  }
+  return null
+}
+
 function videoDeCtx(ctx) {
   const m = desenrollarVistaUnica(ctx.msg?.message || {})
-  const qRaw =
-    m.extendedTextMessage?.contextInfo?.quotedMessage ||
-    m.imageMessage?.contextInfo?.quotedMessage ||
-    m.videoMessage?.contextInfo?.quotedMessage ||
-    m.documentMessage?.contextInfo?.quotedMessage ||
-    null
+  const ci = contextoDe(m)
+  const qRaw = ci?.quotedMessage || null
   const q = qRaw ? desenrollarVistaUnica(qRaw) : null
   const d = q || m
-  const ci = q
-    ? m.extendedTextMessage?.contextInfo ||
-      m.imageMessage?.contextInfo ||
-      m.videoMessage?.contextInfo ||
-      m.documentMessage?.contextInfo
-    : null
   const keyOrigen = ci?.stanzaId
     ? { id: ci.stanzaId, participant: ci.participant, remoteJid: ci.remoteJid || ctx.from }
     : ctx.msg?.key
-  if (d.videoMessage) return { tipo: "video", media: d.videoMessage, key: keyOrigen }
-  if (d.documentMessage) {
+  if (d?.videoMessage) return { tipo: "video", media: d.videoMessage, key: keyOrigen }
+  if (d?.documentMessage) {
     // videos mandados como documento: "video/..." directo, con extension de video,
     // o renombrados a .txt (truco tipico para saltarse la restriccion de WhatsApp)
     const dm = d.documentMessage
@@ -215,6 +225,32 @@ function videoDeCtx(ctx) {
 }
 
 const ES_URL = /^https?:\/\/\S+$/i
+
+// un media sirve para descargar si trae con que (mediaKey/url/directPath)
+function mediaDescargable(media) {
+  return Boolean(media && typeof media === "object" && media.mediaKey?.length && (media.url || media.directPath))
+}
+
+// Busca en el cache del manejador el video citado por su id (stanzaId).
+// WhatsApp puede mandar el citado vacio (sin mediaKey/url): ahi se recupera
+// el video original que el bot ya vio en el chat.
+function fuenteDeCachePorId(ctx, id) {
+  try {
+    const mapa = ctx.vistaUnicaMap
+    if (!mapa || typeof mapa.forEach !== "function" || !id) return null
+    let hallado = null
+    mapa.forEach((registro) => {
+      if (hallado || !registro || Date.now() > registro.vence) return
+      if (registro.key?.id !== id) return
+      const vm = registro.videoMessage
+      const dm = registro.documentMessage
+      if (mediaDescargable(vm)) hallado = { tipo: "video", media: vm, key: registro.key }
+      else if (mediaDescargable(dm)) hallado = { tipo: "document", media: dm, key: registro.key }
+    })
+    return hallado
+  } catch {}
+  return null
+}
 
 // fallback vista unica: el video citado llega como stub SIN mediaKey
 // ("Cannot derive from empty media key") -> usamos el video completo
@@ -230,6 +266,51 @@ function fuenteDeCacheVistaUnica(ctx) {
     return { tipo: "video", media: c.videoMessage, key: c.key || ctx.msg?.key }
   } catch {}
   return null
+}
+
+// Descarga el video con respaldos. Nunca tira por un solo camino:
+//  1) downloadMediaMessage con la key real (permite pedir reupload al telefono
+//     si el link del media vencio, sin romper).
+//  2) descarga directa por downloadContentFromMessage (acepta directPath aunque
+//     falte url).
+async function descargarVideoS2(ctx, fuente) {
+  const { downloadMediaMessage, downloadContentFromMessage } = await import("@whiskeysockets/baileys")
+  const media = fuente.media
+  const keyMedia = fuente.tipo === "document" ? "documentMessage" : "videoMessage"
+  const tipoMedia = fuente.tipo === "document" ? "document" : "video"
+  const key = fuente.key?.id ? fuente.key : ctx.msg?.key
+  const errores = []
+  try {
+    const fake = { key, message: { [keyMedia]: media } }
+    const buffer = await downloadMediaMessage(fake, "buffer", {}, {
+      logger: LOGGER_SILENT,
+      reuploadRequest: async (m) => {
+        try {
+          const nuevo = await ctx.sock.updateMediaMessage(m)
+          return nuevo || m
+        } catch {
+          return m
+        }
+      }
+    })
+    if (buffer?.length) return buffer
+    errores.push("video vacio")
+  } catch (e) {
+    errores.push(String(e?.message || e))
+  }
+  try {
+    if (media?.mediaKey?.length && (media.url || media.directPath)) {
+      const stream = await downloadContentFromMessage(media, tipoMedia)
+      const partes = []
+      for await (const trozo of stream) partes.push(Buffer.from(trozo))
+      const buffer = Buffer.concat(partes)
+      if (buffer.length) return buffer
+    }
+    errores.push("sin mediaKey/url")
+  } catch (e) {
+    errores.push(String(e?.message || e))
+  }
+  throw new Error(errores.filter(Boolean).join(" | ") || "no se pudo descargar el video")
 }
 
 export default {
@@ -252,30 +333,27 @@ export default {
 async function trabajoS2(ctx) {
   try {
     let fuente = videoDeCtx(ctx)
+    // citado vacio (stub sin contenido): recuperar el video original por stanzaId
+    if (!fuente) {
+      const ci = contextoDe(desenrollarVistaUnica(ctx.msg?.message || {}))
+      if (ci?.stanzaId) fuente = fuenteDeCachePorId(ctx, ci.stanzaId)
+    }
     // sin fuente directa: probamos el cache (el usuario mando un video de
     // una sola vista y escribio .s2 sin responder al mensaje)
     if (!fuente) fuente = fuenteDeCacheVistaUnica(ctx)
-    // con fuente pero SIN mediaKey (stub citado): reponemos desde el cache
-    if (fuente && (!fuente.media?.mediaKey || !fuente.media.mediaKey.length)) {
-      const cacheVU = fuenteDeCacheVistaUnica(ctx)
-      if (cacheVU?.media?.mediaKey?.length) {
-        fuente.media = cacheVU.media
-        fuente.key = fuente.key?.id ? fuente.key : cacheVU.key
+    // con fuente pero SIN media descargable (stub citado): reponemos desde el cache
+    if (fuente && !mediaDescargable(fuente.media)) {
+      const cacheId = fuente.key?.id ? fuenteDeCachePorId(ctx, fuente.key.id) : null
+      const cacheVU = cacheId || fuenteDeCacheVistaUnica(ctx)
+      if (cacheVU && mediaDescargable(cacheVU.media)) {
+        fuente = { tipo: cacheVU.tipo, media: cacheVU.media, key: cacheVU.key || fuente.key }
       }
     }
     let bufferVideo = null
     let msgOrigen = null
     let linkSocial = null
     if (fuente) {
-      const { downloadMediaMessage } = await import("@whiskeysockets/baileys")
-      // downloadMediaMessage valida por el nombre real del campo del mensaje
-      const keyMedia = fuente.tipo === "document" ? "documentMessage" : "videoMessage"
-      bufferVideo = await downloadMediaMessage(
-        { message: { [keyMedia]: fuente.media } },
-        "buffer",
-        {},
-        { logger: LOGGER_SILENT, reuploadRequest: ctx.sock?.updateMediaMessage }
-      )
+      bufferVideo = await descargarVideoS2(ctx, fuente)
       msgOrigen = {
         videoMessage: fuente.tipo === "video" ? fuente.media : undefined,
         documentMessage: fuente.tipo === "document" ? fuente.media : undefined,

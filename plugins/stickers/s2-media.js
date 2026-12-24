@@ -1,10 +1,10 @@
 // .s2: pasar el video a WebP animado (visual) + OGG Opus (audio a 10s max).
 
 import fs from "fs"
-import os from "os"
 import path from "path"
 import { execFile } from "child_process"
 import ffmpegBin from "ffmpeg-static"
+import { CARPETA_TMP, asegurarCarpeta } from "../../lib/tmp-dir.js"
 
 const MAX_VIDEO_SEG = 8        // segundos del lado visual (sticker animado clasico)
 const MAX_AUDIO_SEG = 10       // limite de audio de los sound stickers (10s oficial)
@@ -15,8 +15,11 @@ const noop = () => {}
 const LOGGER_SILENT = { level: "silent", trace: noop, debug: noop, info: noop, warn: noop, error: noop, fatal: noop, child() { return this } }
 export { LOGGER_SILENT }
 
+// Los temporales van a ./tmp del proyecto (igual que el resto del bot). En los
+// sub-bots el directorio temporal del sistema puede no existir o ser muy chico.
 function tempFileS2(ext) {
-  return path.join(os.tmpdir(), `tmp_s2_${Date.now()}_${Math.floor(Math.random() * 1000000)}.${ext}`)
+  const carpeta = asegurarCarpeta(CARPETA_TMP)
+  return path.join(carpeta, `tmp_s2_${Date.now()}_${Math.floor(Math.random() * 1000000)}.${ext}`)
 }
 
 function borrarS2(f) {
@@ -71,6 +74,7 @@ async function crearWebp(inF, webpF, fps, calidad) {
   let ultimoError = null
   for (const filtro of variantesWebp(fps)) {
     try {
+      if (fs.existsSync(webpF)) borrarS2(webpF)
       await runFfmpeg([
         "-i", inF,
         "-t", String(MAX_VIDEO_SEG),
@@ -92,9 +96,9 @@ async function crearWebp(inF, webpF, fps, calidad) {
 }
 
 async function videoAStickerSonido(bufferVideo) {
-  const inF = tempFileS2("s2in")
-  const webpF = tempFileS2("s2.webp")
-  const oggF = tempFileS2("s2.ogg")
+  const inF = tempFileS2("mp4")
+  const webpF = tempFileS2("webp")
+  const oggF = tempFileS2("ogg")
   fs.writeFileSync(inF, bufferVideo)
   try {
     // 1) lado visual: WebP animado 512x512, 15fps, loop infinito, sin audio propio
