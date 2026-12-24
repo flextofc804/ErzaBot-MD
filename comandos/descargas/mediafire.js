@@ -45,6 +45,7 @@ export default {
       )
       return
     }
+    m.reaccionar(["⏳", "📥"]).catch(() => {})
     try {
       const r = await zetaCoreMediafire(link)
       const nombre = r.nombre || "archivo_mediafire"
@@ -58,7 +59,9 @@ export default {
         { quoted: m.mensaje }
       )
       try { fs.rmSync(r.archivo, { force: true }) } catch {}
+      m.reaccionar(["✅"]).catch(() => {})
     } catch (e) {
+      m.reaccionar(["❌"]).catch(() => {})
       console.log("[MEDIAFIRE] fallo:", String(e?.message || e).slice(0, 160))
       await m.reply(
         panel(
