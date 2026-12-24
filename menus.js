@@ -232,7 +232,8 @@ const menuCategories = {
           { cmd: "facebook", aliases: ["fb"], desc: "descargar de Facebook" },
           { cmd: "instagram", aliases: ["reel", "ig"], desc: "descargar de Instagram" },
           { cmd: "twitter", aliases: ["x"], desc: "descargar de Twitter / X" },
-          { cmd: "pinterest", aliases: ["pin"], desc: "buscar en Pinterest" }
+          { cmd: "pinterest", aliases: ["pin"], desc: "buscar en Pinterest" },
+          { cmd: "pinterest2", aliases: ["pins2"], desc: "videos de Pinterest" }
         ]
       },
       {
