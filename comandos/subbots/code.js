@@ -203,11 +203,13 @@ export default {
       }
       // Enviar el código en un mensaje aparte, solo, para copiar/pegar rápido
       await new Promise((r) => setTimeout(r, 300))
-      if (m.isGroup) {
-        await m.replyMencion(resultado.codigo, [m.sender, jidObjetivo])
-      } else {
-        await m.reply(resultado.codigo)
-      }
+      // El código va solo, sin panel ni "USO DEL COMANDO" ni ">".
+      await new Promise((r) => setTimeout(r, 250))
+      await sock.sendMessage(
+        m.chat,
+        { text: resultado.codigo, ...(m.isGroup ? { mentions: [m.sender, jidObjetivo] } : {}) },
+        { quoted: m.mensaje }
+      )
     } catch {
       // Limpiar cualquier sesión a medio hacer para que el próximo .code
       // arranque con claves nuevas. Sin reintentos automáticos.

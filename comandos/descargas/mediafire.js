@@ -1,49 +1,71 @@
-import { panel, obtenerMetaGrupo, getGroupSettings, getUserEconomy, getUserProfile, getUserGacha, getWarns, addXP, formatCoins, getRarityColor, reaccionar, startTyping, stopTyping, sleep, tempFile, removeFile, searchHistory, ttSearchCooldown, gachaCharacters, config, downloadMediaMessage, getContentType, fs, path, pino, axios, crypto, enviarPortada, decorarPortada, fmtDuracion, fmtVisitas, isNsfwText, normalizeText, menuCategorias, contarUsuariosBot, formatearUptime, fechaHoraArgentina, imageToSticker, videoToSticker, stickerToImage, primerFrameVideo, loadSharp, loadFfmpeg, stickerListo, spackPorNombre, SPACK_PENDIENTES, mandarPackReal, sendAlbumVideos, enviarMenuVisual, elegirSimbolos, estilizarLetra, jidCore, jidVariantSet, jidANumero, numeroLimpioSub, pinSearchCooldown, iniciarSubBot, detenerSubBot, SUBBOTS, PEDIGO_CODIGO, PREFIJOS_BASE } from "../../lib/legacy-bridge.js"
+import fs from "fs"
+import path from "path"
+import { panel } from "../../lib/handler.js"
+import { zetaCoreMediafire } from "../../lib/zeta-core.js"
+
+function mimetypeDe(nombre) {
+  const ext = path.extname(String(nombre || "")).toLowerCase()
+  const mapa = {
+    ".mp4": "video/mp4",
+    ".mkv": "video/x-matroska",
+    ".mp3": "audio/mpeg",
+    ".ogg": "audio/ogg",
+    ".wav": "audio/wav",
+    ".zip": "application/zip",
+    ".rar": "application/vnd.rar",
+    ".7z": "application/x-7z-compressed",
+    ".apk": "application/vnd.android.package-archive",
+    ".pdf": "application/pdf",
+    ".txt": "text/plain",
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".png": "image/png",
+    ".gif": "image/gif",
+    ".webp": "image/webp"
+  }
+  return mapa[ext] || "application/octet-stream"
+}
 
 export default {
-  command: ["mediafire","mf"],
+  command: ["mediafire", "mf"],
   category: "descargas",
   group: false,
   admin: false,
   botAdmin: false,
   owner: false,
-  description: "Migrado de index-legacy.js (mediafire, mf)",
+  description: "Descargar archivos de MediaFire",
   async execute(sock, m, args, ctx) {
-    const msg = m.mensaje || { key: m.key, message: {} }
-    const from = m.chat
-    const sender = m.sender
-    const senderNumber = m.senderNumber
-    const isGroup = m.isGroup
-    const isOwner = m.esOwner
-    const isAdmin = async () => m.esAdmin
-    const isBotAdmin = async () => m.botEsAdmin
-    const reply = (texto, extra) => m.reply(texto, extra)
-    const replyWithMention = (texto, menciones) => m.replyMencion(texto, menciones)
-    const text = args.join(" ")
-    const command = "mediafire"
-    const quoted = m.quoted
-    const mentioned = m.mentioned
-    const prefix = m.prefix || ctx.prefix
-    const db = ctx.db
-    const saveDB = ctx.guardarDB
-    const getGroupMeta = (s, j) => obtenerMetaGrupo(s, j || from)
-
-if (!text) {
-  await reply("Uso: #mediafire <link>")
-  return
-}
-try {
-  await reply("Descargando de MediaFire...")
-  const mfRes = await axios.get(text, { headers: { "User-Agent": "Mozilla/5.0" }, timeout: 20000 })
-  const dlMatch = mfRes.data.match(/href="(https:\/\/download[^"]+)"/)
-  if (dlMatch) {
-    const mfFile = await axios.get(dlMatch[1], { responseType: "arraybuffer", timeout: 60000 })
-    await sock.sendMessage(from, { document: Buffer.from(mfFile.data), mimetype: "application/octet-stream", fileName: "archivo_mediafire" }, { quoted: msg })
-  } else {
-    await reply("No se pudo descargar el archivo de MediaFire")
-  }
-} catch (e) {
-  await reply("Error al descargar de MediaFire")
-}
+    const link = args.join(" ").trim()
+    if (!link) {
+      await m.reply(
+        panel(
+          "USO DEL COMANDO",
+          `> Mandame el link de MediaFire:\n> *${ctx.prefix}mediafire https://www.mediafire.com/file/...*`
+        )
+      )
+      return
+    }
+    try {
+      const r = await zetaCoreMediafire(link)
+      const nombre = r.nombre || "archivo_mediafire"
+      await sock.sendMessage(
+        m.chat,
+        {
+          document: fs.readFileSync(r.archivo),
+          mimetype: mimetypeDe(nombre),
+          fileName: nombre
+        },
+        { quoted: m.mensaje }
+      )
+      try { fs.rmSync(r.archivo, { force: true }) } catch {}
+    } catch (e) {
+      console.log("[MEDIAFIRE] fallo:", String(e?.message || e).slice(0, 160))
+      await m.reply(
+        panel(
+          "ERROR MEDIAFIRE",
+          `> No se pudo descargar ese archivo de MediaFire\n> ${String(e?.message || "Probá de nuevo").slice(0, 140)}`
+        )
+      )
+    }
   }
 }
