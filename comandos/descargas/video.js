@@ -183,9 +183,9 @@ function metaDeZeta(data, videoIdRespaldo) {
     link: id ? `https://www.youtube.com/watch?v=${id}` : "",
     miniatura: data?.miniatura || data?.thumbnail || (id ? `https://i.ytimg.com/vi/${id}/maxresdefault.jpg` : ""),
     canal: data?.canal || data?.autor || data?.channel || "",
-    likes: Number(data?.likes) || 0,
+    likes: Number(data?.likes) || "",
     duracion: Number(data?.duracion_segundos) || 0,
-    visitas: Number(data?.visitas || data?.views) || 0,
+    visitas: Number(data?.visitas || data?.views) || "",
     publicacion: String(data?.publicacion || data?.publishDate || data?.fecha || "").trim(),
     descripcion: data?.descripcion || ""
   }
