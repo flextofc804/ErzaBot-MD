@@ -3229,6 +3229,7 @@ var listaSubbots = [];
 var listaAdmin = [];
 var esperaTimer = null;
 var toastTimer = null;
+var avisoSesion = '';
 
 function esc(t) {
   return String(t == null ? '' : t).replace(/[&<>"']/g, function (ch) {
@@ -3299,11 +3300,11 @@ function aplicarBloqueo() {
   if (mi) mi.classList.toggle('hidden', !(me.autenticado || me.isAdminGlobal));
   var lockText = document.getElementById('lockText');
   if (lockText) {
-    lockText.textContent = me.pausado
+    lockText.textContent = avisoSesion || (me.pausado
       ? 'Tu sub-bot está pausado: dale a Encender para que vuelva a responder. La sesión está intacta.'
       : (!me.conectado && !me.sesionGuardada && me.autenticado
         ? 'Tu sesión se cerró desde tu WhatsApp: vinculá tu sub-bot de nuevo para desbloquear el panel.'
-        : 'Vinculá y conectá tu Sub-Bot para desbloquear el control de tus comandos, grupos y sesión.');
+        : 'Vinculá y conectá tu Sub-Bot para desbloquear el control de tus comandos, grupos y sesión.'));
   }
   pintarMiBotones();
   var miNum = document.getElementById('miNumero');
@@ -3377,6 +3378,7 @@ async function refreshMe() {
     aplicarBloqueo();
     actualizarMiSubbot(antesConectado);
     if (me.conectado) {
+      avisoSesion = '';
       if (esperaTimer) { clearInterval(esperaTimer); esperaTimer = null; }
       var st = document.getElementById('pairState');
       if (st && st.dataset.esperando === '1') {
@@ -3408,6 +3410,13 @@ function actualizarMiSubbot(antes) {
       : 'Pausar NO borra tu sesión: al darle Encender vuelve a responder sin vincular de nuevo. Estas acciones afectan SOLO a tu sub-bot.';
   }
   pintarMiBotones();
+  if (antes && !me.conectado) {
+    limpiarVinculacion();
+    var stP = document.getElementById('pairState');
+    if (stP) stP.textContent = cerrada
+      ? 'Tu sub-bot cerró la sesión. Vinculalo de nuevo con un código nuevo.'
+      : 'Tu sub-bot se desconectó. El panel quedó bloqueado.';
+  }
   if (antes && !me.conectado && !me.pausado && TOKEN) {
     toast(cerrada ? '🔴 Tu sub-bot cerró la sesión: vinculá de nuevo' : '🔒 Tu sub-bot se desconectó: panel bloqueado');
   }
@@ -3415,6 +3424,19 @@ function actualizarMiSubbot(antes) {
     if (rutaActual() === '/comandos') cargarComandos();
     if (rutaActual() === '/grupos') cargarGrupos();
   }
+}
+
+function limpiarVinculacion() {
+  if (esperaTimer) { clearInterval(esperaTimer); esperaTimer = null; }
+  var st = document.getElementById('pairState');
+  if (st) {
+    st.dataset.esperando = '0';
+    st.textContent = 'Guía rápida: 1) Ingresá el número con código de país. 2) Tocá Generar Código. 3) En WhatsApp: Dispositivos vinculados → Vincular con número de teléfono → pegá el código de 8 dígitos.';
+  }
+  var box = document.getElementById('codeBox');
+  if (box) { box.textContent = '--------'; box.classList.add('hidden'); }
+  var copySt = document.getElementById('copyStatus');
+  if (copySt) copySt.textContent = '';
 }
 
 // Interruptor maestro del Bot Principal (solo admin global).
@@ -3701,14 +3723,22 @@ document.addEventListener('click', async function (e) {
     if (action === 'delete') {
       TOKEN = '';
       localStorage.removeItem('subbotToken');
-      me.conectado = false;
+      avisoSesion = 'Tu sesión fue eliminada. Vinculá tu sub-bot de nuevo con un código nuevo para desbloquear el panel.';
+      limpiarVinculacion();
+      me = { autenticado: false, conectado: false, numeroCensurado: '', isAdminGlobal: false, pausado: false, sesionGuardada: false, principalPausado: false };
+      listaAdmin = [];
+      pintarScopeSelect();
       aplicarBloqueo();
+      pintarAdminSubs();
     }
   } else {
     toast((r && r.error) || 'No se pudo ejecutar');
   }
   await refreshMe();
   await cargarStatus();
+  await cargarFeed();
+  if (rutaActual() === '/comandos') cargarComandos();
+  if (rutaActual() === '/grupos') cargarGrupos();
 });
 
 // Interruptor maestro del Bot Principal (solo se ve con la clave admin).
@@ -3935,11 +3965,11 @@ setInterval(function () {
   route();
   await cargarStatus();
   await cargarFeed();
+  setInterval(refreshMe, 2000);
   setInterval(async function () {
-    await refreshMe();
     await cargarStatus();
+    await cargarFeed();
   }, 5000);
-  setInterval(cargarFeed, 5000);
 })();
 </script>
 </body>
