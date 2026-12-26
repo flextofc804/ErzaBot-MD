@@ -6,6 +6,7 @@ on:
       - ".github/workflows/arreglo-panel.yml"
       - "scripts/parche-recover.mjs"
       - "scripts/arreglo-subbots.mjs"
+      - "scripts/arreglo-menu-subbots.mjs"
       - "scripts/arreglo-descargas.mjs"
       - "scripts/arreglo-sesion.mjs"
       - "scripts/arreglo-menciones.mjs"
@@ -33,6 +34,9 @@ jobs:
 
       - name: Aplicar arreglos de comandos y sub-bots
         run: node scripts/arreglo-subbots.mjs
+
+      - name: Aplicar arreglo del menú de sub-bots (.suboff y .subon)
+        run: node scripts/arreglo-menu-subbots.mjs
 
       - name: Aplicar arreglos de descargas de YouTube
         run: node scripts/arreglo-descargas.mjs
@@ -63,6 +67,6 @@ jobs:
           fi
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
-          git add web/panel.js comandos lib subbot-worker.js
-          git commit -m "fix(bot): .subon puede prender un sub-bot apagado en un grupo"
+          git add web/panel.js comandos lib subbot-worker.js menus.js scripts
+          git commit -m "fix(bot): .suboff y .subon aparecen en el menu SUB-BOTS"
           git push
