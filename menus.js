@@ -345,6 +345,7 @@ const menuCategories = {
           { cmd: "del", desc: "borrar un mensaje" },
           { cmd: "getpic", desc: "foto de perfil" },
           { cmd: "toimage", desc: "sticker a imagen" },
+          { cmd: "hd", desc: "mejorar una imagen en HD" },
           { cmd: "invite", desc: "link de invitación" }
         ]
       },
