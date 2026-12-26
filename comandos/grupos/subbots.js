@@ -44,7 +44,7 @@ function subbotsEnGrupo(ctx, meta) {
 }
 
 export default {
-  command: ["subbots", "subbot"],
+  command: ["subbots"],
   category: "grupos",
   group: true,
   admin: false,

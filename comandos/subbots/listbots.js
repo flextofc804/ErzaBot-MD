@@ -15,7 +15,7 @@ function soloDigitos(valor) {
 }
 
 export default {
-  command: ["listbots", "bots", "sockets", "subbots"],
+  command: ["listbots", "bots", "sockets"],
   category: "subbots",
   group: false,
   admin: false,

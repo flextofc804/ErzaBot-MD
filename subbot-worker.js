@@ -191,6 +191,7 @@ const subbotGestor = {
   pausar: (numero) => rpc("pausar", [numero]),
   prender: (numero) => rpc("prender", [numero]),
   existeSesion: (numero) => existeSesionLocal(numero),
+  sesionRegistrada: (numero) => existeSesionLocal(numero),
   obtener: (numero) => snapshotSubbots.get(soloDigitos(numero)) || null,
   listar: () =>
     [...snapshotSubbots.values()]
