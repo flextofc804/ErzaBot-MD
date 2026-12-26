@@ -83,8 +83,10 @@ async function porZetaCore(consulta) {
     }
   }
 
-  // Plan B: zeta-core (respaldo).
-  for (let i = 1; i <= 1; i++) {
+  // Plan B: zeta-core (respaldo). Dos rondas: si la API falla momentaneo
+  // (cambia la IP de salida y pide reintentar), la segunda ronda lo intenta
+  // otra vez con todo el flujo nuevo.
+  for (let i = 1; i <= 2; i++) {
     try {
       const data = await zetaCoreInfo(videoId || consulta, "audio")
       const { archivo } = await zetaCoreBajar(data, "audio")
@@ -102,7 +104,8 @@ async function porZetaCore(consulta) {
       return { archivo, meta }
     } catch (e) {
       ultimo = e
-      console.log(`[PLAY] zeta-core intento ${i}/1 fallo: ${String(e?.message || e).slice(0, 120)}`)
+      console.log(`[PLAY] zeta-core intento ${i}/2 fallo: ${String(e?.message || e).slice(0, 120)}`)
+      if (i < 2) await new Promise((r) => setTimeout(r, 2500))
     }
   }
 
