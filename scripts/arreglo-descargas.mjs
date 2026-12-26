@@ -120,7 +120,7 @@ async function pedir(link) {
   // (cambia la IP de salida y pide reintentar), la segunda ronda lo intenta
   // otra vez con todo el flujo nuevo.
   for (let i = 1; i <= 2; i++) {`,
-    marca: `for (let i = 1; i <= 2; i++) {\n    try {\n      const data = await zetaCoreInfo`
+    marca: `function fichaRapida`
   },
   {
     archivo: "comandos/descargas/play.js",
@@ -135,7 +135,7 @@ async function pedir(link) {
       if (i < 2) await new Promise((r) => setTimeout(r, 2500))
     }
   }`,
-    marca: `zeta-core intento \${i}/2 fallo`
+    marca: `function fichaRapida`
   }
 ]
 
