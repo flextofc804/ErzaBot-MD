@@ -517,7 +517,6 @@ async function apiRecoverRequest(req, res) {
   }
   try {
     const codigo = String(crypto.randomInt(0, 1000000)).padStart(6, "0")
-    guardarCodigoRecuperacion(numero, codigo, TTL_RECUPERACION_MS)
     const texto = [
       "╭" + "─".repeat(26) + "╮",
       "  ⋆ ୲୳ ⋆ EʀᴢᴀBᴏᴛ-MD/OFC ⋆ ୲୳ ⋆",
@@ -531,10 +530,26 @@ async function apiRecoverRequest(req, res) {
       "└" + "─".repeat(15) + "┘"
     ].join("\n")
     await subbots.enviarTexto(numero, numero + "@s.whatsapp.net", texto)
+    // El código se guarda recién cuando el mensaje salió de verdad: si el
+    // sub-bot se desconectó a mitad de camino, no queda un código válido que
+    // el usuario nunca recibió.
+    guardarCodigoRecuperacion(numero, codigo, TTL_RECUPERACION_MS)
     responder(res, 200, { ok: true, enviado: true, vence: Date.now() + TTL_RECUPERACION_MS })
   } catch (error) {
+    const detalle = String(error?.message || error)
+    // El sub-bot se desconectó justo cuando se pedía el código (por ejemplo,
+    // le cerraron la sesión desde el teléfono). No es un error 500: se avisa
+    // claro para que el usuario vuelva a vincularlo.
+    if (/no está conectado|desconect|bad-request|connection closed|not connected/i.test(detalle)) {
+      console.error("[PANEL WEB] recuperar sin sub-bot conectado:", numero, "->", detalle)
+      responder(res, 409, {
+        ok: false,
+        error: "Tu sub-bot no está conectado ahora mismo: la sesión se cerró. Volvé a vincularlo con .code y pedí un código nuevo."
+      })
+      return
+    }
     console.error("[PANEL WEB] ruta fallo:", req.method, req.url, "->", String(error?.stack || error?.message || error))
-    responder(res, 500, { ok: false, error: String(error?.message || error) })
+    responder(res, 500, { ok: false, error: detalle })
   }
 }
 
