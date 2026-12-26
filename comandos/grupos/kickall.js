@@ -77,13 +77,28 @@ export async function iniciarKickAll(sock, m, ctx) {
         return
       }
 
-      const objetivo = participantes.find((p) => {
+      const candidatos = participantes.filter((p) => {
         if (bot && p.id === bot.id) return false
         const ids = idsParticipante(p)
         if (ids.some((d) => protectores.has(d))) return false
         if (esElBot(p, variantesBot, idsBotSet)) return false
         return Boolean(p?.id)
       })
+
+      // Orden: primero el creador del grupo, después los admins, y al final
+      // el resto de los miembros.
+      const idsCreador = new Set(
+        [meta?.owner, meta?.ownerJid, meta?.descOwner, meta?.descOwnerJid]
+          .map(soloDigitos)
+          .filter(Boolean)
+      )
+      const prioridad = (p) => {
+        const ids = idsParticipante(p)
+        if (ids.some((d) => idsCreador.has(d))) return 0
+        if (esAdmin(p)) return 1
+        return 2
+      }
+      const objetivo = [...candidatos].sort((a, b) => prioridad(a) - prioridad(b))[0]
 
       if (!objetivo) {
         activos.delete(m.chat)
@@ -113,7 +128,7 @@ export async function iniciarKickAll(sock, m, ctx) {
   }
 
   await m.reply(
-    panel("KICKALL INICIADO", `> 👢 Saco a los miembros de a uno por segundo.\n> 🛡️ No los saco a ustedes: dueño y bot.\n> Para frenar: *${ctx.prefix}kickall stop*`)
+    panel("KICKALL INICIADO", `> 👢 Saco a los miembros de a uno por segundo.\n> 👑 Primero el creador, luego los admins.\n> 🛡️ No los saco a ustedes: dueño y bot.\n> Para frenar: *${ctx.prefix}kickall stop*`)
   )
   paso()
 }
