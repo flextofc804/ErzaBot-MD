@@ -9,6 +9,7 @@ on:
       - "scripts/arreglo-descargas.mjs"
       - "scripts/arreglo-sesion.mjs"
       - "scripts/arreglo-menciones.mjs"
+      - "scripts/arreglo-menciones2.mjs"
       - "scripts/arreglo-rapido.mjs"
       - "scripts/arreglo-subbots2.mjs"
   workflow_dispatch:
@@ -41,6 +42,9 @@ jobs:
       - name: Aplicar arreglo de menciones (@) en marry y divorce
         run: node scripts/arreglo-menciones.mjs
 
+      - name: Aplicar arreglo de replyMencion en marry y divorce
+        run: node scripts/arreglo-menciones2.mjs
+
       - name: Aplicar arreglo de rapidez en .play2 (video.js)
         run: node scripts/arreglo-rapido.mjs
 
@@ -56,5 +60,5 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
           git add web/panel.js comandos lib subbot-worker.js
-          git commit -m "fix(bot): sub-bots en pausa sin borrar sesión, revincular con .code y hasta 40 sub-bots"
+          git commit -m "fix(bot): replyMencion definido en marry y divorce (menciones @ reales)"
           git push
