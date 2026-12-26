@@ -5,6 +5,7 @@ on:
     paths:
       - ".github/workflows/arreglo-panel.yml"
       - "scripts/parche-recover.mjs"
+      - "scripts/arreglo-subbots.mjs"
   workflow_dispatch:
 
 permissions:
@@ -23,6 +24,9 @@ jobs:
       - name: Aplicar el parche en web/panel.js
         run: node scripts/parche-recover.mjs
 
+      - name: Aplicar arreglos de comandos y sub-bots
+        run: node scripts/arreglo-subbots.mjs
+
       - name: Guardar cambios en main
         run: |
           if git diff --quiet; then
@@ -31,6 +35,6 @@ jobs:
           fi
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
-          git add web/panel.js
-          git commit -m "fix(panel): guardar codigo de recuperacion solo si el mensaje salio"
+          git add web/panel.js comandos lib subbot-worker.js
+          git commit -m "fix(bot): .subbot sin duplicado, .reload real y sesionRegistrada en subbots"
           git push
