@@ -59,6 +59,9 @@ const BACKOFF = [3, 6, 12, 25, 45]
 const TTL_PAIRING_MS = Number(process.env.SUBBOT_PAIRING_TTL_MS || 120000)
 
 let sock = null
+// true solo mientras la conexion de WhatsApp esta abierta: evita mandar
+// mensajes con un socket ya cerrado (eso devuelve "bad-request").
+let conexionAbierta = false
 let token = `t${Date.now()}${Math.random().toString(36).slice(2, 8)}`
 let intentos = 0
 let conectando = false
@@ -234,11 +237,24 @@ process.on("message", (msg) => {
   if (msg.type === "sendText") {
     ;(async () => {
       try {
-        if (!sock?.sendMessage) throw new Error("Sub-bot no conectado")
+        if (!sock?.sendMessage || !conexionAbierta) throw new Error("Sub-bot no conectado")
         await sock.sendMessage(msg.jid || `${NUMERO}@s.whatsapp.net`, { text: String(msg.texto || "") })
         enviarIPC({ type: "sendTextResult", id: msg.id, ok: true })
       } catch (error) {
-        enviarIPC({ type: "sendTextResult", id: msg.id, ok: false, error: String(error?.message || error) })
+        const detalle = String(error?.message || error)
+        const codigo = Number(error?.output?.statusCode || error?.statusCode || 0)
+        const sesionCaida =
+          [400, 401, 403, 428].includes(codigo) ||
+          /bad-request|connection closed|not connected|logged out|conflict|stream/i.test(detalle)
+        // Si el envio fallo porque la sesion se cerro, se avisa al maestro al
+        // instante para que el panel muestre el sub-bot como desconectado.
+        if (sesionCaida) enviarIPC({ type: "status", conectado: false })
+        enviarIPC({
+          type: "sendTextResult",
+          id: msg.id,
+          ok: false,
+          error: sesionCaida ? "Tu sub-bot no está conectado ahora mismo" : detalle
+        })
       }
     })()
     return
@@ -291,6 +307,7 @@ async function conectar(reconexion = false) {
       sock?.end(undefined)
     } catch {}
     sock = null
+    conexionAbierta = false
     try {
       const disco = leerCredsDisco()
       // Solo se limpia una sesión que se pudo leer y NO está vinculada.
@@ -384,6 +401,7 @@ async function conectar(reconexion = false) {
       }
       const { connection, lastDisconnect } = actualizacion || {}
       if (connection === "open") {
+        conexionAbierta = true
         intentos = 0
         fallosSesion = 0
         const primeraConexion = !estuvoConectado
@@ -397,6 +415,7 @@ async function conectar(reconexion = false) {
         return
       }
       if (connection !== "close") return
+      conexionAbierta = false
       const codigo = lastDisconnect?.error?.output?.statusCode
       enviarIPC({ type: "status", conectado: false })
 
