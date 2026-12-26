@@ -19,6 +19,7 @@ on:
       - "scripts/arreglo-comando-hd.mjs"
       - "scripts/arreglo-pausa-subbots.mjs"
       - "scripts/arreglo-estabilidad.mjs"
+      - "scripts/arreglo-contador-mensajes.mjs"
   workflow_dispatch:
 
 permissions:
@@ -78,6 +79,9 @@ jobs:
 
       - name: Aplicar arreglo del menú (.hd en utilidades)
         run: node scripts/arreglo-comando-hd.mjs
+
+      - name: Aplicar contador de mensajes por grupo (.topcount, .msgcount, .topinactive)
+        run: node scripts/arreglo-contador-mensajes.mjs
 
       - name: Guardar cambios en main
         run: |
