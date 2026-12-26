@@ -56,7 +56,7 @@ if (String(args[0] || "").toLowerCase() === "accept") {
   marryTarget2.marryHistory.push({ partner: marriage.from, action: "marry", date: Date.now() })
   delete db.settings.pendingMarriages[sender]
   saveDB()
-  await reply(`💍 @${marriage.from.split("@")[0]} y @${senderNumber} ahora están casados`)
+  await replyMencion(`💍 @${marriage.from.split("@")[0]} y @${sender.split("@")[0]} ahora están casados`, [marriage.from, sender])
   return
 }
 
@@ -88,6 +88,6 @@ if (marryTargetProfile.married) {
 }
 db.settings.pendingMarriages[marryTarget] = { from: sender, timestamp: Date.now() }
 saveDB()
-await reply(`@${marryTarget.split("@")[0]} escribe #marry accept para aceptar la propuesta de @${senderNumber}`)
+await replyMencion(`@${marryTarget.split("@")[0]} escribe #marry accept para aceptar la propuesta de @${sender.split("@")[0]}`, [marryTarget, sender])
   }
 }

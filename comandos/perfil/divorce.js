@@ -39,6 +39,6 @@ divorceUser.married = null
 if (exProfile) exProfile.married = null
 divorceUser.marryHistory.push({ partner: exPartner, action: "divorce", date: Date.now() })
 saveDB()
-await reply(`Te divorciaste de @${exPartner.split("@")[0]}`)
+await replyMencion(`Te divorciaste de @${exPartner.split("@")[0]}`, [exPartner])
   }
 }
