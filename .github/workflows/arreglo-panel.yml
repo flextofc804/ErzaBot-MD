@@ -1,0 +1,36 @@
+name: Arreglo del panel (recuperacion)
+
+on:
+  push:
+    paths:
+      - ".github/workflows/arreglo-panel.yml"
+      - "scripts/parche-recover.mjs"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  parche:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Aplicar el parche en web/panel.js
+        run: node scripts/parche-recover.mjs
+
+      - name: Guardar cambios en main
+        run: |
+          if git diff --quiet; then
+            echo "Sin cambios que guardar"
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add web/panel.js
+          git commit -m "fix(panel): guardar codigo de recuperacion solo si el mensaje salio"
+          git push
