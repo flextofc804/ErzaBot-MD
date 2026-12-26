@@ -10,6 +10,7 @@ on:
       - "scripts/arreglo-sesion.mjs"
       - "scripts/arreglo-menciones.mjs"
       - "scripts/arreglo-menciones2.mjs"
+      - "scripts/arreglo-subapagar.mjs"
       - "scripts/arreglo-rapido.mjs"
       - "scripts/arreglo-subbots2.mjs"
   workflow_dispatch:
@@ -45,6 +46,9 @@ jobs:
       - name: Aplicar arreglo de replyMencion en marry y divorce
         run: node scripts/arreglo-menciones2.mjs
 
+      - name: Aplicar arreglo para prender un sub-bot apagado en un grupo
+        run: node scripts/arreglo-subapagar.mjs
+
       - name: Aplicar arreglo de rapidez en .play2 (video.js)
         run: node scripts/arreglo-rapido.mjs
 
@@ -60,5 +64,5 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
           git add web/panel.js comandos lib subbot-worker.js
-          git commit -m "fix(bot): replyMencion definido en marry y divorce (menciones @ reales)"
+          git commit -m "fix(bot): .subon puede prender un sub-bot apagado en un grupo"
           git push
