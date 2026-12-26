@@ -202,12 +202,50 @@ async function bajarConZetaCore(consulta, alTenerInfo) {
   const videoIdLink = m ? m[1] : /^[A-Za-z0-9_-]{11}$/.test(String(consulta).trim()) ? String(consulta).trim() : ""
 
   // 1) Info de ZETA-CORE (titulo, canal, duracion, etc.).
-  const data = await zetaCoreInfo(videoIdLink || consulta, "video", "720p")
-  const meta = metaDeZeta(data, videoIdLink)
+  let data = null
+  let errorInfo = null
+  try {
+    data = await zetaCoreInfo(videoIdLink || consulta, "video", "720p")
+  } catch (e) {
+    errorInfo = e
+    console.log(`[VIDEO] zeta-core info fallo: ${String(e?.message || e).slice(0, 140)}`)
+  }
+  let meta = data ? metaDeZeta(data, videoIdLink) : videoIdLink ? metaDeZeta({ titulo: consulta }, videoIdLink) : null
+  // Si zeta-core no encontro nada, se intenta la busqueda de xcasper.
+  if (!meta?.videoId) {
+    try {
+      const { xcasperMeta } = await import("../../lib/xcasper.js")
+      const mx = await xcasperMeta(consulta)
+      if (mx?.videoId) {
+        meta = {
+          videoId: mx.videoId,
+          titulo: mx.titulo || consulta,
+          link: mx.link || `https://www.youtube.com/watch?v=${mx.videoId}`,
+          miniatura: mx.miniatura || `https://i.ytimg.com/vi/${mx.videoId}/hqdefault.jpg`,
+          canal: mx.canal || "",
+          duracion: mx.duracion || 0,
+          visitas: mx.visitas ? String(mx.visitas) : ""
+        }
+      }
+    } catch {}
+  }
+  if (!meta?.videoId) throw errorInfo || new Error("no encontré ese video")
   if (alTenerInfo) await alTenerInfo(meta)
 
-  // 2) Descarga del archivo con la calidad que corresponde a la duracion.
+  // 2) Descarga: primero xcasper (mas rapido: ya entrega H.264/AAC listo
+  //    para WhatsApp), si falla se usa zeta-core con la calidad que toca.
   const calidad = calidadPorDuracion(meta.duracion)
+  const videoId = meta.videoId || videoIdLink
+  if (videoId) {
+    try {
+      const { xcasperDescargar } = await import("../../lib/xcasper.js")
+      const r = await xcasperDescargar(videoId, "video")
+      return { archivo: await verificarVideo(r.archivo), meta }
+    } catch (e) {
+      console.log(`[VIDEO] xcasper fallo: ${String(e?.message || e).slice(0, 140)}`)
+    }
+  }
+  if (!data) data = await zetaCoreInfo(videoId || consulta, "video", calidad)
   console.log(`[VIDEO] zeta-core ${calidad} (${meta.duracion}s)`)
   const { archivo } = await zetaCoreBajar(data, "video", calidad)
   return { archivo: await verificarVideo(archivo), meta }
@@ -218,7 +256,25 @@ async function bajarConZetaCore(consulta, alTenerInfo) {
 async function bajarYEnviar(sock, m, consulta) {
   let archivoLocal = null
   let portadaEnviada = null
+  let avisoKey = null
+  // Aviso instantaneo: se borra cuando llega la portada, el video o el error.
+  const borrarAviso = async () => {
+    if (!avisoKey) return
+    const key = avisoKey
+    avisoKey = null
+    try {
+      await sock.sendMessage(m.chat, { delete: key })
+    } catch {}
+  }
   try {
+    try {
+      const aviso = await sock.sendMessage(
+        m.chat,
+        { text: `🎬 Buscando *${String(consulta).slice(0, 80)}*...` },
+        { quoted: m.mensaje || undefined }
+      )
+      avisoKey = aviso?.key || null
+    } catch {}
     const r = await bajarConZetaCore(consulta, async (meta) => {
       const ficha = captionFicha(meta, "video")
       if (meta.videoId || meta.miniatura) {
@@ -228,6 +284,7 @@ async function bajarYEnviar(sock, m, consulta) {
         await m.reply(ficha)
         portadaEnviada = true
       }
+      await borrarAviso()
     })
     const meta = r.meta || {}
     archivoLocal = await verificarVideo(r.archivo)
@@ -272,6 +329,7 @@ async function bajarYEnviar(sock, m, consulta) {
     }
     m.reaccionar(["✅"]).catch(() => {})
   } catch (error) {
+    await borrarAviso()
     console.log(`[VIDEO] fallo: ${String(error?.message || error).slice(0, 160)}`)
     await m.reply(panel("ERROR EN VIDEO", explicarError(error?.message || error)))
   }
