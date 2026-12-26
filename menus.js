@@ -312,7 +312,9 @@ const menuCategories = {
           { cmd: "leave", desc: "salir del grupo" },
           { cmd: "autojoin", desc: "auto unirse" },
           { cmd: "subbots on", desc: "que respondan los sub-bots del grupo" },
-          { cmd: "subbots off", desc: "que responda solo el bot oficial" }
+          { cmd: "subbots off", desc: "que responda solo el bot oficial" },
+          { cmd: "suboff", desc: "apagar un sub-bot solo en este grupo" },
+          { cmd: "subon", desc: "prender un sub-bot solo en este grupo" }
         ]
       },
       {
