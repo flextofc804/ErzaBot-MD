@@ -55,7 +55,7 @@ const cambios = [
       DETENIDOS_MANUALMENTE.add(num)
       try { pausarInstancia(num, true) } catch {}
       resolverCreacion(num, entrada, { numero: num, codigo: null, vence: 0, yaVinculado: false, motivo: "whatsapp_rechazo_la_sesion" })`,
-    marca: `La sesión NO se borra sola: se conserva y el sub-bot queda en pausa.`
+    marca: `motivo: "whatsapp_rechazo_la_sesion" })`
   },
   {
     archivo: "lib/subbotManager.js",
@@ -66,7 +66,7 @@ const cambios = [
         "⏸ La sesión quedó guardada en pausa (no se borró)",
         \`🔗 Para volver a vincularlo: .code \${num}\`,
         \`🧹 Para quitarlo: .delbot \${num}\``,
-    marca: `La sesión quedó guardada en pausa (no se borró)`
+    marca: `SUB-BOT DESVINCULADO ⋆ ୲୳`
   },
   {
     archivo: "lib/subbotManager.js",
@@ -115,7 +115,7 @@ const cambios = [
     enviarSnapshot()
     return
   }`,
-    marca: `WhatsApp rechazó la sesión: queda en pausa con la sesión guardada`
+    marca: `sesión no vinculada: se cierra sin reconectar`
   },
   {
     archivo: "lib/subbotManager.js",
@@ -164,7 +164,7 @@ const cambios = [
         }
         const estado = sub.conectado ? "✅ Conectado" : "⏳ Reconectando"
         lineas.push(\`✦ \${indice + 1}. +\${sub.numero} — \${estado} (\${duracion(sub.segundos)})\`)`,
-    marca: `— ⏸ En pausa (revinculá`
+    marca: `— ⏸ En pausa (`
   }
 ]
 

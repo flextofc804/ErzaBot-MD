@@ -41,7 +41,7 @@ export default {
     }
 
     try {
-      const resultado = await ctx.subbotManager.prender(objetivo)
+      const resultado = await ctx.subbotManager.prender(objetivo, { sock, jid: m.chat })
       await m.reply(
         panel(
           "SUB-BOT ENCENDIDO",
@@ -49,6 +49,7 @@ export default {
             `> +${objetivo} vuelve a responder ✅`,
             "> Se reutilizó la sesión guardada (sin vincular de nuevo).",
             resultado?.conectado ? "> Estado: *CONECTADO* 🟢" : "> Estado: conectando... 🟡",
+            "> Si la sesión ya no sirve, te aviso por aquí y lo vinculás con *" + prefix + "code " + objetivo + "*",
             `> Pausarlo otra vez: *${prefix}pausarbot*`
           ].join("\n")
         )

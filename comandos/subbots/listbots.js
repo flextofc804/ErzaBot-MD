@@ -64,7 +64,7 @@ export default {
       lineas.push("")
       lista.forEach((sub, indice) => {
         if (sub.pausado) {
-          lineas.push(`✦ ${indice + 1}. +${sub.numero} — ⏸ En pausa (revinculá con ${ctx.prefix}code ${sub.numero} o borrá con ${ctx.prefix}delbot ${sub.numero})`)
+          lineas.push(`✦ ${indice + 1}. +${sub.numero} — ⏸ En pausa (encendé con ${ctx.prefix}prenderbot ${sub.numero} o borrá con ${ctx.prefix}delbot ${sub.numero})`)
           return
         }
         const estado = sub.conectado ? "✅ Conectado" : "⏳ Reconectando"
