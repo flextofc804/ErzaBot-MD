@@ -478,9 +478,9 @@ async function conectar(reconexion = false) {
           }, espera)
           return
         }
-        try {
-          fs.rmSync(CARPETA_SESION, { recursive: true, force: true })
-        } catch {}
+        // La sesión NO se borra: se cierra el worker y el maestro deja el
+        // sub-bot en pausa con su sesión guardada para que no desaparezca de
+        // la lista. Se vuelve a vincular con .code <num>.
         salirLimpio({ type: "loggedOut" }, "cerrada")
         return
       }

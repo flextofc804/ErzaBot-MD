@@ -63,6 +63,10 @@ export default {
       lineas.push(`✦ Activos: ${conectados} de ${lista.length}`)
       lineas.push("")
       lista.forEach((sub, indice) => {
+        if (sub.pausado) {
+          lineas.push(`✦ ${indice + 1}. +${sub.numero} — ⏸ En pausa (revinculá con ${ctx.prefix}code ${sub.numero} o borrá con ${ctx.prefix}delbot ${sub.numero})`)
+          return
+        }
         const estado = sub.conectado ? "✅ Conectado" : "⏳ Reconectando"
         lineas.push(`✦ ${indice + 1}. +${sub.numero} — ${estado} (${duracion(sub.segundos)})`)
         // El código NUNCA se muestra acá: cualquiera que escriba .bots lo

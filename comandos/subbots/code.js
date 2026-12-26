@@ -89,7 +89,10 @@ export default {
       )
       return
     }
-    if (typeof ctx.subbotManager.sesionRegistrada === "function" && ctx.subbotManager.sesionRegistrada(numeroObjetivo)) {
+    // Solo se frena si hay un worker vivo reconectándose. Si el sub-bot está
+    // en pausa o fue rechazado por WhatsApp, .code lo vuelve a vincular.
+    const enMarcha = Boolean(activo?.proceso && activo.proceso.exitCode === null && !activo?.pausado)
+    if (enMarcha && typeof ctx.subbotManager.sesionRegistrada === "function" && ctx.subbotManager.sesionRegistrada(numeroObjetivo)) {
       await m.reply(
         panel(
           "SUB-BOT VINCULADO",
