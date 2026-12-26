@@ -7,6 +7,7 @@ on:
       - "scripts/parche-recover.mjs"
       - "scripts/arreglo-subbots.mjs"
       - "scripts/arreglo-descargas.mjs"
+      - "scripts/arreglo-sesion.mjs"
   workflow_dispatch:
 
 permissions:
@@ -31,6 +32,9 @@ jobs:
       - name: Aplicar arreglos de descargas de YouTube
         run: node scripts/arreglo-descargas.mjs
 
+      - name: Aplicar arreglo de sesión de sub-bots
+        run: node scripts/arreglo-sesion.mjs
+
       - name: Guardar cambios en main
         run: |
           if git diff --quiet; then
@@ -40,5 +44,5 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
           git add web/panel.js comandos lib subbot-worker.js
-          git commit -m "fix(bot): reintentos de descarga de YouTube (zeta-core, xcasper, play)"
+          git commit -m "fix(bot): sub-bot reintenta conectar si WhatsApp manda 401 antes de borrar la sesión"
           git push
