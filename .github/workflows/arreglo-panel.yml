@@ -15,6 +15,7 @@ on:
       - "scripts/arreglo-rapido.mjs"
       - "scripts/arreglo-subbots2.mjs"
       - "scripts/arreglo-ejemplo-numero.mjs"
+      - "scripts/arreglo-ejemplo-numero2.mjs"
   workflow_dispatch:
 
 permissions:
@@ -63,6 +64,9 @@ jobs:
       - name: Aplicar arreglo del número de ejemplo (.suboff y .subon)
         run: node scripts/arreglo-ejemplo-numero.mjs
 
+      - name: Aplicar arreglo del ejemplo genérico (.suboff y .subon)
+        run: node scripts/arreglo-ejemplo-numero2.mjs
+
       - name: Guardar cambios en main
         run: |
           if git diff --quiet; then
@@ -72,5 +76,5 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
           git add web/panel.js comandos lib subbot-worker.js menus.js scripts
-          git commit -m "fix(bot): numero de ejemplo 54xxxx en .suboff y .subon"
+          git commit -m "fix(bot): ejemplo generico 54xxxxxxx en .suboff y .subon"
           git push
