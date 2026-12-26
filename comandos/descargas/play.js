@@ -6,8 +6,10 @@ import { seguirHasta } from "../../lib/tarea-larga.js"
 
 // Comando unico para bajar audio de YouTube. Aliases: .play, .audio, .mp3,
 // .playaudio, .ytaudio, .song, .musica, .ytmp3, .yt.
-// Cadena: xcasper (primero, rapido) -> zeta-core -> yt-dlp local.
+// Rapido: aviso al instante -> ficha con zeta-core (~1 s) -> portada ->
+// xcasper (audio en ~10 s) -> zeta-core -> yt-dlp local.
 const LIMITE_MEDIA = 20 * 1024 * 1024
+const TOPE_FICHA_MS = 8000
 
 function explicarError(mensaje) {
   const texto = String(mensaje || "")
@@ -44,39 +46,111 @@ async function dejarAudio(archivo) {
   return await dejarSoloAudio(archivo).catch(() => archivo)
 }
 
-async function porZetaCore(consulta) {
-  const { zetaCoreInfo, zetaCoreBajar } = await import("../../lib/zeta-core.js")
-  const { xcasperMeta, xcasperDescargar } = await import("../../lib/xcasper.js")
-  let ultimo = null
-  let videoId = null
+// Corre una promesa con tope de tiempo: si tarda mas, devuelve null y se sigue
+// con el siguiente plan (el usuario no queda esperando en silencio).
+function conTope(promesa, ms) {
+  return new Promise((resolver) => {
+    let listo = false
+    const reloj = setTimeout(() => {
+      if (listo) return
+      listo = true
+      resolver(null)
+    }, ms)
+    if (typeof reloj.unref === "function") reloj.unref()
+    Promise.resolve(promesa).then(
+      (valor) => {
+        if (listo) return
+        listo = true
+        clearTimeout(reloj)
+        resolver(valor)
+      },
+      () => {
+        if (listo) return
+        listo = true
+        clearTimeout(reloj)
+        resolver(null)
+      }
+    )
+  })
+}
 
-  // Resolver el ID y la ficha con xcasper (rapido).
-  let metaXc = null
+function idDeLink(texto) {
+  const valor = String(texto || "").trim()
+  const m = valor.match(/(?:v=|youtu\.be\/|shorts\/|embed\/|live\/)([A-Za-z0-9_-]{11})/)
+  if (m) return m[1]
+  return /^[A-Za-z0-9_-]{11}$/.test(valor) ? valor : ""
+}
+
+function metaDeZeta(data, consulta) {
+  const id = data?.videoId || idDeLink(consulta) || ""
+  return {
+    videoId: id,
+    titulo: data?.titulo || consulta,
+    link: id ? `https://www.youtube.com/watch?v=${id}` : "",
+    miniatura: id ? `https://i.ytimg.com/vi/${id}/hqdefault.jpg` : "",
+    canal: data?.canal || "",
+    duracion: data?.duracion_segundos || 0,
+    visitas: data?.visitas ? String(data.visitas) : "",
+    descripcion: data?.descripcion || ""
+  }
+}
+
+// Ficha rapida: primero zeta-core (contesta en ~1 s aunque sea una busqueda
+// por nombre), si falla o tarda, la busqueda de xcasper. La ficha sirve para
+// la portada y para tener el videoId y bajar por el camino rapido.
+async function fichaRapida(consulta) {
+  const { zetaCoreInfo } = await import("../../lib/zeta-core.js")
+  let data = null
   try {
-    metaXc = await xcasperMeta(consulta)
-    if (metaXc?.videoId) videoId = metaXc.videoId
-  } catch (e) {
-    ultimo = e
-  }
-  if (!videoId) {
-    const m = String(consulta).match(/(?:v=|youtu\.be\/|shorts\/|embed\/|live\/)([A-Za-z0-9_-]{11})/)
-    if (m) videoId = m[1]
-  }
+    data = await conTope(zetaCoreInfo(consulta, "audio"), TOPE_FICHA_MS)
+  } catch {}
+  if (data?.videoId) return { data, meta: metaDeZeta(data, consulta) }
+  try {
+    const { xcasperMeta } = await import("../../lib/xcasper.js")
+    const mx = await conTope(xcasperMeta(consulta), TOPE_FICHA_MS)
+    if (mx?.videoId) {
+      return {
+        data: null,
+        meta: {
+          videoId: mx.videoId,
+          titulo: mx.titulo || consulta,
+          link: mx.link || `https://www.youtube.com/watch?v=${mx.videoId}`,
+          miniatura: mx.miniatura || `https://i.ytimg.com/vi/${mx.videoId}/hqdefault.jpg`,
+          canal: mx.canal || "",
+          duracion: mx.duracion || 0,
+          visitas: mx.visitas ? String(mx.visitas) : ""
+        }
+      }
+    }
+  } catch {}
+  return { data: null, meta: null }
+}
 
-  // Plan A: xcasper (gratuito y rapido; hasta 320 kbps).
+async function descargarAudio(consulta, ficha) {
+  const { zetaCoreInfo, zetaCoreBajar } = await import("../../lib/zeta-core.js")
+  const { xcasperDescargar } = await import("../../lib/xcasper.js")
+  let ultimo = null
+  let data = ficha?.data || null
+  const meta = ficha?.meta || null
+  const videoId = meta?.videoId || idDeLink(consulta)
+
+  // Plan A: xcasper (el mas rapido: el audio de 128 kbps baja en ~10 s).
+  // Ya no depende de su buscador: se usa el videoId que resolvio la ficha.
   if (videoId) {
     try {
       const r = await xcasperDescargar(videoId, "audio")
-      const meta = {
-        videoId,
-        titulo: r.titulo || metaXc?.titulo || consulta,
-        link: `https://www.youtube.com/watch?v=${videoId}`,
-        miniatura: `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`,
-        canal: metaXc?.canal || "",
-        duracion: metaXc?.duracion || 0,
-        visitas: metaXc?.visitas ? String(metaXc.visitas) : ""
+      return {
+        archivo: r.archivo,
+        meta: meta || {
+          videoId,
+          titulo: r.titulo || consulta,
+          link: `https://www.youtube.com/watch?v=${videoId}`,
+          miniatura: `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`,
+          canal: "",
+          duracion: 0,
+          visitas: ""
+        }
       }
-      return { archivo: r.archivo, meta }
     } catch (e) {
       ultimo = e
       console.log(`[PLAY] xcasper fallo: ${String(e?.message || e).slice(0, 120)}`)
@@ -88,20 +162,9 @@ async function porZetaCore(consulta) {
   // otra vez con todo el flujo nuevo.
   for (let i = 1; i <= 2; i++) {
     try {
-      const data = await zetaCoreInfo(videoId || consulta, "audio")
+      if (!data) data = await zetaCoreInfo(videoId || consulta, "audio")
       const { archivo } = await zetaCoreBajar(data, "audio")
-      videoId = data?.videoId || videoId
-      const meta = {
-        videoId: data?.videoId || videoId || "",
-        titulo: data?.titulo || consulta,
-        link: (data?.videoId || videoId) ? `https://www.youtube.com/watch?v=${data.videoId || videoId}` : "",
-        miniatura: (data?.videoId || videoId) ? `https://i.ytimg.com/vi/${data.videoId || videoId}/hqdefault.jpg` : "",
-        canal: data?.canal || "",
-        duracion: data?.duracion_segundos ? data.duracion_segundos : 0,
-        visitas: data?.visitas ? String(data.visitas) : "",
-        descripcion: data?.descripcion || ""
-      }
-      return { archivo, meta }
+      return { archivo, meta: meta || metaDeZeta(data, consulta) }
     } catch (e) {
       ultimo = e
       console.log(`[PLAY] zeta-core intento ${i}/2 fallo: ${String(e?.message || e).slice(0, 120)}`)
@@ -113,16 +176,18 @@ async function porZetaCore(consulta) {
   try {
     const { descargarYoutubeLocal } = await import("../../youtube.js")
     const r = await descargarYoutubeLocal(consulta, "audio")
-    const meta = {
-      videoId: videoId || "",
-      titulo: r.titulo || consulta,
-      link: videoId ? `https://www.youtube.com/watch?v=${videoId}` : "",
-      miniatura: videoId ? `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg` : "",
-      canal: "",
-      duracion: "",
-      visitas: ""
+    return {
+      archivo: r.archivo,
+      meta: meta || {
+        videoId: videoId || "",
+        titulo: r.titulo || consulta,
+        link: videoId ? `https://www.youtube.com/watch?v=${videoId}` : "",
+        miniatura: videoId ? `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg` : "",
+        canal: "",
+        duracion: "",
+        visitas: ""
+      }
     }
-    return { archivo: r.archivo, meta }
   } catch (e) {
     ultimo = e
     console.log(`[PLAY] yt-dlp local fallo: ${String(e?.message || e).slice(0, 120)}`)
@@ -136,39 +201,48 @@ async function bajarYEnviar(sock, m, consulta) {
   let archivoLocal = null
   let archivoCrudo = null
   let portadaEnviada = null
-  let metaPrev = null
-  try {
-    // Ficha rapida con xcasper y portada al instante (mientras baja el audio).
+  let avisoKey = null
+  // El mensaje "Buscando..." se borra solo cuando llega la portada, el audio o
+  // el error. Asi el bot contesta al instante y el chat queda limpio.
+  const borrarAviso = async () => {
+    if (!avisoKey) return
+    const key = avisoKey
+    avisoKey = null
     try {
-      const { xcasperMeta } = await import("../../lib/xcasper.js")
-      const mx = await xcasperMeta(consulta)
-      if (mx?.videoId) {
-        metaPrev = {
-          videoId: mx.videoId,
-          titulo: mx.titulo || consulta,
-          link: mx.link || `https://www.youtube.com/watch?v=${mx.videoId}`,
-          miniatura: mx.miniatura || `https://i.ytimg.com/vi/${mx.videoId}/hqdefault.jpg`,
-          canal: mx.canal || "",
-          duracion: mx.duracion || 0,
-          visitas: mx.visitas || ""
-        }
-        const fichaPrev = captionFicha(metaPrev, "audio")
-        portadaEnviada = await enviarPortada(sock, m.chat, m.mensaje, metaPrev, "audio", fichaPrev)
-        if (!portadaEnviada && fichaPrev) {
-          await m.reply(fichaPrev)
-          portadaEnviada = true
-        }
-      }
+      await sock.sendMessage(m.chat, { delete: key })
+    } catch {}
+  }
+  try {
+    try {
+      const aviso = await sock.sendMessage(
+        m.chat,
+        { text: `🔎 Buscando *${String(consulta).slice(0, 80)}*...` },
+        { quoted: m.mensaje || undefined }
+      )
+      avisoKey = aviso?.key || null
     } catch {}
 
     const { verificarAudio } = await import("../../lib/media-valida.js")
 
-    const elegido = await porZetaCore(consulta)
+    // Ficha rapida y portada al instante (mientras baja el audio).
+    const ficha = await fichaRapida(consulta)
+    const metaPrev = ficha.meta
+    if (metaPrev?.videoId) {
+      const fichaPrev = captionFicha(metaPrev, "audio")
+      portadaEnviada = await enviarPortada(sock, m.chat, m.mensaje, metaPrev, "audio", fichaPrev)
+      if (!portadaEnviada && fichaPrev) {
+        await m.reply(fichaPrev)
+        portadaEnviada = true
+      }
+      if (portadaEnviada) await borrarAviso()
+    }
+
+    const elegido = await descargarAudio(consulta, ficha)
     archivoCrudo = elegido.archivo
     const bajado = { videoId: elegido.meta?.videoId || "", titulo: elegido.meta?.titulo || consulta, meta: elegido.meta }
     archivoLocal = await verificarAudio(await dejarAudio(archivoCrudo))
 
-    let meta = bajado.meta || metaPrev || {
+    const meta = bajado.meta || metaPrev || {
       videoId: bajado.videoId || "",
       titulo: bajado.titulo || consulta,
       link: bajado.videoId ? `https://www.youtube.com/watch?v=${bajado.videoId}` : "",
@@ -183,6 +257,7 @@ async function bajarYEnviar(sock, m, consulta) {
       }
       if (!portadaEnviada && ficha) await m.reply(ficha)
     }
+    await borrarAviso()
 
     const mimetype = mimetypeDe(archivoLocal)
     if (fs.statSync(archivoLocal).size > LIMITE_MEDIA) {
@@ -201,8 +276,10 @@ async function bajarYEnviar(sock, m, consulta) {
     m.reaccionar(["✅", "🎶"]).catch(() => {})
   } catch (error) {
     console.log(`[PLAY] fallo: ${String(error?.message || error).slice(0, 160)}`)
+    await borrarAviso()
     await m.reply(panel("ERROR EN PLAY", explicarError(error?.message || error)))
   } finally {
+    await borrarAviso()
     if (archivoLocal) removeFile(archivoLocal)
     if (archivoCrudo && archivoCrudo !== archivoLocal) removeFile(archivoCrudo)
   }
