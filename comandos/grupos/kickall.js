@@ -1,0 +1,138 @@
+import { panel } from "../../lib/handler.js"
+import { numerosOwner } from "../../lib/db.js"
+
+function soloDigitos(valor) {
+  return String(valor ?? "").replace(/[^0-9]/g, "")
+}
+
+const activos = new Map()
+
+function idsBot(sock) {
+  return [
+    sock?.user?.id,
+    sock?.user?.lid,
+    sock?.user?.phoneNumber,
+    sock?.authState?.creds?.me?.id,
+    sock?.authState?.creds?.me?.lid
+  ].map(soloDigitos).filter(Boolean)
+}
+
+function esAdmin(participante) {
+  return participante?.admin === "admin" || participante?.admin === "superadmin"
+}
+
+export function detenerKickAll(chat) {
+  const activo = activos.get(chat)
+  if (!activo) return false
+  activo.detener = true
+  clearTimeout(activo.timer)
+  activos.delete(chat)
+  return true
+}
+
+export async function iniciarKickAll(sock, m, ctx) {
+  if (activos.has(m.chat)) {
+    await m.reply(panel("YA ESTÁ EN MARCHA", `> Ya estoy sacando gente en este grupo.\n> Para frenar: *${ctx.prefix}kickall stop*`))
+    return
+  }
+
+  const protectores = new Set([...numerosOwner(), soloDigitos(m.senderNumber), soloDigitos(m.sender)])
+  // Pedido explícito: también eliminar al creador del grupo. Solo se protege al
+  // bot, al owner que ejecuta y a los demás números de OWNER_NUMEROS.
+  const estado = { detener: false, timer: null, sacados: 0 }
+  activos.set(m.chat, estado)
+
+  const variantesBot = idsBot(sock)
+
+  const paso = async () => {
+    if (estado.detener || activos.get(m.chat) !== estado) return
+    try {
+      // Metadatos frescos: si el bot perdió el admin, hay que parar.
+      const meta = await sock.groupMetadata(m.chat)
+      const participantes = Array.isArray(meta?.participants) ? meta.participants : []
+      const bot = participantes.find((p) => {
+        const digitos = [p?.id, p?.lid, p?.phoneNumber, p?.jid, p?.userJid].map(soloDigitos)
+        return variantesBot.some((b) => digitos.includes(b))
+      })
+      if (!bot || !esAdmin(bot)) {
+        activos.delete(m.chat)
+        await m
+          .reply(panel("KICKALL FRENADO", "> Ya no soy admin del grupo, no puedo sacar a nadie más."))
+          .catch(() => {})
+        return
+      }
+
+      const objetivo = participantes.find((p) => {
+        if (esAdmin(p) && bot && p.id === bot.id) return false
+        const ids = [p?.id, p?.lid, p?.phoneNumber, p?.jid, p?.userJid].map(soloDigitos).filter(Boolean)
+        if (ids.some((d) => protectores.has(d))) return false
+        if (ids.some((d) => variantesBot.includes(d))) return false
+        return Boolean(p?.id)
+      })
+
+      if (!objetivo) {
+        activos.delete(m.chat)
+        await m
+          .reply(panel("KICKALL TERMINADO", `> 👢 Expulsados: ${estado.sacados}\n> No queda nadie más para sacar.`))
+          .catch(() => {})
+        return
+      }
+
+      try {
+        await sock.groupParticipantsUpdate(m.chat, [objetivo.id], "remove")
+        estado.sacados++
+      } catch {}
+
+      if (estado.detener || activos.get(m.chat) !== estado) return
+      estado.timer = setTimeout(paso, 1000)
+    } catch (error) {
+      activos.delete(m.chat)
+      await m
+        .reply(panel("KICKALL FRENADO", `> Error: ${String(error?.message || error).slice(0, 200)}`))
+        .catch(() => {})
+    }
+  }
+
+  await m.reply(
+    panel("KICKALL INICIADO", `> 👢 Saco a los miembros de a uno por segundo.\n> 🛡️ No los saco a ustedes: dueño y bot.\n> Para frenar: *${ctx.prefix}kickall stop*`)
+  )
+  paso()
+}
+
+export default {
+  command: ["kickall", "kicktodos", "expulsartodos"],
+  category: "grupos",
+  group: true,
+  admin: false,
+  botAdmin: true,
+  owner: true,
+  description: "Expulsa a todos los miembros del grupo, de a uno por segundo (solo dueño)",
+  async execute(sock, m, args, ctx) {
+    const accion = String(args?.[0] || "").toLowerCase()
+    if (["stop", "parar", "detener", "off"].includes(accion)) {
+      const frenado = detenerKickAll(m.chat)
+      await m.reply(
+        panel(
+          frenado ? "KICKALL FRENADO" : "NO ESTABA ACTIVO",
+          frenado ? "> Listo, frené la expulsión." : `> No hay ningún kickall en marcha.\n> Para iniciar: *${ctx.prefix}kickall confirmar*`
+        )
+      )
+      return
+    }
+    if (["confirmar", "confirm", "si", "sí"].includes(accion)) {
+      await iniciarKickAll(sock, m, ctx)
+      return
+    }
+    await m.reply(
+      panel(
+        "USO DEL COMANDO",
+        [
+          `> *${ctx.prefix}kickall confirmar*`,
+          "> Expulsa a todos los miembros, uno por segundo.",
+          "> No saca al dueño ni al bot.",
+          `> *${ctx.prefix}kickall stop* para frenar.`
+        ].join("\n")
+      )
+    )
+  }
+}

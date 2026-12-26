@@ -1,4 +1,5 @@
 import { panel } from "../../lib/handler.js"
+import { iniciarKickAll } from "./kickall.js"
 
 function soloDigitos(valor) {
   return String(valor ?? "").replace(/[^0-9]/g, "")
@@ -21,6 +22,15 @@ export default {
   owner: false,
   description: "Expulsa a los usuarios mencionados, citados o indicados por número",
   async execute(sock, m, args, ctx) {
+    // .kick all: solo el dueño, saca a todos de a uno por segundo.
+    if (String(args?.[0] || "").toLowerCase() === "all" || String(args?.[0] || "").toLowerCase() === "todos") {
+      if (!m.esOwner) {
+        await m.reply(panel("SOLO EL DUEÑO", "> *kick all* es exclusivo del dueño del bot 🔒"))
+        return
+      }
+      await iniciarKickAll(sock, m, ctx)
+      return
+    }
     // Las tres formas de elegir a quién sacar: @mención, respondiendo su
     // mensaje o escribiendo el número.
     const crudos = [...(m.mentioned || [])]
