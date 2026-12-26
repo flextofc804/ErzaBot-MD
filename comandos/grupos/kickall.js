@@ -27,6 +27,14 @@ function esAdmin(participante) {
   return participante?.admin === "admin" || participante?.admin === "superadmin"
 }
 
+// WhatsApp no permite expulsar al creador del grupo: siempre queda como admin
+// hasta que salga él mismo. Se detecta por admin === "superadmin" o por el
+// owner de los metadatos.
+function esCreador(p, idsCreador) {
+  if (p?.admin === "superadmin") return true
+  return idsParticipante(p).some((d) => idsCreador.has(d))
+}
+
 // Baileys expone, por participante: id (JID real, puede ser @lid o teléfono),
 // jid (teléfono si el participante usa @lid) y lid. Se juntan todos los
 // identificadores para no depender de cuál venga en cada grupo.
@@ -56,9 +64,11 @@ export async function iniciarKickAll(sock, m, ctx) {
   }
 
   const protectores = new Set([...numerosOwner(), soloDigitos(m.senderNumber), soloDigitos(m.sender)])
-  // Pedido explícito: también eliminar al creador del grupo. Solo se protege al
-  // bot, al owner que ejecuta y a los demás números de OWNER_NUMEROS.
+  // Se protege al bot, al owner que ejecuta y a los demás números de
+  // OWNER_NUMEROS. Al creador se le intenta sacar una sola vez: si WhatsApp
+  // lo rechaza, queda en fallidos y se sigue con los demás.
   const estado = { detener: false, timer: null, sacados: 0 }
+  const fallidos = new Set()
   activos.set(m.chat, estado)
 
   const variantesBot = idsBot(sock)
@@ -95,24 +105,26 @@ export async function iniciarKickAll(sock, m, ctx) {
         bot = bot2
       }
 
+      const idsCreador = new Set(
+        [meta?.owner, meta?.ownerJid, meta?.ownerPn]
+          .map(soloDigitos)
+          .filter(Boolean)
+      )
+      const creador = participantes.find((p) => esCreador(p, idsCreador))
+
       const candidatos = participantes.filter((p) => {
         if (bot && p.id === bot.id) return false
         const ids = idsParticipante(p)
         if (ids.some((d) => protectores.has(d))) return false
         if (esElBot(p, variantesBot, idsBotSet)) return false
+        if (fallidos.has(soloDigitos(p.id))) return false
         return Boolean(p?.id)
       })
 
-      // Orden: primero el creador del grupo, después los admins, y al final
-      // el resto de los miembros.
-      const idsCreador = new Set(
-        [meta?.owner, meta?.ownerJid, meta?.descOwner, meta?.descOwnerJid]
-          .map(soloDigitos)
-          .filter(Boolean)
-      )
+      // Orden: primero el creador (un solo intento), después los admins, y al
+      // final el resto de los miembros.
       const prioridad = (p) => {
-        const ids = idsParticipante(p)
-        if (ids.some((d) => idsCreador.has(d))) return 0
+        if (esCreador(p, idsCreador)) return 0
         if (esAdmin(p)) return 1
         return 2
       }
@@ -120,20 +132,31 @@ export async function iniciarKickAll(sock, m, ctx) {
 
       if (!objetivo) {
         activos.delete(m.chat)
+        const creadorSigue = creador && !protectores.has(soloDigitos(creador.id)) && !esElBot(creador, variantesBot, idsBotSet)
+        const avisos = [
+          `> 👢 Expulsados: ${estado.sacados}`,
+          creadorSigue ? "> 👑 El creador del grupo no se pudo expulsar: WhatsApp no lo permite." : "> No queda nadie más para sacar."
+        ]
+        if (fallidos.size) avisos.push(`> ⚠️ No se pudieron sacar ${fallidos.size} (WhatsApp los rechazó).`)
         await m
-          .reply(panel("KICKALL TERMINADO", `> 👢 Expulsados: ${estado.sacados}\n> No queda nadie más para sacar.`))
+          .reply(panel("KICKALL TERMINADO", avisos.join("\n")))
           .catch(() => {})
         return
       }
 
+      let sacado = false
       try {
         // En grupos con @lid, WhatsApp espera el JID del participante (id) tal
         // cual; Baileys lo reenvía con sus atributos. Se manda el id y, si
         // existe, el teléfono real como respaldo para miembros @lid.
         const respuesta = await sock.groupParticipantsUpdate(m.chat, [objetivo.id], "remove")
-        estado.sacados++
-        void respuesta
+        const estadoRespuesta = String(Array.isArray(respuesta) ? respuesta?.[0]?.status ?? "" : "")
+        sacado = estadoRespuesta === "" || estadoRespuesta.includes("200")
       } catch {}
+      // Solo cuenta si de verdad salió; si falla (por ejemplo el creador), se
+      // saltea para no quedarse trabado con la misma persona toda la noche.
+      if (sacado) estado.sacados++
+      else fallidos.add(soloDigitos(objetivo.id))
 
       if (estado.detener || activos.get(m.chat) !== estado) return
       estado.timer = setTimeout(paso, 1000)
@@ -146,7 +169,7 @@ export async function iniciarKickAll(sock, m, ctx) {
   }
 
   await m.reply(
-    panel("KICKALL INICIADO", `> 👢 Saco a los miembros de a uno por segundo.\n> 👑 Primero el creador, luego los admins.\n> 🛡️ No los saco a ustedes: dueño y bot.\n> Para frenar: *${ctx.prefix}kickall stop*`)
+    panel("KICKALL INICIADO", `> 👢 Saco a los miembros de a uno por segundo.\n> 👑 Primero intento sacar al creador; si WhatsApp no deja, sigo con los demás.\n> 🛡️ No saco al dueño del bot ni al bot.\n> Para frenar: *${ctx.prefix}kickall stop*`)
   )
   paso()
 }
@@ -181,7 +204,8 @@ export default {
         [
           `> *${ctx.prefix}kickall confirmar*`,
           "> Expulsa a todos los miembros, uno por segundo.",
-          "> No saca al dueño ni al bot.",
+          "> Intenta sacar también al creador del grupo; si WhatsApp no deja, sigue con los demás.",
+          "> No saca al dueño del bot ni al bot.",
           `> *${ctx.prefix}kickall stop* para frenar.`
         ].join("\n")
       )
