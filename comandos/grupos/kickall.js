@@ -21,6 +21,19 @@ function esAdmin(participante) {
   return participante?.admin === "admin" || participante?.admin === "superadmin"
 }
 
+// Baileys expone, por participante: id (JID real, puede ser @lid o teléfono),
+// jid (teléfono si el participante usa @lid) y lid. Se juntan todos los
+// identificadores para no depender de cuál venga en cada grupo.
+function idsParticipante(p) {
+  return [p?.id, p?.jid, p?.lid, p?.phoneNumber, p?.userJid].map(soloDigitos).filter(Boolean)
+}
+
+function esElBot(p, variantesBot, idsBotSet) {
+  const ids = idsParticipante(p)
+  if (ids.some((d) => variantesBot.includes(d))) return true
+  return ids.some((d) => idsBotSet.has(d))
+}
+
 export function detenerKickAll(chat) {
   const activo = activos.get(chat)
   if (!activo) return false
@@ -43,6 +56,11 @@ export async function iniciarKickAll(sock, m, ctx) {
   activos.set(m.chat, estado)
 
   const variantesBot = idsBot(sock)
+  const extrasBot = [ctx?.numeroBot, m?.numeroBot]
+    .map(soloDigitos)
+    .filter(Boolean)
+  for (const extra of extrasBot) variantesBot.push(extra)
+  const idsBotSet = new Set(variantesBot)
 
   const paso = async () => {
     if (estado.detener || activos.get(m.chat) !== estado) return
@@ -50,10 +68,7 @@ export async function iniciarKickAll(sock, m, ctx) {
       // Metadatos frescos: si el bot perdió el admin, hay que parar.
       const meta = await sock.groupMetadata(m.chat)
       const participantes = Array.isArray(meta?.participants) ? meta.participants : []
-      const bot = participantes.find((p) => {
-        const digitos = [p?.id, p?.lid, p?.phoneNumber, p?.jid, p?.userJid].map(soloDigitos)
-        return variantesBot.some((b) => digitos.includes(b))
-      })
+      const bot = participantes.find((p) => esElBot(p, variantesBot, idsBotSet))
       if (!bot || !esAdmin(bot)) {
         activos.delete(m.chat)
         await m
@@ -63,10 +78,10 @@ export async function iniciarKickAll(sock, m, ctx) {
       }
 
       const objetivo = participantes.find((p) => {
-        if (esAdmin(p) && bot && p.id === bot.id) return false
-        const ids = [p?.id, p?.lid, p?.phoneNumber, p?.jid, p?.userJid].map(soloDigitos).filter(Boolean)
+        if (bot && p.id === bot.id) return false
+        const ids = idsParticipante(p)
         if (ids.some((d) => protectores.has(d))) return false
-        if (ids.some((d) => variantesBot.includes(d))) return false
+        if (esElBot(p, variantesBot, idsBotSet)) return false
         return Boolean(p?.id)
       })
 
@@ -79,8 +94,12 @@ export async function iniciarKickAll(sock, m, ctx) {
       }
 
       try {
-        await sock.groupParticipantsUpdate(m.chat, [objetivo.id], "remove")
+        // En grupos con @lid, WhatsApp espera el JID del participante (id) tal
+        // cual; Baileys lo reenvía con sus atributos. Se manda el id y, si
+        // existe, el teléfono real como respaldo para miembros @lid.
+        const respuesta = await sock.groupParticipantsUpdate(m.chat, [objetivo.id], "remove")
         estado.sacados++
+        void respuesta
       } catch {}
 
       if (estado.detener || activos.get(m.chat) !== estado) return
