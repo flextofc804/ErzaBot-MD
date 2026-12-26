@@ -1,8 +1,14 @@
 import { panel } from "../../lib/handler.js"
 import { numerosOwner } from "../../lib/db.js"
 
+// Extrae solo el numero del JID, sin el sufijo de dispositivo (:12) ni el
+// dominio (@s.whatsapp.net / @lid). sock.user.id trae ":12" y si no se
+// quita, nunca coincide con el participante.
 function soloDigitos(valor) {
-  return String(valor ?? "").replace(/[^0-9]/g, "")
+  return String(valor ?? "")
+    .split("@")[0]
+    .split(":")[0]
+    .replace(/[^0-9]/g, "")
 }
 
 const activos = new Map()
@@ -66,15 +72,27 @@ export async function iniciarKickAll(sock, m, ctx) {
     if (estado.detener || activos.get(m.chat) !== estado) return
     try {
       // Metadatos frescos: si el bot perdió el admin, hay que parar.
-      const meta = await sock.groupMetadata(m.chat)
-      const participantes = Array.isArray(meta?.participants) ? meta.participants : []
-      const bot = participantes.find((p) => esElBot(p, variantesBot, idsBotSet))
+      let meta = await sock.groupMetadata(m.chat)
+      let participantes = Array.isArray(meta?.participants) ? meta.participants : []
+      let bot = participantes.find((p) => esElBot(p, variantesBot, idsBotSet))
       if (!bot || !esAdmin(bot)) {
-        activos.delete(m.chat)
-        await m
-          .reply(panel("KICKALL FRENADO", "> Ya no soy admin del grupo, no puedo sacar a nadie más."))
-          .catch(() => {})
-        return
+        // Reintento: en grupos @lid el participante del bot puede tardar en
+        // reflejar admin/jid; se pide la lista de nuevo antes de rendirse.
+        await new Promise((r) => setTimeout(r, 1200))
+        const meta2 = await sock.groupMetadata(m.chat).catch(() => null)
+        const participantes2 = Array.isArray(meta2?.participants) ? meta2.participants : []
+        const bot2 = participantes2.find((p) => esElBot(p, variantesBot, idsBotSet))
+        if (!bot2 || !esAdmin(bot2)) {
+          activos.delete(m.chat)
+          await m
+            .reply(panel("KICKALL FRENADO", "> Ya no soy admin del grupo, no puedo sacar a nadie más."))
+            .catch(() => {})
+          return
+        }
+        // Seguir con la lista fresca que sí trae al bot como admin.
+        meta = meta2
+        participantes = participantes2
+        bot = bot2
       }
 
       const candidatos = participantes.filter((p) => {
