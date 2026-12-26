@@ -47,7 +47,7 @@ export default {
             [
               "> Este comando funciona dentro de un grupo 👥",
               `> Uso: *${prefix}subon <numero>*`,
-              `> Ejemplo: *${prefix}subon 51935611890*`
+              `> Ejemplo: *${prefix}subon 5491123456789*`
             ].join("\n")
           )
         )

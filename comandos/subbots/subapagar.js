@@ -49,7 +49,7 @@ export default {
             [
               "> Este comando funciona dentro de un grupo 👥",
               `> Uso: *${prefix}suboff <numero>*`,
-              `> Ejemplo: *${prefix}suboff 51935611890*`
+              `> Ejemplo: *${prefix}suboff 5491123456789*`
             ].join("\n")
           )
         )
