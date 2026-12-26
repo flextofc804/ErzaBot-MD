@@ -19,6 +19,7 @@ export default {
     const isBotAdmin = async () => m.botEsAdmin
     const reply = (texto, extra) => m.reply(texto, extra)
     const replyWithMention = (texto, menciones) => m.replyMencion(texto, menciones)
+    const replyMencion = (texto, menciones) => m.replyMencion(texto, menciones)
     const text = args.join(" ")
     const command = "marry"
     const quoted = m.quoted
