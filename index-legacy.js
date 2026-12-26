@@ -22,7 +22,7 @@ import axios from "axios"
 import play from 'play-dl'
 import ffmpeg from 'ffmpeg-static'
 import { menuOrder, menuAliases, menuCategories } from "./menus.js"
-import { OWNER_NUMERO, OWNER_NUMERO_JID, CANAL_JID, CANAL_NOMBRE } from "./config.js"
+import { OWNER_NUMERO, OWNER_NUMERO_JID, OWNER_NUMEROS, CANAL_JID, CANAL_NOMBRE } from "./config.js"
 import { comandosPlugins, ejecutarPlugin } from "./plugins/loader.js"
 import { personajesGacha } from "./plugins/gacha/personajes.js"
 const execAsync = promisify(exec)
@@ -2234,7 +2234,7 @@ async function startBot(opts = {}) {
     const cleanSenderNum = senderNumber.replace(/[^0-9]/g, "")
     const configuredOwners = Array.isArray(db?.settings?.owners) ? db.settings.owners : []
     const ownerNumbers = new Set(
-      [cleanOwnerNum, OWNER_NUMERO, botNumber, ...configuredOwners]
+      [cleanOwnerNum, OWNER_NUMERO, ...(Array.isArray(OWNER_NUMEROS) ? OWNER_NUMEROS : []), botNumber, ...configuredOwners]
         .filter((value) => typeof value === "string" || typeof value === "number")
         .map((value) => String(value).replace(/[^0-9]/g, ""))
         .filter(Boolean)
