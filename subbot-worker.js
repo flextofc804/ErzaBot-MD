@@ -67,6 +67,8 @@ let intentos = 0
 let conectando = false
 let reconectando = false
 let fallosSesion = 0
+// Caídas normales seguidas (red, stream, 500): la espera crece hasta 15s.
+let fallosRed = 0
 // Rechazos seguidos de WhatsApp (401) desde la última conexión buena.
 let rechazosSesion = 0
 let heartbeatTimer = null
@@ -407,6 +409,7 @@ async function conectar(reconexion = false) {
         conexionAbierta = true
         intentos = 0
         fallosSesion = 0
+        fallosRed = 0
         rechazosSesion = 0
         const primeraConexion = !estuvoConectado
         estuvoConectado = true
@@ -439,6 +442,18 @@ async function conectar(reconexion = false) {
         codigo === 403
       if (codigo === DisconnectReason.badSession || codigo === 500) fallosSesion += 1
       else if (codigo) fallosSesion = 0
+      // Emparejamiento en curso (.code): un cierre pasajero (red, 515, 428)
+      // NO debe borrar la sesión temporal. Se reconecta sin perder el código.
+      if (!sesionRegistrada && pairingTimer && !cierreReal) {
+        if (reconectando) return
+        reconectando = true
+        setTimeout(() => {
+          reconectando = false
+          if (newSock !== sock) return
+          conectar(true).catch(() => {})
+        }, 1200)
+        return
+      }
       // Solo un cierre real (loggedOut/401/403) puede desvincular. badSession/500 se
       // reintenta siempre: un error pasajero no debe borrar una sesión buena.
       if (!sesionRegistrada) {
@@ -458,19 +473,19 @@ async function conectar(reconexion = false) {
         }
       }
 
-      // Un 401 aislado no siempre es definitivo: a veces WhatsApp lo manda por
-      // un cruce de conexiones (el bot reinició o hay dos conexiones con la
-      // misma sesión). Antes se borraba la sesión al primer aviso. Ahora se
-      // reintenta conectar 2 veces sin borrar nada; si WhatsApp rechaza también
-      // esos intentos, ahí sí se cierra y se desvincula.
+      // Un 401/403 aislado casi siempre es un cruce de conexiones (reinicio,
+      // red caída, dos conexiones con la misma sesión). Se vuelve a intentar
+      // con espera creciente y NUNCA se borra la sesión. Solo si WhatsApp
+      // sigue rechazando tras varios intentos se avisa al maestro, que
+      // conserva la sesión y lo vuelve a intentar más tarde en silencio.
       if (cierreReal) {
-        const rechazoDefinitivo = codigo === 403 || codigo === DisconnectReason.forbidden
         rechazosSesion += 1
-        if (!rechazoDefinitivo && rechazosSesion <= 2) {
-          logSubbot(`+${NUMERO}`, `WhatsApp cerró la sesión (${codigo}): se reintenta conectar (${rechazosSesion}/2) sin borrar la sesión`)
+        const esperasRechazo = [4000, 8000, 15000, 30000, 60000, 120000]
+        if (rechazosSesion <= esperasRechazo.length) {
+          const espera = esperasRechazo[rechazosSesion - 1]
+          logSubbot(`+${NUMERO}`, `conexión rechazada (${codigo}): se vuelve a intentar en ${Math.round(espera / 1000)}s (${rechazosSesion}/${esperasRechazo.length})`)
           if (reconectando) return
           reconectando = true
-          const espera = 4000 * rechazosSesion
           setTimeout(() => {
             reconectando = false
             if (newSock !== sock) return
@@ -478,23 +493,26 @@ async function conectar(reconexion = false) {
           }, espera)
           return
         }
-        // La sesión NO se borra: se cierra el worker y el maestro deja el
-        // sub-bot en pausa con su sesión guardada para que no desaparezca de
-        // la lista. Se vuelve a vincular con .code <num>.
+        // La sesión NO se borra: el maestro la conserva y vuelve a intentar
+        // más tarde. Si de verdad la cerraron desde el celular, hay que
+        // vincular de nuevo con .code <num>.
         salirLimpio({ type: "loggedOut" }, "cerrada")
         return
       }
 
       // Reconexión silenciosa: si WhatsApp corta el stream, se abre un socket
-      // nuevo al instante, sin avisos ni intentos visibles.
+      // nuevo al instante, sin avisos ni intentos visibles. La espera crece
+      // de 0.5s a 15s si las caídas se repiten.
       if (reconectando) return
       reconectando = true
       // 440 = otra conexión con la misma sesión tomó el lugar (por ejemplo
       // dos instancias del bot). Se espera más antes de reconectar para no
       // quedar en una pelea de conexiones que termina en sesión cerrada.
       const reemplazada = codigo === 440 || codigo === DisconnectReason.connectionReplaced
+      const esperaRed = reemplazada ? 7000 : Math.min(15000, 500 * Math.pow(2, Math.min(fallosRed, 5)))
+      fallosRed += 1
       if (reemplazada) logSubbot(`+${NUMERO}`, "otra conexión con este número tomó la sesión (440): se espera y se reconecta")
-      await esperar(reemplazada ? 7000 : 600)
+      await esperar(reemplazada ? 7000 : esperaRed)
       if (token !== thisToken) return
       if (newSock !== sock) {
         reconectando = false
@@ -506,7 +524,7 @@ async function conectar(reconexion = false) {
           // Si la reconexión falla de verdad, se reintenta en silencio.
           setTimeout(() => {
             if (token === thisToken) reconectar()
-          }, 1500)
+          }, 2000)
         })
       }
       reconectar()

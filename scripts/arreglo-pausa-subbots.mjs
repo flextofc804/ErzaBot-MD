@@ -44,7 +44,7 @@ const cambios = [
       try { pausarInstancia(num, false) } catch {}
       borrarSesion(num)
       resolverCreacion(num, entrada, { numero: num, codigo: null, vence: 0, yaVinculado: false, motivo: "whatsapp_rechazo_la_sesion" })`,
-    marca: `// WhatsApp rechazó la sesión (la cerraron desde el celular)`
+    marca: `// WhatsApp rechazó la sesión tras varios intentos. La sesión se CONSERVA`
   },
   {
     archivo: "lib/subbotManager.js",
@@ -69,7 +69,7 @@ const cambios = [
         "🧹 Su sesión se quitó de la lista (ya no sirve para reconectar)",
         \`🔗 Para volver a vincularlo: .code \${num}\`
       ].join("\\n"), entrada.avisoJid, entrada.avisoSock).catch(() => {})`,
-    marca: `🧹 Su sesión se quitó de la lista`
+    marca: `🔁 La sesión queda guardada: se vuelve a intentar solo`
   },
   {
     archivo: "lib/subbotManager.js",
@@ -82,13 +82,13 @@ const cambios = [
       } catch {}
       borrarSesion(num)
       logSubbot(\`+\${num}\`, "WhatsApp rechazó la sesión: se quitó de la lista (para vincular de nuevo: .code <num>)")`,
-    marca: `se quitó de la lista (para vincular de nuevo`
+    marca: `se conserva y se vuelve a intentar más tarde (.code <num> para vincular de nuevo)`
   },
   {
     archivo: "lib/subbotManager.js",
     viejo: `  const entrada = nuevoEstado(numero, { silencioso, sock: avisoSock, jid: avisoJid })`,
     nuevo: `  const entrada = nuevoEstado(numero, { silencioso, sock: avisoSock, jid: avisoJid, avisoRechazo: opciones.avisoRechazo })`,
-    marca: `avisoRechazo: opciones.avisoRechazo })`
+    marca: `reintentosSesion: opciones.reintentosSesion })`
   },
   {
     archivo: "lib/subbotManager.js",

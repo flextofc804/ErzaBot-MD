@@ -60,10 +60,22 @@ async function mostrarQrEnTerminal(qr) {
 
 // Reconexión silenciosa: si WhatsApp corta el stream, se abre un socket nuevo
 // al instante sin avisos ni intentos visibles. El bot sigue conectado y listo.
-const REINTENTO_MS = 600
+// Si las caídas se repiten, la espera crece hasta 30s (red).
+const ESPERAS_RED_MS = [400, 800, 1500, 3000, 5000, 10000, 20000, 30000]
+// Si WhatsApp rechaza la sesión (401/403), casi siempre es un cruce de
+// conexiones por un reinicio. Se reintenta con la MISMA sesión guardada:
+// espera creciente hasta 5 minutos y nunca se rinde ni borra la sesión.
+const ESPERAS_RECHAZO_MS = [3000, 5000, 10000, 20000, 40000, 60000, 300000]
+let fallosRedPrincipal = 0
+let rechazosSesionPrincipal = 0
 
-function programarReconexion() {
+function programarReconexion(espera) {
   if (apagando) return
+  let retraso = espera
+  if (typeof retraso !== "number" || retraso < 0) {
+    retraso = ESPERAS_RED_MS[Math.min(fallosRedPrincipal, ESPERAS_RED_MS.length - 1)]
+    fallosRedPrincipal += 1
+  }
   clearTimeout(temporizadorReconexion)
   temporizadorReconexion = setTimeout(() => {
     if (apagando) return
@@ -71,7 +83,7 @@ function programarReconexion() {
       logError("BOT PRINCIPAL", error, "reconexión")
       programarReconexion()
     })
-  }, REINTENTO_MS)
+  }, retraso)
 }
 
 function limpiarCaches() {
@@ -159,6 +171,8 @@ async function iniciarPrincipal() {
     if (qr && !state.creds?.registered) await mostrarQrEnTerminal(qr)
     if (connection === "open") {
       clearTimeout(temporizadorReconexion)
+      fallosRedPrincipal = 0
+      rechazosSesionPrincipal = 0
       const propio = String(sock.user?.id || "").split(":")[0].split("@")[0]
       if (!yaAvisoConectado) {
         yaAvisoConectado = true
@@ -171,8 +185,20 @@ async function iniciarPrincipal() {
     if (connection !== "close") return
     const codigo = lastDisconnect?.error?.output?.statusCode
     const registrada = Boolean(state.creds?.registered)
-    if (registrada && (codigo === DisconnectReason.loggedOut || codigo === 401 || codigo === DisconnectReason.forbidden || codigo === 403)) {
-      logEvento("BOT PRINCIPAL", "sesión cerrada desde el teléfono: no se reconecta automáticamente", "error")
+    const rechazo =
+      codigo === DisconnectReason.loggedOut ||
+      codigo === 401 ||
+      codigo === DisconnectReason.forbidden ||
+      codigo === 403
+    if (registrada && rechazo) {
+      rechazosSesionPrincipal += 1
+      const espera = ESPERAS_RECHAZO_MS[Math.min(rechazosSesionPrincipal - 1, ESPERAS_RECHAZO_MS.length - 1)]
+      // Un 401 suelto casi siempre es un cruce de conexiones (reinicio de red
+      // o del servidor): se reintenta con la misma sesión. Nunca se rinde.
+      if (rechazosSesionPrincipal === 3) {
+        logEvento("BOT PRINCIPAL", "WhatsApp rechazó la sesión: se sigue intentando con la sesión guardada", "error")
+      }
+      programarReconexion(espera)
       return
     }
     // Cualquier otro cierre (500, 428, red, etc.): se reabre el socket en

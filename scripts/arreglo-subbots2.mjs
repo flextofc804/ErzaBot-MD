@@ -28,7 +28,7 @@ const cambios = [
         salirLimpio({ type: "loggedOut" }, "cerrada")
         return
       }`,
-    marca: `La sesión NO se borra: se cierra el worker`
+    marca: `// La sesión NO se borra: el maestro la conserva y vuelve a intentar`
   },
   {
     archivo: "lib/subbotManager.js",

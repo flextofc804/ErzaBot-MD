@@ -26,7 +26,7 @@ const cambios = [
     archivo: "subbot-worker.js",
     viejo: `      if (connection === "open") {\n        conexionAbierta = true\n        intentos = 0\n        fallosSesion = 0`,
     nuevo: `      if (connection === "open") {\n        conexionAbierta = true\n        intentos = 0\n        fallosSesion = 0\n        rechazosSesion = 0`,
-    marca: `        fallosSesion = 0\n        rechazosSesion = 0`
+    marca: `        fallosRed = 0\n        rechazosSesion = 0`
   },
   {
     archivo: "subbot-worker.js",
@@ -38,7 +38,7 @@ const cambios = [
     archivo: "subbot-worker.js",
     viejo: `      if (desvinculacion) {\n        logSubbot(\`+\${NUMERO}\`, "sesión cerrada desde el teléfono: se cierra sin reconectar")\n        try {\n          fs.rmSync(CARPETA_SESION, { recursive: true, force: true })\n        } catch {}\n        salirLimpio({ type: "loggedOut" }, "cerrada")\n        return\n      }`,
     nuevo: `      // Un 401 aislado no siempre es definitivo: a veces WhatsApp lo manda por\n      // un cruce de conexiones (el bot reinició o hay dos conexiones con la\n      // misma sesión). Antes se borraba la sesión al primer aviso. Ahora se\n      // reintenta conectar 2 veces sin borrar nada; si WhatsApp rechaza también\n      // esos intentos, ahí sí se cierra y se desvincula.\n      if (cierreReal) {\n        const rechazoDefinitivo = codigo === 403 || codigo === DisconnectReason.forbidden\n        rechazosSesion += 1\n        if (!rechazoDefinitivo && rechazosSesion <= 2) {\n          logSubbot(\`+\${NUMERO}\`, \`WhatsApp cerró la sesión (\${codigo}): se reintenta conectar (\${rechazosSesion}/2) sin borrar la sesión\`)\n          if (reconectando) return\n          reconectando = true\n          const espera = 4000 * rechazosSesion\n          setTimeout(() => {\n            reconectando = false\n            if (newSock !== sock) return\n            conectar(true).catch(() => {})\n          }, espera)\n          return\n        }\n        try {\n          fs.rmSync(CARPETA_SESION, { recursive: true, force: true })\n        } catch {}\n        salirLimpio({ type: "loggedOut" }, "cerrada")\n        return\n      }`,
-    marca: `se reintenta conectar (\${rechazosSesion}/2) sin borrar la sesión`
+    marca: `const esperasRechazo = [4000, 8000, 15000, 30000, 60000, 120000]`
   },
   {
     archivo: "subbot-worker.js",

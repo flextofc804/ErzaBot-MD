@@ -67,8 +67,7 @@ export default {
           lineas.push(`✦ ${indice + 1}. +${sub.numero} — ⏸ En pausa (encendé con ${ctx.prefix}prenderbot ${sub.numero} o borrá con ${ctx.prefix}delbot ${sub.numero})`)
           return
         }
-        const estado = sub.conectado ? "✅ Conectado" : "⏳ Reconectando"
-        lineas.push(`✦ ${indice + 1}. +${sub.numero} — ${estado} (${duracion(sub.segundos)})`)
+        lineas.push(sub.conectado ? `✦ ${indice + 1}. +${sub.numero} — ✅ Conectado (${duracion(sub.segundos)})` : `✦ ${indice + 1}. +${sub.numero} — ⏳ Conectando…`)
         // El código NUNCA se muestra acá: cualquiera que escriba .bots lo
         // vería y podría robar la vinculación del sub-bot con otro celular.
         if (!sub.conectado && sub.codigo) {
