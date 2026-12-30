@@ -172,7 +172,7 @@ function responder(res, status, obj, cookieToken) {
     "Cache-Control": "no-store"
   }
   if (cookieToken && /^[a-f0-9]{64}$/.test(String(cookieToken))) {
-    headers["Set-Cookie"] = `erza_acct=${cookieToken}; HttpOnly; Secure; SameSite=None; Path=/; Max-Age=${30 * 86400}`
+    headers["Set-Cookie"] = `juvia_acct=${cookieToken}; HttpOnly; Secure; SameSite=None; Path=/; Max-Age=${30 * 86400}`
   }
   res.writeHead(status, headers)
   res.end(body)
@@ -238,7 +238,7 @@ function estadoEnVivo(numero) {
 
 function leerCookieToken(req) {
   const cookie = String(req.headers && req.headers.cookie || "")
-  const m = cookie.match(/(?:^|;\s*)erza_acct=([a-f0-9]{64})(?:;|$)/)
+  const m = cookie.match(/(?:^|;\s*)juvia_acct=([a-f0-9]{64})(?:;|$)/)
   return m ? m[1] : ""
 }
 

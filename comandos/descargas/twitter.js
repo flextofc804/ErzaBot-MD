@@ -52,7 +52,7 @@ export default {
           const exec = promisify(execFile)
           const binary = await ensureYtDlp()
           if (binary) {
-            const salida = path.join(process.cwd(), `erzabot_x_${Date.now()}.mp4`)
+            const salida = path.join(process.cwd(), `juviabot_x_${Date.now()}.mp4`)
             await exec(binary, ["--no-playlist", "-o", salida, urlOriginal], { timeout: 60000 })
             if (fs.existsSync(salida) && fs.statSync(salida).size > 10000) archivo = salida
           }

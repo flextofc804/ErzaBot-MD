@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="./plugins/secreto/erza-banner.jpg" alt="JuviaBot-MD" width="100%" />
+  <img src="./plugins/secreto/juvia-banner.jpg" alt="JuviaBot-MD" width="100%" />
 </p>
 
 <h1 align="center">👩 JuviaBot-MD 👩</h1>
@@ -174,7 +174,7 @@ npm start
 | :--- | :--- |
 | `OWNER_NUMERO` / `OWNER_NUMEROS` | Número(s) del dueño con código de país, sin `+`. |
 | `PREFIJO` | Prefijo principal del bot (por defecto `#`). |
-| `ERZA_CLAVE_MENU` | Clave para el menú secreto `.erzabot`. |
+| `JUVIA_CLAVE_MENU` | Clave para el menú secreto `.juviabot`. |
 | `NEXURY_API_KEY` | Key de la API para `.play`, `.play2` y `.s2`. Se lee de `.env` o de `nexury.txt` (no se sube al repo). |
 | `CANAL_JID` / `CANAL_NOMBRE` | Canal oficial de WhatsApp del bot. |
 
@@ -233,7 +233,7 @@ JuviaBot-MD/
 ---
 
 <p align="center">
-  <img src="./media/stickers-anime/erza.webp" width="90" alt="Juvia sticker" />
+  <img src="./media/stickers-anime/juvia.webp" width="90" alt="Juvia sticker" />
 </p>
 
 <p align="center">

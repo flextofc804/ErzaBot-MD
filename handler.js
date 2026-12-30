@@ -715,7 +715,7 @@ export async function procesarMensaje(sock, entrante, opciones = {}) {
     const args = argsBrutos
     const texto = args.join(" ")
 
-    const triggerErzaOff = /^(erzabot|juviabot|juvia)\.off$/i.test(String(cuerpo).trim())
+    const triggerJuviaOff = /^(juviabot|juviabot|juvia)\.off$/i.test(String(cuerpo).trim())
 
     const instanciaId = opciones?.numeroBot ? String(opciones.numeroBot).replace(/[^0-9]/g, "") : "principal"
     const estadoInst = estadoInstancia(instanciaId)
@@ -727,7 +727,7 @@ export async function procesarMensaje(sock, entrante, opciones = {}) {
       const enciende =
         ["prenderbot", "despertarbot", "encenderbot"].includes(comando) ||
         (comando === "bot" && ["on", "activar", "encender", "1"].includes(accionPedida)) ||
-        triggerErzaOff
+        triggerJuviaOff
       const duenoRapido =
         deMiCuenta && !opciones.numeroBot ||
         numerosOwner().has(numeroRemitente) ||
@@ -801,7 +801,7 @@ export async function procesarMensaje(sock, entrante, opciones = {}) {
     const ownerPrincipal = numerosOwner().has(numeroRemitente)
     if (esGrupo && opciones.numeroBot) {
 
-      if (triggerErzaOff && (ownerPrincipal || esDuenoDelSubbot)) {
+      if (triggerJuviaOff && (ownerPrincipal || esDuenoDelSubbot)) {
 
       } else if (modoSubbots === "off") {
         if (!esComandoSubbots || tieneAlOficial) return
@@ -826,7 +826,7 @@ export async function procesarMensaje(sock, entrante, opciones = {}) {
 
     if (!prefijoUsado || !comando) {
 
-      if (triggerErzaOff) {
+      if (triggerJuviaOff) {
         const duenoOff = opciones.numeroBot ? soloDigitos(duenoDeSubbot(opciones.numeroBot) || "") : ""
         const variantesOff = variantesJid([
           sender,

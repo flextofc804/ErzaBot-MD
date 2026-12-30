@@ -1089,7 +1089,7 @@ async function descargarVideoLocalInterno(consulta, opciones = {}) {
   fs.mkdirSync(YT_TMP_DIR, { recursive: true })
   const videoId = extractVideoId(String(consulta || "")) || opciones?.videoId || null
   const url = urlLocalDe(consulta, videoId)
-  const prefijo = `erza_${Date.now().toString(36)}_`
+  const prefijo = `juvia_${Date.now().toString(36)}_`
   const destino = path.join(YT_TMP_DIR, `${prefijo}.%(ext)s`)
   limpiarViejosYtTmp()
   limpiarYtTmp(null)
@@ -2532,7 +2532,7 @@ async function descargarZetaDirecto(directo, config, claves) {
   }
   if (config.bypass) headers["x-vercel-protection-bypass"] = config.bypass
   for (let intento = 1; intento <= 3; intento++) {
-    const archivoTemporal = path.join(root, `erza_zeta_directo_${Date.now().toString(36)}.part`)
+    const archivoTemporal = path.join(root, `juvia_zeta_directo_${Date.now().toString(36)}.part`)
     try {
       await descargarArchivo(directo, archivoTemporal, { headers, timeout: 600000, minimo: 1 })
       const buffer = fs.readFileSync(archivoTemporal)
@@ -2656,7 +2656,7 @@ export async function descargarYoutubeLocal(consulta, tipo = "video", opciones =
   const esAudio = tipo === "audio"
   fs.mkdirSync(YT_TMP_DIR, { recursive: true })
   limpiarViejosYtTmp()
-  const prefijo = `erza_rapido_${tipo}_${Date.now().toString(36)}`
+  const prefijo = `juvia_rapido_${tipo}_${Date.now().toString(36)}`
   const salida = path.join(YT_TMP_DIR, `${prefijo}.%(ext)s`)
   const formatos = esAudio
     ? ["ba[abr<=128][ext=m4a]/ba[ext=m4a]/ba/b", "ba[ext=m4a]/ba/b"]

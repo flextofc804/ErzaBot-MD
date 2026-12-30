@@ -15,7 +15,7 @@ function ensureTemp() {
 }
 function tempFile(ext) {
   ensureTemp()
-  return path.join(TEMP_DIR, `erzabot_${Date.now()}_${Math.random().toString(36).slice(2)}${ext}`)
+  return path.join(TEMP_DIR, `juviabot_${Date.now()}_${Math.random().toString(36).slice(2)}${ext}`)
 }
 function removeFile(filePath) {
   try { if (filePath) fs.unlinkSync(filePath) } catch {}
@@ -75,7 +75,7 @@ function buildDesign(meta, tipo) {
     `𝐏𝐮𝐛𝐥𝐢𝐜𝐚𝐝𝐨: ${meta.publishDate || ""}`,
     `𝐃𝐞𝐬𝐜𝐫𝐢𝐩𝐜𝐢𝐨𝐧: ${String(meta.description || "").slice(0, 220)}`,
     "┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈",
-    "( :̲̅:̲̅:[̲̅:★:]̲̅:̲̅:̲̅:̲̅ ) 𝐄𝐫𝐳𝐚𝐁𝐨𝐭-𝐌𝐃/𝐎𝐅𝐂"
+    "( :̲̅:̲̅:[̲̅:★:]̲̅:̲̅:̲̅:̲̅ ) 𝐉𝐮𝐯𝐢𝐚𝐁𝐨𝐭-𝐌𝐃/𝐎𝐅𝐂"
   ].join("\n")
 }
 
@@ -300,7 +300,7 @@ export default {
         {
           document: { url: archivo },
           mimetype: esAudio ? "audio/mpeg" : "video/mp4",
-          fileName: esAudio ? "erzabot_audio.mp3" : "erzabot_video.mp4",
+          fileName: esAudio ? "juviabot_audio.mp3" : "juviabot_video.mp4",
           caption: design
         },
         { quoted: msg.mensaje || undefined }
@@ -316,7 +316,7 @@ export default {
       } else if (sizeFinal > 50 * 1024 * 1024) {
         await sock.sendMessage(
           msg.chat,
-          { document: { url: archivo }, mimetype: "video/mp4", fileName: "erzabot_video.mp4" },
+          { document: { url: archivo }, mimetype: "video/mp4", fileName: "juviabot_video.mp4" },
           { quoted: msg.mensaje || undefined }
         )
       } else {
@@ -329,7 +329,7 @@ export default {
         } catch {
           await sock.sendMessage(
             msg.chat,
-            { document: { url: archivo }, mimetype: "video/mp4", fileName: "erzabot_video.mp4" },
+            { document: { url: archivo }, mimetype: "video/mp4", fileName: "juviabot_video.mp4" },
             { quoted: msg.mensaje || undefined }
           )
         }

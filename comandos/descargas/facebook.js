@@ -238,7 +238,7 @@ async function buscarAudioUrlFacebook(url) {
 }
 
 async function convertirAMp3(inputPath) {
-  const salida = path.join(process.cwd(), `erzabot_fb_audio_${Date.now()}.mp3`)
+  const salida = path.join(process.cwd(), `juviabot_fb_audio_${Date.now()}.mp3`)
   try {
     await execFileAsync("ffmpeg", ["-y", "-i", inputPath, "-vn", "-c:a", "libmp3lame", "-b:a", "128k", salida], { timeout: TIEMPO_PROVEEDOR_MS, maxBuffer: 10 * 1024 * 1024 })
     if (fs.existsSync(salida) && fs.statSync(salida).size > 1000) return salida
@@ -250,7 +250,7 @@ async function convertirAMp3(inputPath) {
 }
 
 async function extraerAudioDeVideo(videoPath) {
-  const salida = path.join(process.cwd(), `erzabot_fb_audio_${Date.now()}.mp3`)
+  const salida = path.join(process.cwd(), `juviabot_fb_audio_${Date.now()}.mp3`)
   try {
     await execFileAsync("ffmpeg", ["-y", "-i", videoPath, "-vn", "-c:a", "libmp3lame", "-b:a", "128k", salida], { timeout: TIEMPO_PROVEEDOR_MS, maxBuffer: 10 * 1024 * 1024 })
     if (fs.existsSync(salida) && fs.statSync(salida).size > 1000) return salida
@@ -267,7 +267,7 @@ async function obtenerAudioFacebook(urlFinal, archivoVideo) {
   let audioFile = null
   if (audioUrl) {
     try {
-      const tmpIn = path.join(process.cwd(), `erzabot_fb_audio_${Date.now()}.m4a`)
+      const tmpIn = path.join(process.cwd(), `juviabot_fb_audio_${Date.now()}.m4a`)
       const r = await fetch(audioUrl, { redirect: "follow", signal: AbortSignal.timeout(TIEMPO_PROVEEDOR_MS), headers: { "User-Agent": UA_NAVEGADOR, "Referer": "https://www.facebook.com/" } })
       if (r.ok) {
         const buf = Buffer.from(await r.arrayBuffer())
@@ -299,7 +299,7 @@ async function descargarConYtDlp(url) {
   const { ensureYtDlp } = await import("../../youtube.js")
   const binary = await ensureYtDlp()
   if (!binary) throw new Error("yt-dlp no disponible")
-  const salida = path.join(process.cwd(), `erzabot_fb_${Date.now()}.mp4`)
+  const salida = path.join(process.cwd(), `juviabot_fb_${Date.now()}.mp4`)
   const argsBase = ["--no-playlist", "-o", salida, url]
   for (const extra of [["--js-runtimes", "deno"], []]) {
     try {
@@ -365,7 +365,7 @@ async function scrapingFacebook(url) {
   if (/html|json/i.test(ct)) throw new Error("scraping devolvió HTML/JSON")
   const buf = Buffer.from(await r.arrayBuffer())
   if (buf.length < 10000) throw new Error("scraping archivo vacío")
-  const salida = path.join(process.cwd(), `erzabot_fb_scrap_${Date.now()}.mp4`)
+  const salida = path.join(process.cwd(), `juviabot_fb_scrap_${Date.now()}.mp4`)
   fs.writeFileSync(salida, buf)
   return salida
 }
@@ -617,7 +617,7 @@ export default {
       })
 
       if (peso > LIMITE_VIDEO) {
-        await sock.sendMessage(m.chat, { document: { url: archivo }, mimetype: "video/mp4", fileName: "erzabot_facebook.mp4", caption }, { quoted: m.mensaje || undefined })
+        await sock.sendMessage(m.chat, { document: { url: archivo }, mimetype: "video/mp4", fileName: "juviabot_facebook.mp4", caption }, { quoted: m.mensaje || undefined })
       } else {
         await sock.sendMessage(m.chat, { video: fs.readFileSync(archivo), mimetype: "video/mp4", caption }, { quoted: m.mensaje || undefined })
       }

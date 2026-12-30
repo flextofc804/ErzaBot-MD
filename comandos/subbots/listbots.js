@@ -62,10 +62,10 @@ export default {
   async execute(sock, m, args, ctx) {
     if (!ctx.subbotManager) {
       await enviar(sock, m, [
-        "┌─💙 𝗘𝗥𝗭𝗔𝗕𝗢𝗧-𝗠𝗗",
+        "┌─💙 𝗝𝗨𝗩𝗜𝗔𝗕𝗢𝗧-𝗠𝗗",
         "├ 🤖 𝗦𝗨𝗕-𝗕𝗢𝗧𝗦 𝗔𝗖𝗧𝗜𝗩𝗢𝗦",
         "├ ✦ El gestor de sub-bots no está disponible",
-        "└─⬇️ 𝗘𝗥𝗭𝗔𝗕𝗢𝗧-𝗠𝗗"
+        "└─⬇️ 𝗝𝗨𝗩𝗜𝗔𝗕𝗢𝗧-𝗠𝗗"
       ].join("\n"))
       return
     }
@@ -84,7 +84,7 @@ export default {
 
 
     const lineas = []
-    lineas.push("┌─💙 𝗘𝗥𝗭𝗔𝗕𝗢𝗧-𝗠𝗗")
+    lineas.push("┌─💙 𝗝𝗨𝗩𝗜𝗔𝗕𝗢𝗧-𝗠𝗗")
     lineas.push("├ 🤖 𝗦𝗨𝗕-𝗕𝗢𝗧𝗦 𝗔𝗖𝗧𝗜𝗩𝗢𝗦")
     lineas.push(`├ ✦ Bot principal: +${numeroP} — ${textoEstado(principal, ctx.prefix)}${principal.conectado ? ` (${duracion(principal.segundos)})` : ""}`)
     lineas.push("├")
@@ -107,7 +107,7 @@ export default {
     }
     lineas.push("├")
     lineas.push(`├ ✦ Borrar: ${ctx.prefix}delbot <número>`)
-    lineas.push("└─⬇️ 𝗘𝗥𝗭𝗔𝗕𝗢𝗧-𝗠𝗗")
+    lineas.push("└─⬇️ 𝗝𝗨𝗩𝗜𝗔𝗕𝗢𝗧-𝗠𝗗")
     await enviar(sock, m, lineas.join("\n"))
   }
 }

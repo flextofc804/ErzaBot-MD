@@ -56,7 +56,7 @@ function enlaceLimpio(url) {
 function captionIg(info, url) {
   const d = info || {}
   const lineas = []
-  lineas.push("┌─💙 𝗘𝗥𝗭𝗔𝗕𝗢𝗧-𝗠𝗗")
+  lineas.push("┌─💙 𝗝𝗨𝗩𝗜𝗔𝗕𝗢𝗧-𝗠𝗗")
   lineas.push("├ 📸 𝗥𝗘𝗘𝗟 𝗛𝗗")
   const autor = d.autor ? `@${d.autor}` : ""
   const fecha = fmtFecha(d.fecha)
@@ -75,7 +75,7 @@ function captionIg(info, url) {
   if (d.audio) lineas.push(`├ 🎵 ${d.audio}`)
   const desc = String(d.descripcion || d.titulo || "").trim()
   if (desc) lineas.push(`├ ✦ ${desc}`)
-  lineas.push("└─⬇️ 𝗘𝗥𝗭𝗔𝗕𝗢𝗧-𝗠𝗗")
+  lineas.push("└─⬇️ 𝗝𝗨𝗩𝗜𝗔𝗕𝗢𝗧-𝗠𝗗")
   return lineas.join("\n")
 }
 

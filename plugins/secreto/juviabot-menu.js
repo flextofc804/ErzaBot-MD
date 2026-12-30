@@ -1,8 +1,8 @@
 // ============================================================
 // JuviaBot - MENÚ SECRETO DE PRUEBAS (solo owner)
-// Comando: .erzabot  (NO aparece en .menu ni en .help)
+// Comando: .juviabot  (NO aparece en .menu ni en .help)
 // Flow interactivo de WhatsApp (interactiveMessage + native flow)
-// Tema Erza: rojo #E53935 + edición navideña ❄️
+// Tema Juvia: rojo #E53935 + edición navideña ❄️
 //
 // Diseño compacto:
 //   • cabecera corta (una sola caja)
@@ -17,12 +17,12 @@ import fs from "fs"
 import path from "path"
 import { fileURLToPath } from "url"
 import { menuOrder, menuAliases, menuCategories } from "../../menus.js"
-import { ERZA_CLAVE_MENU } from "../../config.js"
+import { JUVIA_CLAVE_MENU } from "../../config.js"
 
 const DIR = path.dirname(fileURLToPath(import.meta.url))
-const BANNER_LOCAL = path.join(DIR, "erza-banner.jpg")
-// Pegá acá el link de tu foto de Erza 16:9 (si lo dejas vacío usa la imagen local de arriba)
-const BANNER_URL = "" // ej: "https://i.ibb.co/xxxx/erza.jpg"
+const BANNER_LOCAL = path.join(DIR, "juvia-banner.jpg")
+// Pegá acá el link de tu foto de Juvia 16:9 (si lo dejas vacío usa la imagen local de arriba)
+const BANNER_URL = "" // ej: "https://i.ibb.co/xxxx/juvia.jpg"
 // Botón de URL opcional dentro del Flow (dejá vacío para no mostrarlo)
 const URL_EXTRA = ""
 
@@ -32,7 +32,7 @@ const ROJO = "🔴"
 
 // ============================================================
 // TEMA NAVIDEÑO: símbolos, adornos y letras de otro tipo
-// (versalitas ᴀʙᴄ, script 𝓔𝓻𝔃𝓪, fullwidth, etc.)
+// (versalitas ᴀʙᴄ, script 𝓙𝓾𝓿𝓲𝓪, fullwidth, etc.)
 // ============================================================
 const ARBOL = "🎄"
 const COPO = "❄️"
@@ -60,12 +60,12 @@ const SEC_PIE = "╰────────────────────
 // renderiza un Flow publicado en una cuenta WhatsApp Business (WABA):
 // un número MD normal no puede bajar esa pantalla por sí solo.
 // Si tenés un Flow propio, poné su ID acá (modo published):
-//   const ERZA_FLOW_ID = "1307913409923914"
+//   const JUVIA_FLOW_ID = "1307913409923914"
 // Vacío = payload comunitario de prueba (flow_id 1, mode draft) para
 // TESTEAR si tu cliente de WhatsApp lo renderiza igual.
 // ============================================================
-const ERZA_FLOW_URL = ""
-const ERZA_FLOW_ID = ""
+const JUVIA_FLOW_URL = ""
+const JUVIA_FLOW_ID = ""
 
 // Pestañas del Flow (cada una abre una tarjeta aparte con sus comandos)
 const TABS = [
@@ -193,8 +193,8 @@ function textoMenu() {
   )
   L.push(SEC_PIE)
   L.push(tituloSeccion(`${PIEZO} Aᴛᴀᴊᴏs`))
-  L.push(`┃ ▸ *.erzabot <categoría>*`)
-  L.push(`┃ ▸ *.erzabot flow* ${COPO} ᴘᴀɴᴛᴀʟʟᴀ ᴄᴏᴍᴘʟᴇᴛᴀ`)
+  L.push(`┃ ▸ *.juviabot <categoría>*`)
+  L.push(`┃ ▸ *.juviabot flow* ${COPO} ᴘᴀɴᴛᴀʟʟᴀ ᴄᴏᴍᴘʟᴇᴛᴀ`)
   L.push(`┃ ▸ *+N* ${DESTELLO} ᴀʟɪᴀs ᴇxᴛʀᴀs ᴅᴇʟ ᴄᴏᴍᴀɴᴅᴏ`)
   L.push(SEC_PIE)
   L.push(`${ARBOL} *${FELIZ}* ${ARBOL}`)
@@ -212,8 +212,8 @@ function textoCategoria(key) {
   L.push(...lineasCategoria(key))
   L.push(SEC_PIE)
   L.push(tituloSeccion(`${PIEZO} Aᴛᴀᴊᴏs`))
-  L.push(`┃ ▸ *.erzabot* ${DESTELLO} ᴠᴏʟᴠᴇʀ ᴀʟ ɪɴɪᴄɪᴏ`)
-  L.push(`┃ ▸ *.erzabot flow* ${COPO} ᴘᴀɴᴛᴀʟʟᴀ ᴄᴏᴍᴘʟᴇᴛᴀ`)
+  L.push(`┃ ▸ *.juviabot* ${DESTELLO} ᴠᴏʟᴠᴇʀ ᴀʟ ɪɴɪᴄɪᴏ`)
+  L.push(`┃ ▸ *.juviabot flow* ${COPO} ᴘᴀɴᴛᴀʟʟᴀ ᴄᴏᴍᴘʟᴇᴛᴀ`)
   L.push(SEC_PIE)
   L.push(`${ARBOL} *${FELIZ}* ${ARBOL}`)
   return L.join("\n")
@@ -230,7 +230,7 @@ const DESTACADAS = TABS.map((t) => t.key)
 function filaCategoria(key) {
   const cat = menuCategories[key]
   return {
-    id: `.erzabot ${key}`,
+    id: `.juviabot ${key}`,
     title: `${cat.emoji} ${tituloCorto(cat.title)}`,
     description: `${contarCategoria(key)} ᴄᴏᴍᴀɴᴅᴏs`
   }
@@ -248,7 +248,7 @@ function seccionesCategorias() {
 // Selector de acciones rápidas (comandos sueltos que se ejecutan al tocar)
 function seccionesAcciones() {
   const rows = ACCIONES.map((accion) => ({ id: accion.id, title: accion.display_text }))
-  rows.push({ id: ".erzabot flow", title: `${ESTRELLA} Pʀᴏʙᴀʀ Fʟᴏᴡ 🧪`, description: "ᴘᴀɴᴛᴀʟʟᴀ ᴄᴏᴍᴘʟᴇᴛᴀ" })
+  rows.push({ id: ".juviabot flow", title: `${ESTRELLA} Pʀᴏʙᴀʀ Fʟᴏᴡ 🧪`, description: "ᴘᴀɴᴛᴀʟʟᴀ ᴄᴏᴍᴘʟᴇᴛᴀ" })
   return [{ title: `${PIEZO} Aᴄᴄɪᴏɴᴇs`, rows }]
 }
 
@@ -294,7 +294,7 @@ function datosGalaxy(key) {
     activos: [".code", ".setprefix", ".bot", ".play"],
     categoria_actual: cat ? `${cat.emoji} ${cat.title}` : "",
     pestañas: menuOrder.map((k) => ({
-      id: `.erzabot ${k}`,
+      id: `.juviabot ${k}`,
       label: `${DECOR[menuOrder.indexOf(k) % DECOR.length]} ${menuCategories[k].emoji} ${menuCategories[k].title}`
     })),
     categorías: menuOrder.map((k) => ({
@@ -311,22 +311,22 @@ function datosGalaxy(key) {
 
 function botonesGalaxy(key) {
   const galaxy = {
-    mode: ERZA_FLOW_ID ? "published" : "draft",
+    mode: JUVIA_FLOW_ID ? "published" : "draft",
     flow_message_version: "3",
-    flow_token: `erza-test-${Date.now()}`,
-    flow_id: ERZA_FLOW_ID || "1",
+    flow_token: `juvia-test-${Date.now()}`,
+    flow_id: JUVIA_FLOW_ID || "1",
     flow_cta: `${ARBOL} Aʙʀɪʀ ᴍᴇɴᴜ́ ᴊᴜᴠɪᴀʙᴏᴛ ${COPO}`,
     flow_action: "navigate",
     flow_action_payload: {
-      screen: key && menuCategories[key] ? `ERZA_${String(key).toUpperCase()}` : "ERZA_MENU",
+      screen: key && menuCategories[key] ? `JUVIA_${String(key).toUpperCase()}` : "JUVIA_MENU",
       data: datosGalaxy(key)
     }
   }
-  if (ERZA_FLOW_URL && /^https?:\/\//i.test(ERZA_FLOW_URL)) galaxy.flow_url = ERZA_FLOW_URL
+  if (JUVIA_FLOW_URL && /^https?:\/\//i.test(JUVIA_FLOW_URL)) galaxy.flow_url = JUVIA_FLOW_URL
   return [
     { name: "galaxy_message", buttonParamsJson: JSON.stringify(galaxy) },
     ...ACCIONES.map((a) => ({ name: "quick_reply", buttonParamsJson: JSON.stringify(a) })),
-    { name: "quick_reply", buttonParamsJson: JSON.stringify({ id: ".erzabot", display_text: `${ARBOL} ← Vᴏʟᴠᴇʀ ᴀʟ ɪɴɪᴄɪᴏ` }) }
+    { name: "quick_reply", buttonParamsJson: JSON.stringify({ id: ".juviabot", display_text: `${ARBOL} ← Vᴏʟᴠᴇʀ ᴀʟ ɪɴɪᴄɪᴏ` }) }
   ]
 }
 async function mandarFlowGalaxy(ctx, key) {
@@ -419,7 +419,7 @@ function botonesCategoria(key) {
         sections: seccionesComandos(key)
       })
     },
-    { name: "quick_reply", buttonParamsJson: JSON.stringify({ id: ".erzabot", display_text: VOLVER }) }
+    { name: "quick_reply", buttonParamsJson: JSON.stringify({ id: ".juviabot", display_text: VOLVER }) }
   ]
 }
 
@@ -476,9 +476,9 @@ async function mandarFlow(ctx, texto, botones) {
 // mensajes del dueño como @lid SIN el numero real (en chat privado no
 // siempre es resolvible) y el gate general no lo reconoce. Cuando el
 // owner pasa el gate una vez (o empareja con la clave de config.js) se
-// guardan sus numeros/lids en plugins/secreto/erzabot-owners.json
+// guardan sus numeros/lids en plugins/secreto/juviabot-owners.json
 // ============================================================
-const ARCHIVO_OWNERS = path.join(DIR, "erzabot-owners.json")
+const ARCHIVO_OWNERS = path.join(DIR, "juviabot-owners.json")
 
 function leerOwners() {
   try {
@@ -506,7 +506,7 @@ function clavesOwnerDeCtx(ctx) {
   return claves
 }
 
-function esOwnerErza(ctx) {
+function esOwnerJuvia(ctx) {
   if (ctx.isOwner) {
     // aprendido: guardar todas las claves de esta sesión del owner
     const actuales = leerOwners()
@@ -526,14 +526,14 @@ function esOwnerErza(ctx) {
 }
 
 export default {
-  comandos: ["erzabot"],
-  ayuda: "erzabot - menú secreto de pruebas (solo owner)",
+  comandos: ["juviabot"],
+  ayuda: "juviabot - menú secreto de pruebas (solo owner)",
   secreto: true,
   ejecutar: async (ctx) => {
     // SEGURIDAD: solo el owner (con emparejamiento de emergencia por clave)
-    if (!esOwnerErza(ctx)) {
+    if (!esOwnerJuvia(ctx)) {
       const clave = String(ctx.text || "").trim()
-      const claveOk = clave && ERZA_CLAVE_MENU && clave === ERZA_CLAVE_MENU
+      const claveOk = clave && JUVIA_CLAVE_MENU && clave === JUVIA_CLAVE_MENU
       if (!claveOk) {
         await ctx.reply("*Este menú es privado* 🔒")
         return

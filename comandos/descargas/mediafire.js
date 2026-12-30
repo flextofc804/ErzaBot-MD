@@ -7,7 +7,7 @@ function panelGrande(nombre, tamano, link) {
   const num = Number(tamano || 0)
   const tamanoTxt = num > 0 ? `${(num / (1024 * 1024 * 1024)).toFixed(2)} GB` : "más de 2 GB"
   return [
-    "┌─💙 𝗘𝗥𝗭𝗔𝗕𝗢𝗧-𝗠𝗗",
+    "┌─💙 𝗝𝗨𝗩𝗜𝗔𝗕𝗢𝗧-𝗠𝗗",
     "├ 📁 𝗠𝗘𝗗𝗜𝗔𝗙𝗜𝗥𝗘",
     `├ ✦ Archivo: ${nombre}`,
     `├ ✦ Tamaño: ${tamanoTxt}`,
@@ -15,7 +15,7 @@ function panelGrande(nombre, tamano, link) {
     "├ ⚠️ Es muy grande para enviarlo por WhatsApp (máximo 2 GB)",
     "├ ✦ Descárgalo desde aquí:",
     `├ ${link}`,
-    "└─⬇️ 𝗘𝗥𝗭𝗔𝗕𝗢𝗧-𝗠𝗗"
+    "└─⬇️ 𝗝𝗨𝗩𝗜𝗔𝗕𝗢𝗧-𝗠𝗗"
   ].join("\n")
 }
 

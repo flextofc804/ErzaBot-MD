@@ -14,7 +14,7 @@ export default {
     const reply = (texto, extra) => m.reply(texto, extra)
 
     const texto = [
-      "⋆｡°✩ 𝐄𝐫𝐳𝐚𝐁𝐨𝐭-𝐌𝐃 ✩°｡⋆ 💙",
+      "⋆｡°✩ 𝐉𝐮𝐯𝐢𝐚𝐁𝐨𝐭-𝐌𝐃 ✩°｡⋆ 💙",
       "╭─「 💙 𝐆𝐑𝐔𝐏𝐎𝐒 𝐎𝐅𝐈𝐂𝐈𝐀𝐋𝐄𝐒 🩵 」",
       "",
       "¡Hola! 👋 ¿Todavía no estás",

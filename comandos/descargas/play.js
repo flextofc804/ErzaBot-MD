@@ -213,7 +213,7 @@ async function bajarYEnviar(sock, m, consulta) {
     if (fs.statSync(archivoLocal).size > LIMITE_MEDIA) {
       await sock.sendMessage(
         m.chat,
-        { document: { url: archivoLocal }, mimetype, fileName: `erzabot_audio${path.extname(archivoLocal) || ".mp3"}` },
+        { document: { url: archivoLocal }, mimetype, fileName: `juviabot_audio${path.extname(archivoLocal) || ".mp3"}` },
         { quoted: m.mensaje || undefined }
       )
     } else {
@@ -226,7 +226,7 @@ async function bajarYEnviar(sock, m, consulta) {
     m.reaccionar(["✅", "🎶"]).catch(() => {})
   } catch (error) {
     console.log(`[PLAY] fallo: ${String(error?.message || error).slice(0, 160)}`)
-    await m.reply("> ⋆｡°✩ 𝐄𝐫𝐳𝐚𝐁𝐨𝐭-𝐌𝐃 ✩°｡⋆ 💙\n> ╭─「 ❌ 𝐄𝐑𝐑𝐎𝐑 𝐄𝐍 𝐋𝐀 𝐃𝐄𝐒𝐂𝐀𝐑𝐆𝐀 」\n\n> No se pudo descargar 🩵\n> Probá de nuevo en un rato ✨")
+    await m.reply("> ⋆｡°✩ 𝐉𝐮𝐯𝐢𝐚𝐁𝐨𝐭-𝐌𝐃 ✩°｡⋆ 💙\n> ╭─「 ❌ 𝐄𝐑𝐑𝐎𝐑 𝐄𝐍 𝐋𝐀 𝐃𝐄𝐒𝐂𝐀𝐑𝐆𝐀 」\n\n> No se pudo descargar 🩵\n> Probá de nuevo en un rato ✨")
   } finally {
     if (archivoLocal) removeFile(archivoLocal)
     if (archivoCrudo && archivoCrudo !== archivoLocal) removeFile(archivoCrudo)

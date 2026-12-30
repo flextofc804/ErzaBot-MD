@@ -13,7 +13,7 @@ import { seguirHasta } from "../../lib/tarea-larga.js"
 // .video, .mp4, .ytmp4. Usa solo la API ZETA-CORE: sin respaldos, sin
 // scraping y sin otras APIs.
 
-// Nombre del documento con el titulo real del video (en vez de "erzabot_video.mp4").
+// Nombre del documento con el titulo real del video (en vez de "juviabot_video.mp4").
 // Se sacan los caracteres que Windows/WhatsApp no aceptan en nombres de archivo.
 function nombreDeArchivo(meta, porDefecto) {
   const crudo = String(meta?.titulo || meta?.title || "").replace(/\s+/g, " ").trim()
@@ -351,10 +351,10 @@ function duracionTexto(seg) {
 // Mensaje de progreso para peliculas (video largo), estilo JuviaBot-MD azul.
 function panelProgreso() {
   return [
-    "┌─💙 𝗘𝗥𝗭𝗔𝗕𝗢𝗧-𝗠𝗗",
+    "┌─💙 𝗝𝗨𝗩𝗜𝗔𝗕𝗢𝗧-𝗠𝗗",
     "├ 🫧 Descargando película...",
     "├ ⏳ Esto puede tardar unos minutos 💙",
-    "└─🎬 𝗘𝗥𝗭𝗔𝗕𝗢𝗧-𝗠𝗗"
+    "└─🎬 𝗝𝗨𝗩𝗜𝗔𝗕𝗢𝗧-𝗠𝗗"
   ].join("\n")
 }
 
@@ -364,7 +364,7 @@ function panelNoCompatible(meta, tamanoMB) {
   const dur = duracionTexto(meta?.duracion)
   const link = meta?.link || (meta?.videoId ? `https://www.youtube.com/watch?v=${meta.videoId}` : "")
   return [
-    "┌─💙 𝗘𝗥𝗭𝗔𝗕𝗢𝗧-𝗠𝗗",
+    "┌─💙 𝗝𝗨𝗩𝗜𝗔𝗕𝗢𝗧-𝗠𝗗",
     "├ 🎬 𝗩𝗜𝗗𝗘𝗢 𝗡𝗢 𝗘𝗡𝗩𝗜𝗔𝗕𝗟𝗘",
     `├ ✦ Título: ${meta?.titulo || "video de YouTube"}`,
     `├ ✦ Duración: ${dur || "desconocida"}`,
@@ -374,7 +374,7 @@ function panelNoCompatible(meta, tamanoMB) {
     "├ no es compatible con WhatsApp",
     "├ ✦ Míralo desde aquí:",
     `├ ${link}`,
-    "└─⬇️ 𝗘𝗥𝗭𝗔𝗕𝗢𝗧-𝗠𝗗"
+    "└─⬇️ 𝗝𝗨𝗩𝗜𝗔𝗕𝗢𝗧-𝗠𝗗"
   ].join("\n")
 }
 
@@ -383,7 +383,7 @@ function panelPesado(meta) {
   const dur = duracionTexto(meta?.duracion)
   const link = meta?.link || (meta?.videoId ? `https://www.youtube.com/watch?v=${meta.videoId}` : "")
   return [
-    "┌─💙 𝗘𝗥𝗭𝗔𝗕𝗢𝗧-𝗠𝗗",
+    "┌─💙 𝗝𝗨𝗩𝗜𝗔𝗕𝗢𝗧-𝗠𝗗",
     "├ 🎬 𝗩𝗜𝗗𝗘𝗢 𝗠𝗨𝗬 𝗣𝗘𝗦𝗔𝗗𝗢",
     `├ ✦ Título: ${meta?.titulo || "video de YouTube"}`,
     `├ ✦ Duración: ${dur || "desconocida"}`,
@@ -392,7 +392,7 @@ function panelPesado(meta) {
     "├ ⚠️ Es muy grande para enviarlo por WhatsApp",
     "├ ✦ Míralo desde aquí:",
     `├ ${link}`,
-    "└─⬇️ 𝗘𝗥𝗭𝗔𝗕𝗢𝗧-𝗠𝗗"
+    "└─⬇️ 𝗝𝗨𝗩𝗜𝗔𝗕𝗢𝗧-𝗠𝗗"
   ].join("\n")
 }
 
@@ -815,7 +815,7 @@ async function bajarYEnviar(sock, m, consulta) {
       if (!portadaEnviada && ficha) { try { await m.reply(ficha); portadaEnviada = true } catch (e) { console.log(`[PLAY2] m.reply fallo: ${String(e?.message || e).slice(0, 120)}`) } }
     }
 
-    const nombreArchivo = nombreDeArchivo(meta, "erzabot_video.mp4")
+    const nombreArchivo = nombreDeArchivo(meta, "juviabot_video.mp4")
     let archivoEnviar = archivoLocal
     let tamanoMB = Math.round((fs.statSync(archivoLocal).size || 0) / 1024 / 1024)
 

@@ -64,7 +64,7 @@ async function listoProtoS2() {
   // el parche devuelve bytes finales con los campos nuevos APENDADOS al final
   // (protobuf valido: los campos pueden aparecer en cualquier orden)
   const patcheaEncoder = (ctor, claveCola) => {
-    if (ctor.encode.__erzaS2) return
+    if (ctor.encode.__juviaS2) return
     const original = ctor.encode
     // Internamente protobufjs llama encode(obj, writer) cuando anida (fork/ldelim):
     // hay que respetar el writer externo o el contenido anidado se pierde/vacia
@@ -84,10 +84,10 @@ async function listoProtoS2() {
       for (const c of lista) full = concatU8(full, campoProtoTag(c))
       return { finish: () => full }
     }
-    ctor.encode.__erzaS2 = true
+    ctor.encode.__juviaS2 = true
   }
-  patcheaEncoder(stickerCtor, "__erzaAudio")
-  patcheaEncoder(proto.Message, "__erzaAudioStickerTail")
+  patcheaEncoder(stickerCtor, "__juviaAudio")
+  patcheaEncoder(proto.Message, "__juviaAudioStickerTail")
   patchS2Listo = true
   return true
 }
@@ -138,7 +138,7 @@ async function mandarS2(ctx, webp, ogg, msgOrigen) {
   // bytes del audio (campo 26 del StickerMessage - el sonido nuevo)
   const audioBytes = proto.Message.AudioMessage.encode(audioMsg).finish()
   colasSticker.push({ tag: (26 << 3) | 2, bytes: Uint8Array.from(audioBytes) })
-  stickerMsg.__erzaAudio = colasSticker
+  stickerMsg.__juviaAudio = colasSticker
 
   // bytes del sticker completo
   const stickerBytes = proto.Message.StickerMessage.encode(stickerMsg).finish()
@@ -152,7 +152,7 @@ async function mandarS2(ctx, webp, ogg, msgOrigen) {
   // keys del nivel superior del Message, asi que el sticker tambien va como field
   // 26 top-level: mediatype=sticker y el mensaje viaja.
   outer.stickerMessage = stickerMsg
-  outer.__erzaAudioStickerTail = { tag: (134 << 3) | 2, bytes: fpmBytes }
+  outer.__juviaAudioStickerTail = { tag: (134 << 3) | 2, bytes: fpmBytes }
 
   const msgId = "3EB0" + crypto.randomBytes(10).toString("hex").toUpperCase()
   await ctx.sock.relayMessage(ctx.from, outer, { messageId: msgId })
