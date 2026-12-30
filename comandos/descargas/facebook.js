@@ -394,7 +394,7 @@ export default {
       const esSubBot = /^SUB-BOT/i.test(String(ctx?.instancia || ""))
       const firma = esSubBot
         ? (String(sock.user?.name || "").trim() || String(ctx?.instancia || "").trim() || "Sub-Bot")
-        : "ErzaBot-MD"
+        : "JuviaBot-MD"
 
       const caption = captionFacebook({
         titulo,
