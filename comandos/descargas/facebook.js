@@ -509,12 +509,12 @@ export default {
   async execute(sock, m, args, ctx) {
     const texto = String(args.join(" ") || "").trim()
     if (!texto) {
-      await sock.sendMessage(m.chat, { text: "❌ Mandame un link de Facebook." })
+      await sock.sendMessage(m.chat, { text: "❌ Mandame un link de Facebook." }, { quoted: m.mensaje || undefined })
       return
     }
     const urlOriginal = extraerUrlFacebook(texto)
     if (!urlOriginal) {
-      await sock.sendMessage(m.chat, { text: "❌ No reconocí ese link de Facebook. Acepto facebook.com, fb.watch y fb.com." })
+      await sock.sendMessage(m.chat, { text: "❌ No reconocí ese link de Facebook. Acepto facebook.com, fb.watch y fb.com." }, { quoted: m.mensaje || undefined })
       return
     }
     m.reaccionar(["⏳", "📥"]).catch(() => {})
@@ -617,9 +617,9 @@ export default {
       })
 
       if (peso > LIMITE_VIDEO) {
-        await sock.sendMessage(m.chat, { document: { url: archivo }, mimetype: "video/mp4", fileName: "erzabot_facebook.mp4", caption })
+        await sock.sendMessage(m.chat, { document: { url: archivo }, mimetype: "video/mp4", fileName: "erzabot_facebook.mp4", caption }, { quoted: m.mensaje || undefined })
       } else {
-        await sock.sendMessage(m.chat, { video: fs.readFileSync(archivo), mimetype: "video/mp4", caption })
+        await sock.sendMessage(m.chat, { video: fs.readFileSync(archivo), mimetype: "video/mp4", caption }, { quoted: m.mensaje || undefined })
       }
 
       // Audio separado del video
@@ -630,7 +630,7 @@ export default {
       }
       if (archivoAudio) {
         try {
-          await sock.sendMessage(m.chat, { audio: fs.readFileSync(archivoAudio), mimetype: "audio/mpeg", ptt: false })
+          await sock.sendMessage(m.chat, { audio: fs.readFileSync(archivoAudio), mimetype: "audio/mpeg", ptt: false }, { quoted: m.mensaje || undefined })
         } catch (e) {
           console.log(`[FB] envio audio fallo: ${String(e?.message || e).slice(0, 120)}`)
         }
@@ -649,7 +649,7 @@ export default {
       else if (/VIDEO_BORRADO/i.test(msg)) textoError = "🗑️ Ese video fue borrado o ya no existe."
       else if (/SCRAPING_BLOQUEADO|bloque/i.test(msg)) textoError = "🌐 Facebook bloqueó la descarga en este momento. Probá de nuevo en unos minutos."
       else if (/no se pudo descargar|sin video/i.test(msg)) textoError = "❌ No se pudo descargar ese video. Probá con otro link."
-      await sock.sendMessage(m.chat, { text: textoError })
+      await sock.sendMessage(m.chat, { text: textoError }, { quoted: m.mensaje || undefined })
       m.reaccionar(["❌"]).catch(() => {})
     } finally {
       if (archivo) {
