@@ -27,25 +27,6 @@ async function deNexury(url) {
   return await nexuryVideoSocial(url)
 }
 
-// 2) ZETA-CORE (el fetch directo devuelve el HTML de TikTok/IG y ffmpeg falla
-// con "Invalid data").
-async function deZeta(url) {
-  const yt = await import("../../youtube.js")
-  let archivo = null
-  if (/tiktok\.com/i.test(url)) archivo = await yt.zetaCoreTiktok(url, `s2_tt_${Date.now()}`)
-  else if (/instagram\.com/i.test(url)) archivo = await yt.zetaCoreInstagram(url, `s2_ig_${Date.now()}`)
-  else if (/facebook\.com|fb\.watch/i.test(url)) archivo = await yt.zetaCoreFacebook(url, `s2_fb_${Date.now()}`)
-  else archivo = await yt.zetaCoreX(url, `s2_x_${Date.now()}`)
-  if (archivo?.tipo === "album" && Array.isArray(archivo.items)) {
-    const primero = archivo.items.find((it) => it.tipo === "video") || archivo.items[0] || null
-    for (const it of archivo.items) if (it !== primero) borrar(it.file)
-    archivo = primero?.file || null
-  } else if (archivo?.file) {
-    archivo = archivo.file
-  }
-  return archivo || null
-}
-
 // 3) scraping local de reserva: resuelve los links cortos (vt.tiktok.com) y
 // baja el mp4 real directo del CDN.
 async function deScraping(url) {
@@ -91,7 +72,6 @@ export async function videoDeLink(ctx, urlVideo) {
       ["Nexury", () => deNexury(urlVideo)],
       ...(esSocial
         ? [
-            ["zeta-core", () => deZeta(urlVideo)],
             ["scraping directo", () => deScraping(urlVideo)]
           ]
         : []),

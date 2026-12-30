@@ -205,23 +205,8 @@ export default {
         )
         return
       }
-      const imagen = rutaImagenCodigo()
       const texto = panel("CÓDIGO DE VINCULACIÓN", mensajeConCodigo(resultado.numero, resultado.codigo))
-      if (imagen) {
-        try {
-          await sock.sendMessage(
-            m.chat,
-            { image: fs.readFileSync(imagen), ...(m.isGroup ? { mentions: [m.sender, jidObjetivo] } : {}) },
-            { quoted: m.mensaje }
-          )
-        } catch {
-          if (m.isGroup) {
-            await m.replyMencion(texto, [m.sender, jidObjetivo])
-          } else {
-            await m.reply(texto)
-          }
-        }
-      } else if (m.isGroup) {
+      if (m.isGroup) {
         await m.replyMencion(texto, [m.sender, jidObjetivo])
       } else {
         await m.reply(texto)

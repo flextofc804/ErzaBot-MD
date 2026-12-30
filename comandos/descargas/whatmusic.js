@@ -139,7 +139,7 @@ export default {
 
       // caption
       const lineas = []
-      lineas.push("┌─💙 𝗝𝗨𝗩𝗜𝗔𝗕𝗢𝗧-𝗠𝗗")
+      lineas.push("┌─💙 𝗘𝗥𝗭𝗔𝗕𝗢𝗧-𝗠𝗗")
       lineas.push("├ 🎵 𝗪𝗛𝗔𝗧 𝗠𝗨𝗦𝗜𝗖")
       if (r.title) lineas.push(`├ 🎶 𝗧𝗶𝘁𝘂𝗹𝗼: ${r.title}`)
       if (r.artist) lineas.push(`├ 👤 𝗔𝗿𝘁𝗶𝘀𝘁𝗮: ${r.artist}`)
@@ -152,7 +152,7 @@ export default {
       if (yt?.likes) lineas.push(`├ ❤️ 𝗟𝗶𝗸𝗲𝘀 (YT): ${fmtNum(yt.likes)}`)
       if (r.song_link) lineas.push(`├ 🔗 ${r.song_link}`)
       if (yt?.url) lineas.push(`├ 📺 ${yt.url}`)
-      lineas.push("└─⬇️ 𝗝𝗨𝗩𝗜𝗔𝗕𝗢𝗧-𝗠𝗗")
+      lineas.push("└─⬇️ 𝗘𝗥𝗭𝗔𝗕𝗢𝗧-𝗠𝗗")
       const caption = lineas.join("\n")
 
       if (coverUrl) {

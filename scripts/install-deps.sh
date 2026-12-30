@@ -18,6 +18,16 @@ else
   echo "yt-dlp ya esta instalado: $(yt-dlp --version)"
 fi
 
+# deno (runtime JS para yt-dlp; sin esto YouTube bloquea muchas descargas)
+if ! command -v deno >/dev/null 2>&1; then
+  echo "Instalando deno..."
+  curl -fsSL https://deno.land/install.sh | sh
+  export PATH="$HOME/.deno/bin:$PATH"
+  echo 'export PATH="$HOME/.deno/bin:$PATH"' >> "$HOME/.bashrc"
+else
+  echo "deno ya esta instalado: $(deno --version | head -1)"
+fi
+
 # ffmpeg (si no viene por ffmpeg-static)
 if ! command -v ffmpeg >/dev/null 2>&1; then
   echo "Instalando ffmpeg..."
@@ -27,6 +37,9 @@ fi
 # node deps
 npm install --omit=dev
 
-echo "Dependencias instaladas. yt-dlp: $(yt-dlp --version 2>/dev/null || echo 'no disponible')"
+echo "Dependencias instaladas."
+echo "yt-dlp: $(yt-dlp --version 2>/dev/null || echo 'no disponible')"
+echo "deno: $(deno --version 2>/dev/null | head -1 || echo 'no disponible')"
+echo "ffmpeg: $(ffmpeg -version 2>/dev/null | head -1 || echo 'no disponible')"
 echo "Espacio libre:"
 df -h . | tail -1

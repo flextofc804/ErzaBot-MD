@@ -155,7 +155,7 @@ async function fechaPaginaFb(link) {
 // Arma la ficha del video con diseno ErzaBot-MD. Muestra solo lo que hay.
 export function captionFacebook({ zeta, pagina, fecha, peso, link }) {
   const lineas = []
-  lineas.push("┌─💙 𝗝𝗨𝗩𝗜𝗔𝗕𝗢𝗧-𝗠𝗗")
+  lineas.push("┌─💙 𝗘𝗥𝗭𝗔𝗕𝗢𝗧-𝗠𝗗")
   lineas.push("├ 🎬 𝗙𝗔𝗖𝗘𝗕𝗢𝗢𝗞 𝗛𝗗")
   const autor = pagina?.autor ? `@${String(pagina.autor).replace(/^@/, "")}` : ""
   const fechaStr = fmtFecha(fecha?.publicacion)
@@ -174,7 +174,7 @@ export function captionFacebook({ zeta, pagina, fecha, peso, link }) {
   if (stats) lineas.push(`├ ${stats}`)
   const titulo = String(zeta?.titulo || pagina?.descripcion || "").trim()
   if (titulo) lineas.push(`├ ✦ ${titulo}`)
-  lineas.push("└─⬇️ 𝗝𝗨𝗩𝗜𝗔𝗕𝗢𝗧-𝗠𝗗")
+  lineas.push("└─⬇️ 𝗘𝗥𝗭𝗔𝗕𝗢𝗧-𝗠𝗗")
   return lineas.join("\n")
 }
 

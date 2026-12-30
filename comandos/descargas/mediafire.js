@@ -7,7 +7,7 @@ function panelGrande(nombre, tamano, link) {
   const num = Number(tamano || 0)
   const tamanoTxt = num > 0 ? `${(num / (1024 * 1024 * 1024)).toFixed(2)} GB` : "más de 2 GB"
   return [
-    "┌─💙 𝗝𝗨𝗩𝗜𝗔𝗕𝗢𝗧-𝗠𝗗",
+    "┌─💙 𝗘𝗥𝗭𝗔𝗕𝗢𝗧-𝗠𝗗",
     "├ 📁 𝗠𝗘𝗗𝗜𝗔𝗙𝗜𝗥𝗘",
     `├ ✦ Archivo: ${nombre}`,
     `├ ✦ Tamaño: ${tamanoTxt}`,
@@ -15,7 +15,7 @@ function panelGrande(nombre, tamano, link) {
     "├ ⚠️ Es muy grande para enviarlo por WhatsApp (máximo 2 GB)",
     "├ ✦ Descárgalo desde aquí:",
     `├ ${link}`,
-    "└─⬇️ 𝗝𝗨𝗩𝗜𝗔𝗕𝗢𝗧-𝗠𝗗"
+    "└─⬇️ 𝗘𝗥𝗭𝗔𝗕𝗢𝗧-𝗠𝗗"
   ].join("\n")
 }
 
@@ -101,7 +101,16 @@ export default {
       let etapa = "descarga"
       try {
         console.log(`[MF] buscando link: ${link}`)
-        throw new Error("MediaFire no disponible sin ZETA-CORE")
+        // Scraping clasico de MediaFire: la pagina del archivo contiene el link directo.
+        const respuesta = await fetch(link, { headers: { "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36" }, signal: AbortSignal.timeout(60000) })
+        if (!respuesta.ok) throw new Error(`HTTP ${respuesta.status}`)
+        const html = await respuesta.text()
+        const mDirecto = html.match(/href="(https:\/\/download\d+\.mediafire\.com\/[^"]+)"/i)
+        if (!mDirecto) throw new Error("no se encontro el enlace de descarga de MediaFire")
+        const directo = mDirecto[1]
+        const mNombre = html.match(/<title>([^<]+)<\/title>/i)
+        const nombreScraped = mNombre ? mNombre[1].replace(/\s*-\s*MediaFire.*$/i, "").trim() : "archivo_mediafire"
+        r = { descarga: directo, nombre: nombreScraped || "archivo_mediafire", tamano: 0, grande: false, link: directo }
         const nombre = r.nombre || "archivo_mediafire"
         if (r.grande || Number(r.tamano || 0) > 2 * 1024 * 1024 * 1024) {
           const gb = (Number(r.tamano || 0) / (1024 * 1024 * 1024)).toFixed(2)
@@ -116,7 +125,7 @@ export default {
         await sock.sendMessage(
           m.chat,
           {
-            document: { url: r.archivo },
+            document: { url: r.descarga || r.archivo },
             mimetype: mimetypeDe(nombre),
             fileName: nombre
           },

@@ -41,7 +41,7 @@ async function dejarAudio(archivo) {
 }
 
 async function porZetaCore(consulta) {
-  const { xcasperMeta, xcasperDescargar } = await import("../../lib/xcasper.js")
+  const { xcasperMeta } = await import("../../lib/xcasper.js")
   let ultimo = null
   let videoId = null
 
@@ -57,8 +57,29 @@ async function porZetaCore(consulta) {
     if (m) videoId = m[1]
   }
 
+  // Plan principal: yt-dlp local.
+  try {
+    const { descargarYoutubeLocal } = await import("../../youtube.js")
+    const r = await descargarYoutubeLocal(consulta, "audio")
+    const meta = {
+      videoId: videoId || "",
+      titulo: r.titulo || metaXc?.titulo || consulta,
+      link: videoId ? `https://www.youtube.com/watch?v=${videoId}` : "",
+      miniatura: videoId ? `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg` : "",
+      canal: metaXc?.canal || "",
+      duracion: metaXc?.duracion || "",
+      visitas: metaXc?.visitas ? String(metaXc.visitas) : ""
+    }
+    return { archivo: r.archivo, meta }
+  } catch (e) {
+    ultimo = e
+    console.log(`[PLAY] yt-dlp local fallo: ${String(e?.message || e).slice(0, 120)}`)
+  }
+
+  // Respaldo: xcasper.
   if (videoId) {
     try {
+      const { xcasperDescargar } = await import("../../lib/xcasper.js")
       const r = await xcasperDescargar(videoId, "audio")
       const meta = {
         videoId,
@@ -73,26 +94,6 @@ async function porZetaCore(consulta) {
     } catch (e) {
       ultimo = e
       console.log(`[PLAY] xcasper fallo: ${String(e?.message || e).slice(0, 120)}`)
-    }
-  }
-
-  for (let i = 1; i <= 1; i++) {
-    try {
-      const { descargarYoutubeLocal } = await import("../../youtube.js")
-      const r = await descargarYoutubeLocal(consulta, "audio")
-      const meta = {
-        videoId: videoId || "",
-        titulo: r.titulo || consulta,
-        link: videoId ? `https://www.youtube.com/watch?v=${videoId}` : "",
-        miniatura: videoId ? `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg` : "",
-        canal: "",
-        duracion: "",
-        visitas: ""
-      }
-      return { archivo: r.archivo, meta }
-    } catch (e) {
-      ultimo = e
-      console.log(`[PLAY] yt-dlp local fallo: ${String(e?.message || e).slice(0, 120)}`)
     }
   }
 
@@ -248,7 +249,6 @@ export default {
     }
 
     m.reaccionar(["⏳", "🎧", "🔎"]).catch(() => {})
-    try { await m.reply("🔎 Buscando audio...") } catch (e) { console.log(`[PLAY] aviso inicial fallo: ${String(e?.message || e).slice(0, 120)}`) }
 
     await seguirHasta(bajarYEnviar(sock, m, consulta))
   }

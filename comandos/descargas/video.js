@@ -13,7 +13,7 @@ import { seguirHasta } from "../../lib/tarea-larga.js"
 // .video, .mp4, .ytmp4. Usa solo la API ZETA-CORE: sin respaldos, sin
 // scraping y sin otras APIs.
 
-// Nombre del documento con el titulo real del video (en vez de "juvia_video.mp4").
+// Nombre del documento con el titulo real del video (en vez de "erzabot_video.mp4").
 // Se sacan los caracteres que Windows/WhatsApp no aceptan en nombres de archivo.
 function nombreDeArchivo(meta, porDefecto) {
   const crudo = String(meta?.titulo || meta?.title || "").replace(/\s+/g, " ").trim()
@@ -38,7 +38,7 @@ function explicarError(mensaje) {
   if (/copyright/i.test(texto)) return MENSAJE_PERMANENTE.COPYRIGHT
   if (/Video unavailable/i.test(texto)) return MENSAJE_PERMANENTE.VIDEO_UNAVAILABLE
   if (/VIDEO_INCOMPLETO|no se pudo obtener un video/i.test(texto)) {
-    return "⚠️ ZETA-CORE no pudo entregar el video completo.\n> Probá de nuevo en 1 o 2 minutos"
+    return "⚠️ el servidor no pudo entregar el video completo.\n> Probá de nuevo en 1 o 2 minutos"
   }
   if (/IP_BLOQUEADA/i.test(texto)) {
     return "⚠️ YouTube bloqueó la IP del servidor un momento.\n> Probá de nuevo en 1 o 2 minutos"
@@ -351,10 +351,10 @@ function duracionTexto(seg) {
 // Mensaje de progreso para peliculas (video largo), estilo ErzaBot-MD azul.
 function panelProgreso() {
   return [
-    "┌─💙 𝗝𝗨𝗩𝗜𝗔𝗕𝗢𝗧-𝗠𝗗",
+    "┌─💙 𝗘𝗥𝗭𝗔𝗕𝗢𝗧-𝗠𝗗",
     "├ 🫧 Descargando película...",
     "├ ⏳ Esto puede tardar unos minutos 💙",
-    "└─🎬 𝗝𝗨𝗩𝗜𝗔𝗕𝗢𝗧-𝗠𝗗"
+    "└─🎬 𝗘𝗥𝗭𝗔𝗕𝗢𝗧-𝗠𝗗"
   ].join("\n")
 }
 
@@ -364,7 +364,7 @@ function panelNoCompatible(meta, tamanoMB) {
   const dur = duracionTexto(meta?.duracion)
   const link = meta?.link || (meta?.videoId ? `https://www.youtube.com/watch?v=${meta.videoId}` : "")
   return [
-    "┌─💙 𝗝𝗨𝗩𝗜𝗔𝗕𝗢𝗧-𝗠𝗗",
+    "┌─💙 𝗘𝗥𝗭𝗔𝗕𝗢𝗧-𝗠𝗗",
     "├ 🎬 𝗩𝗜𝗗𝗘𝗢 𝗡𝗢 𝗘𝗡𝗩𝗜𝗔𝗕𝗟𝗘",
     `├ ✦ Título: ${meta?.titulo || "video de YouTube"}`,
     `├ ✦ Duración: ${dur || "desconocida"}`,
@@ -374,7 +374,7 @@ function panelNoCompatible(meta, tamanoMB) {
     "├ no es compatible con WhatsApp",
     "├ ✦ Míralo desde aquí:",
     `├ ${link}`,
-    "└─⬇️ 𝗝𝗨𝗩𝗜𝗔𝗕𝗢𝗧-𝗠𝗗"
+    "└─⬇️ 𝗘𝗥𝗭𝗔𝗕𝗢𝗧-𝗠𝗗"
   ].join("\n")
 }
 
@@ -383,7 +383,7 @@ function panelPesado(meta) {
   const dur = duracionTexto(meta?.duracion)
   const link = meta?.link || (meta?.videoId ? `https://www.youtube.com/watch?v=${meta.videoId}` : "")
   return [
-    "┌─💙 𝗝𝗨𝗩𝗜𝗔𝗕𝗢𝗧-𝗠𝗗",
+    "┌─💙 𝗘𝗥𝗭𝗔𝗕𝗢𝗧-𝗠𝗗",
     "├ 🎬 𝗩𝗜𝗗𝗘𝗢 𝗠𝗨𝗬 𝗣𝗘𝗦𝗔𝗗𝗢",
     `├ ✦ Título: ${meta?.titulo || "video de YouTube"}`,
     `├ ✦ Duración: ${dur || "desconocida"}`,
@@ -392,7 +392,7 @@ function panelPesado(meta) {
     "├ ⚠️ Es muy grande para enviarlo por WhatsApp",
     "├ ✦ Míralo desde aquí:",
     `├ ${link}`,
-    "└─⬇️ 𝗝𝗨𝗩𝗜𝗔𝗕𝗢𝗧-𝗠𝗗"
+    "└─⬇️ 𝗘𝗥𝗭𝗔𝗕𝗢𝗧-𝗠𝗗"
   ].join("\n")
 }
 
@@ -439,7 +439,7 @@ const MENSAJE_PERMANENTE = {
   COPYRIGHT: "❌ Ese video fue bloqueado por derechos de autor (copyright).\n> Probá con otro número de la lista, por ejemplo .play2 2",
   TIMEOUT_90S: "⏳ No se pudo empezar a descargar en 90 segundos.\n> Probá de nuevo en unos minutos o con otro video",
   PRIMER_BYTE_TIMEOUT:
-    "⏳ ZETA-CORE no empezó a mandar el video a tiempo (Render dormido o preparando el archivo).\n> Probá de nuevo en unos minutos o con otro video",
+    "⏳ el servidor no empezó a mandar el video a tiempo.\n> Probá de nuevo en unos minutos o con otro video",
   INACTIVIDAD_60S:
     "⏳ Se cortó la descarga: 60 segundos sin datos.\n> Probá de nuevo en unos minutos",
   TIMEOUT_INFO_30S: "⏳ ZETA-CORE no respondió la info en 30 segundos.\n> Probá de nuevo en unos minutos"
@@ -525,54 +525,6 @@ async function bajarConZetaCore(consulta, alTenerInfo) {
   console.log(`[PLAY2] ${hora()} buscando en YouTube: ${String(consulta).slice(0, 80)}`)
 
   const calidadPedida = parsearCalidadPedida(consulta)
-
-  // PLAN NEXURY: API rapida con link directo. Se intenta primero; si falla,
-  // se sigue con ZETA-CORE / xcasper / yt-dlp local.
-  try {
-    const { nexuryListo, nexuryYoutubeInfo, nexuryYoutubeBajar } = await import("../../lib/nexury.js")
-    if (nexuryListo()) {
-      console.log(`[PLAY2] ${hora()} intentando Nexury...`)
-      const { data: dataNx, meta: metaNx } = await nexuryYoutubeInfo(consulta, "video", { calidad: calidadPedida || "720p" })
-      let metaNxCompleta = {
-        videoId: metaNx?.videoId || "",
-        titulo: metaNx?.titulo || consulta,
-        link: metaNx?.link || (metaNx?.videoId ? `https://www.youtube.com/watch?v=${metaNx.videoId}` : ""),
-        miniatura: metaNx?.miniatura || (metaNx?.videoId ? `https://i.ytimg.com/vi/${metaNx.videoId}/hqdefault.jpg` : ""),
-        canal: metaNx?.canal || "",
-        duracion: metaNx?.duracion || 0,
-        visitas: metaNx?.visitas ? String(metaNx.visitas) : "",
-        descripcion: metaNx?.descripcion || ""
-      }
-      if (metaNxCompleta.videoId && (!metaNxCompleta.duracion || !metaNxCompleta.visitas || !metaNxCompleta.canal)) {
-        const faltaron = []
-        if (!metaNxCompleta.duracion) faltaron.push("duración")
-        if (!metaNxCompleta.visitas) faltaron.push("visitas")
-        if (!metaNxCompleta.canal) faltaron.push("canal")
-        if (faltaron.length) console.log(`[PLAY2] ${hora()} faltó: ${faltaron.join(", ")}`)
-        try {
-          const extra = await metaVistaYoutube(metaNxCompleta.videoId)
-          if (extra) {
-            metaNxCompleta.titulo = metaNxCompleta.titulo || extra.titulo
-            metaNxCompleta.canal = metaNxCompleta.canal || extra.canal
-            metaNxCompleta.visitas = metaNxCompleta.visitas || extra.visitas
-            metaNxCompleta.duracion = metaNxCompleta.duracion || extra.duracion
-            metaNxCompleta.miniatura = metaNxCompleta.miniatura || extra.miniatura
-          }
-        } catch (e) {
-          console.log(`[PLAY2] ${hora()} metaVistaYoutube fallo: ${String(e?.message || e).slice(0, 120)}`)
-        }
-      }
-      const chequeo = await chequeoPrevio(consulta, metaNxCompleta.videoId || videoIdLink)
-      if (chequeo?.duracion) metaNxCompleta.duracion = Number(metaNxCompleta.duracion) || chequeo.duracion
-      if (alTenerInfo) await alTenerInfo(metaNxCompleta)
-      const r = await nexuryYoutubeBajar(dataNx, "video")
-      console.log(`[PLAY2] ${hora()} Nexury ok: ${r.archivo}`)
-      return { archivo: await verificarVideo(r.archivo), meta: metaNxCompleta, calidad: "nexury" }
-    }
-  } catch (e) {
-    console.log(`[PLAY2] ${hora()} Nexury fallo: ${String(e?.message || e).slice(0, 140)}`)
-    if (esErrorPermanente(e?.message)) throw e
-  }
 
   // 1) Info: xcasper (busqueda). ZETA-CORE ya no existe.
   let meta = null
@@ -671,8 +623,8 @@ async function bajarConZetaCore(consulta, alTenerInfo) {
   let ultimoError = null
   const esPeliculaLarga = (Number(meta?.duracion) || 0) >= 15 * 60
 
-  // Plan para peliculas largas: yt-dlp local primero (directo, stream a disco).
-  if (esPeliculaLarga && !archivo) {
+  // Plan principal: yt-dlp local primero (directo, stream a disco), para cortos y largos.
+  if (!archivo) {
     try {
       console.log(`[PLAY2] ${hora()} intentando descarga local (yt-dlp, directo)...`)
       let ultimoPctL = -1
@@ -736,30 +688,20 @@ async function bajarConZetaCore(consulta, alTenerInfo) {
 
   // ZETA-CORE ya no existe: se salta ese plan.
 
-  // Plan C: yt-dlp local como respaldo (solo si no corrio antes).
-  if (!archivo && !esPeliculaLarga) {
+  // Fallback: Nexury (solo .play2), si yt-dlp local y xcasper fallan.
+  if (!archivo) {
     try {
-      console.log(`[PLAY2] ${hora()} intentando descarga local (yt-dlp)...`)
-      let ultimoPctL = -1
-      let ultimoLogL = 0
-      const r = await descargarVideoLocal(consulta, {
-        videoId,
-        maxHeight: Number(String(calidad).replace(/p$/i, "")) || 360,
-        onProgreso: (pct) => {
-          const ahora = Date.now()
-          const p = Number(pct) || 0
-          if (p === ultimoPctL) return
-          if (p < ultimoPctL + 10 && ahora - ultimoLogL < 10000) return
-          ultimoPctL = p
-          ultimoLogL = ahora
-          console.log(`[PLAY2] ${hora()} descargando local: ${Math.round(p)}%`)
-        }
-      })
-      archivo = r.archivo
-      calidadFinal = "local"
+      const { nexuryListo, nexuryYoutubeInfo, nexuryYoutubeBajar } = await import("../../lib/nexury.js")
+      if (nexuryListo()) {
+        console.log(`[PLAY2] ${hora()} intentando Nexury (respaldo)...`)
+        const { data: dataNx } = await nexuryYoutubeInfo(consulta, "video", { calidad: calidadPedida || "720p" })
+        const r = await nexuryYoutubeBajar(dataNx, "video")
+        archivo = await verificarVideo(r.archivo)
+        calidadFinal = "nexury"
+      }
     } catch (e) {
       ultimoError = e
-      console.log(`[PLAY2] ${hora()} yt-dlp local fallo: ${String(e?.message || e).slice(0, 140)}`)
+      console.log(`[PLAY2] ${hora()} Nexury fallo: ${String(e?.message || e).slice(0, 140)}`)
       if (esErrorPermanente(e?.message)) throw e
     }
   }
@@ -873,7 +815,7 @@ async function bajarYEnviar(sock, m, consulta) {
       if (!portadaEnviada && ficha) { try { await m.reply(ficha); portadaEnviada = true } catch (e) { console.log(`[PLAY2] m.reply fallo: ${String(e?.message || e).slice(0, 120)}`) } }
     }
 
-    const nombreArchivo = nombreDeArchivo(meta, "juvia_video.mp4")
+    const nombreArchivo = nombreDeArchivo(meta, "erzabot_video.mp4")
     let archivoEnviar = archivoLocal
     let tamanoMB = Math.round((fs.statSync(archivoLocal).size || 0) / 1024 / 1024)
 

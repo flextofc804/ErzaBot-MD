@@ -17,7 +17,21 @@ export default {
       await m.reply(panel("SOLO EL DUEÑO", "> Este comando es exclusivo del dueño del bot 🔒"))
       return
     }
-    await m.reply("🔄 Actualizando yt-dlp...")
+    // Aviso claro si yt-dlp no esta instalado.
+    let version = ""
+    try {
+      const { stdout } = await execAsync("yt-dlp --version", { timeout: 30000 })
+      version = String(stdout || "").trim()
+    } catch (e) {
+      try {
+        const { stdout } = await execAsync("python -m yt_dlp --version", { timeout: 30000 })
+        version = String(stdout || "").trim()
+      } catch (e2) {
+        await m.reply("❌ yt-dlp no esta instalado en este servidor.\n> Ejecuta scripts/install-deps.sh (o pip install -U yt-dlp) y vuelve a intentar")
+        return
+      }
+    }
+    await m.reply(`🔄 Actualizando yt-dlp (version actual: ${version || "desconocida"})...`)
     try {
       const { stdout, stderr } = await execAsync("yt-dlp -U", { timeout: 120000 })
       await m.reply(`✅ yt-dlp actualizado.\n${String(stdout || stderr).slice(0, 400)}`)
