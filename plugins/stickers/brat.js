@@ -89,7 +89,7 @@ export default {
         "✧﹒˚﹒﹒˚﹒✧",
         "✿ 𝘣𝘳𝘢𝘵 ✿",
         "escribe .brat + tu texto ✎",
-        "✦ ejemplo: .brat ErzaBot-MD ✦",
+        "✦ ejemplo: .brat JuviaBot-MD ✦",
         "✧﹒˚﹒﹒˚﹒✧"
       ].join("\n"))
       return

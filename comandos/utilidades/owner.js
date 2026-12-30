@@ -20,7 +20,7 @@ export default {
     const instancia = ctx?.instancia ? String(ctx.instancia) : "principal"
 
     const cuerpo = [
-      "> 👑 Acá tenés al dueño de *ErzaBot-MD*.",
+      "> 👑 Acá tenés al dueño de *JuviaBot-MD*.",
       "> Es quien mantiene el bot prendido,",
       "> arregla los comandos y te da una mano",
       "> cuando algo se rompe 😅",
@@ -44,13 +44,13 @@ export default {
       )
     } catch {}
 
-    const displayName = "👑 Owner | ErzaBot-MD"
+    const displayName = "👑 Owner | JuviaBot-MD"
     const vcard = [
       "BEGIN:VCARD",
       "VERSION:3.0",
       `FN:${displayName}`,
-      "N:Owner;ErzaBot-MD;;;",
-      "ORG:ErzaBot-MD",
+      "N:Owner;JuviaBot-MD;;;",
+      "ORG:JuviaBot-MD",
       "TITLE:Dueño y creador del bot",
       `TEL;type=CELL;type=VOICE;waid=${numero}:+${numero}`,
       "END:VCARD"

@@ -348,7 +348,7 @@ function duracionTexto(seg) {
   return `${Math.max(1, m)}m`
 }
 
-// Mensaje de progreso para peliculas (video largo), estilo ErzaBot-MD azul.
+// Mensaje de progreso para peliculas (video largo), estilo JuviaBot-MD azul.
 function panelProgreso() {
   return [
     "┌─💙 𝗘𝗥𝗭𝗔𝗕𝗢𝗧-𝗠𝗗",

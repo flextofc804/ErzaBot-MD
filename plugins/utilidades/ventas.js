@@ -1,6 +1,6 @@
 const MENU_VENTAS = `┌──「 ✦ VENTAS ✦ 」──
 │
-│  *୨୧* ErzaBot-MD/OFC *୨୧*
+│  *୨୧* JuviaBot-MD/OFC *୨୧*
 │
 ├──〔 🛒 PLANES 〕
 │

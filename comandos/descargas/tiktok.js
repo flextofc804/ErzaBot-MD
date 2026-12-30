@@ -82,7 +82,7 @@ async function metaTiktokNexury(enlace) {
     const clave = claveNexury()
     if (!clave) return null
     const r = await fetch(`https://api.nexurywa.xyz/api/tiktok?url=${encodeURIComponent(enlace)}&key=${encodeURIComponent(clave)}`, {
-      headers: { "X-API-Key": clave, Accept: "application/json", "User-Agent": "ErzaBot/1.0" },
+      headers: { "X-API-Key": clave, Accept: "application/json", "User-Agent": "JuviaBot/1.0" },
       signal: AbortSignal.timeout(60000)
     })
     const json = await r.json()

@@ -1,5 +1,5 @@
 // ============================================================
-// ErzaBot - MENÚ SECRETO DE PRUEBAS (solo owner)
+// JuviaBot - MENÚ SECRETO DE PRUEBAS (solo owner)
 // Comando: .erzabot  (NO aparece en .menu ni en .help)
 // Flow interactivo de WhatsApp (interactiveMessage + native flow)
 // Tema Erza: rojo #E53935 + edición navideña ❄️

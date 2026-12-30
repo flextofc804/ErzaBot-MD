@@ -108,7 +108,7 @@ function recordarDireccion(req) {
   publicarEnlace(direccionPublica(req))
 }
 
-const AVATAR_FALLBACK = `<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256" role="img" aria-label="ErzaBotMD"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#9B2235"/><stop offset="1" stop-color="#3A0B14"/></linearGradient></defs><rect width="256" height="256" fill="url(#g)"/><circle cx="128" cy="128" r="104" fill="none" stroke="#E0A899" stroke-opacity="0.35" stroke-width="3"/><text x="128" y="153" font-family="monospace" font-size="86" font-weight="700" fill="#F8DAD3" text-anchor="middle">JB</text></svg>`
+const AVATAR_FALLBACK = `<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256" role="img" aria-label="JuviaBotMD"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#9B2235"/><stop offset="1" stop-color="#3A0B14"/></linearGradient></defs><rect width="256" height="256" fill="url(#g)"/><circle cx="128" cy="128" r="104" fill="none" stroke="#E0A899" stroke-opacity="0.35" stroke-width="3"/><text x="128" y="153" font-family="monospace" font-size="86" font-weight="700" fill="#F8DAD3" text-anchor="middle">JB</text></svg>`
 
 function servirAvatar(res) {
   const ruta = path.join(WEB_DIR, "avatar.jpg")
@@ -2794,7 +2794,7 @@ const HTML_PAGINA = `<!DOCTYPE html>
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=5.0" />
-<title>ErzaBot-MD Control Panel</title>
+<title>JuviaBot-MD Control Panel</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600;700&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
@@ -2986,7 +2986,7 @@ body.admin .admin-block{display:block}
       -->
       <div class="avatar-wrap">
         <span class="avatar-fallback" aria-hidden="true">JB</span>
-        <img class="avatar" src="/avatar.jpg" alt="Avatar de ErzaBotMD" onerror="this.style.display='none'" />
+        <img class="avatar" src="/avatar.jpg" alt="Avatar de JuviaBotMD" onerror="this.style.display='none'" />
       </div>
       <div class="brand-title">「 ✦ 𝐉𝐮𝐯𝐢𝐚𝐁𝐨𝐭𝐌𝐃 // 𝐂𝐨𝐧𝐭𝐫𝐨𝐥 𝐏𝐚𝐧𝐞𝐥 ✦ 」</div>
     </div>

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -e
 
-# ErzaBot-MD: instalacion de dependencias grandes (binarios externos).
+# JuviaBot-MD: instalacion de dependencias grandes (binarios externos).
 # Correr en el hosting tras cada reinstalacion para que todo vuelva solo.
 
 # Python + pip (para yt-dlp)

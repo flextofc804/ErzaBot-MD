@@ -43,13 +43,13 @@ export default {
       return
     }
 
-    await reply("🔄 *Conectando con GitHub (`ErzaBot-MD`) y descargando actualizaciones...*")
+    await reply("🔄 *Conectando con GitHub (`JuviaBot-MD`) y descargando actualizaciones...*")
 
     try {
       const token = process.env.ACCESS_TOKEN || ""
       const repoUrl = token
-        ? `https://flextofc804:${token}@github.com/flextofc804/ErzaBot-MD.git`
-        : "https://github.com/flextofc804/ErzaBot-MD.git"
+        ? `https://flextofc804:${token}@github.com/flextofc804/JuviaBot-MD.git`
+        : "https://github.com/flextofc804/JuviaBot-MD.git"
 
       const comandoGit = [
         `if [ ! -d .git ]; then git init && git remote add origin "${repoUrl}"; else git remote set-url origin "${repoUrl}"; fi`,

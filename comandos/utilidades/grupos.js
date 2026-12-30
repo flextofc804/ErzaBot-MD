@@ -7,7 +7,7 @@ export default {
   admin: false,
   botAdmin: false,
   owner: false,
-  description: "Grupos oficiales de ErzaBot-MD",
+  description: "Grupos oficiales de JuviaBot-MD",
   async execute(sock, m, args, ctx) {
     const msg = m.mensaje || { key: m.key, message: {} }
     const from = m.chat
@@ -21,7 +21,7 @@ export default {
       "en nuestros grupos oficiales? 💙",
       "",
       "Unite y sé parte de la 🫧",
-      "comunidad de *ErzaBot-MD* 🩵",
+      "comunidad de *JuviaBot-MD* 🩵",
       "Ahí vas a poder usar el bot,",
       "pedir ayuda, enterarte de 💎",
       "comandos nuevos, actualizaciones",
