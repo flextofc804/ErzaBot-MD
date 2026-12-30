@@ -291,15 +291,21 @@ async function scrapingFacebook(url) {
 }
 
 const PLANTILLA_FB = path.join(process.cwd(), "media", "fb-plantilla.png")
-const FRAME_X0 = Math.round(1296 * 0.64)
-const FRAME_Y0 = Math.round(1616 * 0.19)
-const FRAME_W = Math.round(1296 * 0.34)
-const FRAME_H = Math.round(1616 * 0.37)
+const FRAME_CX = 1052
+const FRAME_CY = 618
+const FRAME_W = 435
+const FRAME_H = 605
+const FRAME_ANGLE = 7
+const FRAME_RADIUS = 24
 const TEXT_X = Math.round(1296 * 0.18)
-const TEXT_MAX_X = Math.round(1296 * 0.63)
+const TEXT_MAX_X = 810
 const MAX_TEXT_W = TEXT_MAX_X - TEXT_X
 const CIRCLE_X = Math.round(1296 * 0.12)
 const BOXES_Y = [0.31, 0.41, 0.50, 0.59, 0.68, 0.77].map((p) => Math.round(1616 * p))
+const GIRL_X = 1100
+const GIRL_Y = 660
+const GIRL_W = 1296 - 1100
+const GIRL_H = 920 - 660
 
 function wrapText(text, maxChars, maxLines) {
   const words = String(text || "").split(/\s+/).filter(Boolean)
@@ -332,31 +338,38 @@ function escXml(s) {
     .replace(/>/g, "&gt;")
     .replace(/"/g, "&quot;")
 }
+function quitarEmojis(s) {
+  return String(s || "").replace(/[\p{Emoji_Presentation}\p{Extended_Pictographic}]/gu, "").replace(/\s+/g, " ").trim()
+}
+
 async function generarImagenFb({ titulo, pagina, duracion, likes, peso, link, firma, miniatura }) {
+  const tituloLimpio = quitarEmojis(titulo)
+  const paginaLimpia = quitarEmojis(pagina)
   const datos = [
-    { icon: "💧", label: "Título:", value: titulo, twoLines: true, size: 40, shrink: false },
-    { icon: "👤", label: "Página:", value: pagina, twoLines: true, size: 38, shrink: false },
-    { icon: "⏱️", label: "Duración:", value: duracion, twoLines: false, size: 38, shrink: false },
-    { icon: "❤️", label: "Likes:", value: likes, twoLines: false, size: 38, shrink: false },
-    { icon: "📦", label: "Peso:", value: peso, twoLines: false, size: 38, shrink: false },
-    { icon: "🔗", label: "Link:", value: link, twoLines: false, size: 34, shrink: true }
+    { icon: "", label: "Título:", value: tituloLimpio, twoLines: true, size: 40, shrink: false },
+    { icon: "", label: "Página:", value: paginaLimpia, twoLines: true, size: 38, shrink: false },
+    { icon: "", label: "Duración:", value: duracion, twoLines: false, size: 38, shrink: false },
+    { icon: "", label: "Likes:", value: likes, twoLines: false, size: 38, shrink: false },
+    { icon: "", label: "Peso:", value: peso, twoLines: false, size: 38, shrink: false },
+    { icon: "", label: "Link:", value: link, twoLines: false, size: 34, shrink: true }
   ]
   let svg = `<svg width="1296" height="1616" xmlns="http://www.w3.org/2000/svg">`
-  svg += `<text x="648" y="${Math.round(1616 * 0.13)}" text-anchor="middle" font-family="Times New Roman, serif" font-size="62" font-weight="bold" fill="white" stroke="#1e40af" stroke-width="2" paint-order="stroke fill">${escXml("💙 Facebook Download 💙")}</text>`
+  svg += `<text x="648" y="${Math.round(1616 * 0.13)}" text-anchor="middle" font-family="Times New Roman, serif" font-size="62" font-weight="bold" fill="white" stroke="#1e40af" stroke-width="2" paint-order="stroke fill">${escXml("Facebook Download")}</text>`
   datos.forEach((d, idx) => {
     const y = BOXES_Y[idx]
-    svg += `<text x="${CIRCLE_X}" y="${y + 12}" text-anchor="middle" font-family="Segoe UI Emoji, Apple Color Emoji, Noto Color Emoji, sans-serif" font-size="40" fill="white">${escXml(d.icon)}</text>`
+    svg += `<circle cx="${CIRCLE_X}" cy="${y}" r="18" fill="none" stroke="rgba(255,255,255,0.55)" stroke-width="2"/>`
     const value = d.value ? `${d.label} ${d.value}` : `${d.label} -`
-    const sizes = d.shrink ? [d.size, 30, 26, 22] : [d.size, d.size - 6, d.size - 12]
+    const sizes = d.shrink ? [28, 24, 20, 16, 14, 12] : [d.size, d.size - 4, d.size - 8, d.size - 12]
     const maxLines = d.twoLines ? 2 : 1
     let fontSize = d.size
     let lines = [value]
     for (const fs of sizes) {
-      const maxChars = Math.max(8, Math.floor(MAX_TEXT_W / (fs * 0.5)))
+      const maxChars = Math.max(8, Math.floor(MAX_TEXT_W / (fs * 0.55)))
       lines = wrapText(value, maxChars, maxLines)
       const maxLineLen = lines.reduce((a, b) => Math.max(a, b.length), 0)
-      const estWidth = maxLineLen * fs * 0.5
-      if (estWidth <= MAX_TEXT_W || fs === sizes[sizes.length - 1]) {
+      const estWidth = maxLineLen * fs * 0.55
+      const fitsWithoutTruncate = value.length <= maxChars * maxLines
+      if ((fitsWithoutTruncate && estWidth <= MAX_TEXT_W) || fs === sizes[sizes.length - 1]) {
         fontSize = fs
         break
       }
@@ -368,7 +381,7 @@ async function generarImagenFb({ titulo, pagina, duracion, likes, peso, link, fi
     })
   })
   const firmaY = Math.round(1616 * 0.89)
-  svg += `<text x="648" y="${firmaY}" text-anchor="middle" font-family="Times New Roman, serif" font-size="46" font-weight="bold" fill="white" stroke="#1e40af" stroke-width="2" paint-order="stroke fill">${escXml("🌊 " + firma)}</text>`
+  svg += `<text x="648" y="${firmaY}" text-anchor="middle" font-family="Times New Roman, serif" font-size="46" font-weight="bold" fill="white" stroke="#1e40af" stroke-width="2" paint-order="stroke fill">${escXml(firma)}</text>`
   svg += `</svg>`
 
   let thumbBuf = null
@@ -378,20 +391,33 @@ async function generarImagenFb({ titulo, pagina, duracion, likes, peso, link, fi
       if (r.ok) {
         const buf = Buffer.from(await r.arrayBuffer())
         const resized = await sharp(buf).resize(FRAME_W, FRAME_H, { fit: "cover" }).png().toBuffer()
-        const mask = Buffer.from(`<svg width="${FRAME_W}" height="${FRAME_H}"><rect x="0" y="0" width="${FRAME_W}" height="${FRAME_H}" rx="24" ry="24" fill="white"/></svg>`)
-        thumbBuf = await sharp(resized).composite([{ input: mask, blend: "dest-in" }]).png().toBuffer()
+        const mask = Buffer.from(`<svg width="${FRAME_W}" height="${FRAME_H}"><rect x="0" y="0" width="${FRAME_W}" height="${FRAME_H}" rx="${FRAME_RADIUS}" ry="${FRAME_RADIUS}" fill="white"/></svg>`)
+        const rounded = await sharp(resized).composite([{ input: mask, blend: "dest-in" }]).png().toBuffer()
+        thumbBuf = await sharp(rounded).rotate(FRAME_ANGLE, { background: { r: 0, g: 0, b: 0, alpha: 0 } }).png().toBuffer()
       }
     } catch (e) {
       console.log(`[FB] portada fallo: ${String(e?.message || e).slice(0, 120)}`)
     }
   }
   const composites = []
-  if (thumbBuf) composites.push({ input: thumbBuf, left: FRAME_X0, top: FRAME_Y0 })
+  if (thumbBuf) {
+    const meta = await sharp(thumbBuf).metadata()
+    const left = Math.round(FRAME_CX - (meta.width || FRAME_W) / 2)
+    const top = Math.round(FRAME_CY - (meta.height || FRAME_H) / 2)
+    composites.push({ input: thumbBuf, left, top })
+  }
+  try {
+    const girlCrop = await sharp(PLANTILLA_FB).extract({ left: GIRL_X, top: GIRL_Y, width: GIRL_W, height: GIRL_H }).toBuffer()
+    composites.push({ input: girlCrop, left: GIRL_X, top: GIRL_Y })
+  } catch (e) {
+    console.log(`[FB] girl crop fallo: ${String(e?.message || e).slice(0, 120)}`)
+  }
   composites.push({ input: Buffer.from(svg), left: 0, top: 0 })
   const out = await sharp(PLANTILLA_FB).composite(composites).png().toBuffer()
   return out
 }
 
+export { generarImagenFb }
 export default {
   command: ["facebook", "fb"],
   category: "descargas",
@@ -497,7 +523,7 @@ export default {
       const esSubBot = /^SUB-BOT/i.test(String(ctx?.instancia || ""))
       const firma = esSubBot
         ? (String(sock.user?.name || "").trim() || String(ctx?.instancia || "").trim() || "Sub-Bot")
-        : "JuviaBot-MD"
+        : "ErzaBot-MD"
 
       let imagenBuffer = null
       try {
