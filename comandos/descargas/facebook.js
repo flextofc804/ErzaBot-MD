@@ -206,6 +206,86 @@ function captionFacebook({ titulo, pagina, duracion, likes, peso, link, firma })
   return lineas.join("\n")
 }
 
+
+async function buscarAudioUrlFacebook(url) {
+  try {
+    const r = await fetch(url, {
+      redirect: "follow",
+      signal: AbortSignal.timeout(TIEMPO_INFO_MS),
+      headers: { "User-Agent": UA_GBOT, "Accept-Language": "es-ES,es;q=0.9,en;q=0.8" }
+    })
+    if (!r.ok) return null
+    const html = await r.text()
+    const m = html.match(/"dash_manifest"\s*:\s*"([^"]+)"/i)
+    if (m) {
+      const manifest = m[1].replace(/\u0026/g, "&").replace(/\\//g, "/").replace(/\\"/g, '"')
+      let am = manifest.match(/<Representation[^>]*mimeType="audio\/mp4"[^>]*>[\s\S]*?<BaseURL>([^<]+)<\/BaseURL>/i)
+      if (!am) am = manifest.match(/<Representation[^>]*>[\s\S]*?mimeType="audio\/mp4"[\s\S]*?<BaseURL>([^<]+)<\/BaseURL>/i)
+      if (am) return am[1].trim()
+      const anyAudio = manifest.match(/https?:\/\/[^"'\s<>]+\.m4a[^"'\s<>]*/i)
+      if (anyAudio) return anyAudio[0]
+    }
+    const m4a = html.match(/https?:\/\/[^"'\s<>]+\.m4a[^"'\s<>]*/i)
+    if (m4a) return m4a[0].replace(/\u0026/g, "&").replace(/\\//g, "/")
+    const pa = html.match(/"playable_url_audio"\s*:\s*"([^"]+)"/i)
+    if (pa) return pa[1].replace(/\u0026/g, "&").replace(/\\//g, "/")
+    const aac = html.match(/"audio_url"\s*:\s*"([^"]+)"/i)
+    if (aac) return aac[1].replace(/\u0026/g, "&").replace(/\\//g, "/")
+  } catch (e) {
+    console.log(`[FB] buscar audio fallo: ${String(e?.message || e).slice(0, 120)}`)
+  }
+  return null
+}
+
+async function convertirAMp3(inputPath) {
+  const salida = path.join(process.cwd(), `erzabot_fb_audio_${Date.now()}.mp3`)
+  try {
+    await execFileAsync("ffmpeg", ["-y", "-i", inputPath, "-vn", "-c:a", "libmp3lame", "-b:a", "128k", salida], { timeout: TIEMPO_PROVEEDOR_MS, maxBuffer: 10 * 1024 * 1024 })
+    if (fs.existsSync(salida) && fs.statSync(salida).size > 1000) return salida
+  } catch (e) {
+    console.log(`[FB] convertir mp3 fallo: ${String(e?.message || e).slice(0, 120)}`)
+  }
+  try { if (fs.existsSync(salida)) fs.rmSync(salida, { force: true }) } catch {}
+  return null
+}
+
+async function extraerAudioDeVideo(videoPath) {
+  const salida = path.join(process.cwd(), `erzabot_fb_audio_${Date.now()}.mp3`)
+  try {
+    await execFileAsync("ffmpeg", ["-y", "-i", videoPath, "-vn", "-c:a", "libmp3lame", "-b:a", "128k", salida], { timeout: TIEMPO_PROVEEDOR_MS, maxBuffer: 10 * 1024 * 1024 })
+    if (fs.existsSync(salida) && fs.statSync(salida).size > 1000) return salida
+  } catch (e) {
+    console.log(`[FB] extraer audio fallo: ${String(e?.message || e).slice(0, 120)}`)
+  }
+  try { if (fs.existsSync(salida)) fs.rmSync(salida, { force: true }) } catch {}
+  return null
+}
+
+async function obtenerAudioFacebook(urlFinal, archivoVideo) {
+  let audioUrl = null
+  try { audioUrl = await buscarAudioUrlFacebook(urlFinal) } catch {}
+  let audioFile = null
+  if (audioUrl) {
+    try {
+      const tmpIn = path.join(process.cwd(), `erzabot_fb_audio_${Date.now()}.m4a`)
+      const r = await fetch(audioUrl, { redirect: "follow", signal: AbortSignal.timeout(TIEMPO_PROVEEDOR_MS), headers: { "User-Agent": UA_NAVEGADOR, "Referer": "https://www.facebook.com/" } })
+      if (r.ok) {
+        const buf = Buffer.from(await r.arrayBuffer())
+        if (buf.length > 1000) { fs.writeFileSync(tmpIn, buf); audioFile = tmpIn }
+      }
+    } catch (e) { console.log(`[FB] audio url fallo: ${String(e?.message || e).slice(0, 120)}`) }
+  }
+  if (audioFile && !/\.mp3$/i.test(audioFile)) {
+    const mp3 = await convertirAMp3(audioFile)
+    try { fs.rmSync(audioFile, { force: true }) } catch {}
+    audioFile = mp3
+  }
+  if (!audioFile) {
+    audioFile = await extraerAudioDeVideo(archivoVideo)
+  }
+  return audioFile
+}
+
 async function duracionArchivo(archivo) {
   try {
     const { stdout } = await execFileAsync("ffprobe", ["-v", "error", "-show_entries", "format=duration", "-of", "default=noprint_wrappers=1:nokey=1", archivo], { timeout: 10000, maxBuffer: 1024 * 1024 })
@@ -440,6 +520,7 @@ export default {
     m.reaccionar(["⏳", "📥"]).catch(() => {})
     const tInicio = Date.now()
     let archivo = null
+    let archivoAudio = null
     let proveedor = ""
     let resuelto = null
     let motivo = ""
@@ -540,6 +621,23 @@ export default {
       } else {
         await sock.sendMessage(m.chat, { video: fs.readFileSync(archivo), mimetype: "video/mp4", caption })
       }
+
+      // Audio separado del video
+      try {
+        archivoAudio = await obtenerAudioFacebook(resuelto.final || urlOriginal, archivo)
+      } catch (e) {
+        console.log(`[FB] audio fallo: ${String(e?.message || e).slice(0, 120)}`)
+      }
+      if (archivoAudio) {
+        try {
+          await sock.sendMessage(m.chat, { audio: fs.readFileSync(archivoAudio), mimetype: "audio/mpeg", ptt: false })
+        } catch (e) {
+          console.log(`[FB] envio audio fallo: ${String(e?.message || e).slice(0, 120)}`)
+        }
+      } else {
+        console.log(`[FB] video mudo o sin audio extraible`)
+      }
+
       m.reaccionar(["✅"]).catch(() => {})
       console.log(`[FB] OK proveedor=${proveedor} calidad=HD peso=${peso} tiempo=${Date.now() - tInicio}ms`)
     } catch (error) {
@@ -556,6 +654,9 @@ export default {
     } finally {
       if (archivo) {
         try { fs.rmSync(archivo, { force: true }) } catch {}
+      }
+      if (archivoAudio) {
+        try { fs.rmSync(archivoAudio, { force: true }) } catch {}
       }
     }
   }
