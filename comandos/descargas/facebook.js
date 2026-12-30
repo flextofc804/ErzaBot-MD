@@ -2,7 +2,6 @@ import fs from "fs"
 import path from "path"
 import { execFile } from "child_process"
 import { promisify } from "util"
-import { panel } from "../../lib/handler.js"
 
 const execFileAsync = promisify(execFile)
 const TIEMPO_PROVEEDOR_MS = 60000
@@ -10,6 +9,7 @@ const TIEMPO_INFO_MS = 8000
 const LIMITE_VIDEO = 20 * 1024 * 1024
 const UA_NAVEGADOR = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
 const UA_FB = "facebookexternalhit/1.1"
+const UA_GBOT = "Googlebot/2.1 (+http://www.google.com/bot.html)"
 
 // Circuito por proveedor: si falla 3 veces en 10 min, se salta 10 min.
 const circuito = new Map()
@@ -51,21 +51,38 @@ function fmtPeso(bytes) {
   if (n >= 1024) return `${(n / 1024).toFixed(1)} KB`
   return `${n} B`
 }
-function limpiarEntidades(texto) {
+function decodificarEntidades(texto) {
   return String(texto || "")
     .replace(/&#xa0;|&nbsp;/gi, " ")
+    .replace(/&#x([0-9a-fA-F]+);/g, (_, h) => { try { return String.fromCodePoint(parseInt(h, 16)) } catch { return _ } })
+    .replace(/&#(\d+);/g, (_, d) => { try { return String.fromCodePoint(parseInt(d, 10)) } catch { return _ } })
     .replace(/&amp;/gi, "&")
     .replace(/&quot;/gi, '"')
     .replace(/&#039;|&#39;/gi, "'")
+    .replace(/&apos;/gi, "'")
     .replace(/&lt;/gi, "<")
     .replace(/&gt;/gi, ">")
-    .replace(/\s+/g, " ")
-    .trim()
+}
+function limpiarEntidades(texto) {
+  return decodificarEntidades(texto).replace(/\s+/g, " ").trim()
 }
 function metaContenido(html, propiedad) {
   const re = new RegExp(`<meta[^>]+(?:property|name)=["']${propiedad}["'][^>]+content=["']([^"']*)["']`, "i")
-  const m = String(html || "").match(re)
+  let m = String(html || "").match(re)
+  if (!m) {
+    const re2 = new RegExp(`<meta[^>]+content=["']([^"']*)["'][^>]+(?:property|name)=["']${propiedad}["']`, "i")
+    m = String(html || "").match(re2)
+  }
   return m ? limpiarEntidades(m[1]) : ""
+}
+function metaContenidoRaw(html, propiedad) {
+  const re = new RegExp(`<meta[^>]+(?:property|name)=["']${propiedad}["'][^>]+content=["']([^"']*)["']`, "i")
+  let m = String(html || "").match(re)
+  if (!m) {
+    const re2 = new RegExp(`<meta[^>]+content=["']([^"']*)["'][^>]+(?:property|name)=["']${propiedad}["']`, "i")
+    m = String(html || "").match(re2)
+  }
+  return m ? decodificarEntidades(m[1]) : ""
 }
 function parsearTituloFb(titulo) {
   const datos = {}
@@ -146,7 +163,8 @@ async function metaPaginaFb(link) {
       ...datos,
       enlace: metaContenido(html, "og:url") || link,
       miniatura: metaContenido(html, "og:image"),
-      descripcion: metaContenido(html, "og:description")
+      descripcion: metaContenido(html, "og:description"),
+      descripcionRaw: metaContenidoRaw(html, "og:description")
     }
   } catch {
     return null
@@ -172,26 +190,28 @@ async function fechaPaginaFb(link) {
   }
 }
 
-function captionFacebook({ pagina, fecha, peso, link }) {
+function captionFacebook({ titulo, pagina, duracion, likes, peso, link, firma }) {
   const lineas = []
-  lineas.push("┌─💙 𝗘𝗥𝗭𝗔𝗕𝗢𝗧-𝗠𝗗")
-  lineas.push("├ 🎬 𝗙𝗔𝗖𝗘𝗕𝗢𝗢𝗞 𝗛𝗗")
-  const autor = pagina?.autor ? `@${String(pagina.autor).replace(/^@/, "")}` : ""
-  const fechaStr = fecha?.publicacion ? new Date(fecha.publicacion * 1000).toLocaleDateString("es-ES") : ""
-  const autorFecha = [autor, fechaStr].filter(Boolean).join(" • ")
-  if (autorFecha) lineas.push(`├ 🫧 ${autorFecha}`)
-  const enlace = pagina?.enlace || link
-  if (enlace) lineas.push(`├ 🔗 ${enlace}`)
-  const pesoStr = fmtPeso(peso)
-  if (pesoStr) lineas.push(`├ 📦 ${pesoStr}`)
-  const vistas = fecha?.visitasExactas || pagina?.vistas
-  const reacciones = fecha?.reaccionesExactas || pagina?.reacciones
-  const stats = [vistas ? `👀 ${fmtNumero(vistas)}` : "", reacciones ? `❤️ ${fmtNumero(reacciones)}` : ""].filter(Boolean).join(" ")
-  if (stats) lineas.push(`├ ${stats}`)
-  const titulo = String(pagina?.descripcion || "").trim()
-  if (titulo) lineas.push(`├ ✦ ${titulo}`)
-  lineas.push("└─⬇️ 𝗘𝗥𝗭𝗔𝗕𝗢𝗧-𝗠𝗗")
+  lineas.push("✨ *𝐅𝐚𝐜𝐞𝐛𝐨𝐨𝐤 𝐃𝐨𝐰𝐧𝐥𝐨𝐚𝐝* ✨")
+  lineas.push("")
+  if (titulo) lineas.push(`🎬 *Título:* ${titulo}`)
+  if (pagina) lineas.push(`👤 *Página:* ${pagina}`)
+  if (duracion) lineas.push(`⏱️ *Duración:* ${duracion}`)
+  if (likes) lineas.push(`❤️ *Likes:* ${likes}`)
+  if (peso) lineas.push(`📦 *Peso:* ${peso}`)
+  if (link) lineas.push(`🔗 *Link:* ${link}`)
+  lineas.push("")
+  lineas.push(`💙 *${firma}* 💙`)
   return lineas.join("\n")
+}
+
+async function duracionArchivo(archivo) {
+  try {
+    const { stdout } = await execFileAsync("ffprobe", ["-v", "error", "-show_entries", "format=duration", "-of", "default=noprint_wrappers=1:nokey=1", archivo], { timeout: 10000, maxBuffer: 1024 * 1024 })
+    const d = parseFloat(String(stdout || "").trim())
+    if (Number.isFinite(d) && d > 0) return d
+  } catch {}
+  return null
 }
 
 async function descargarConYtDlp(url) {
@@ -200,7 +220,6 @@ async function descargarConYtDlp(url) {
   if (!binary) throw new Error("yt-dlp no disponible")
   const salida = path.join(process.cwd(), `erzabot_fb_${Date.now()}.mp4`)
   const argsBase = ["--no-playlist", "-o", salida, url]
-  // Intento con deno (necesario para Facebook en builds recientes).
   for (const extra of [["--js-runtimes", "deno"], []]) {
     try {
       await execFileAsync(binary, [...extra, ...argsBase], { timeout: TIEMPO_PROVEEDOR_MS, maxBuffer: 10 * 1024 * 1024 })
@@ -215,7 +234,6 @@ async function descargarConYtDlp(url) {
 }
 
 async function scrapingFacebook(url) {
-  // Detecta si la pagina pide login o no tiene video.
   const fetchHtml = async (targetUrl, ua) => {
     const r = await fetch(targetUrl, {
       redirect: "follow",
@@ -247,7 +265,6 @@ async function scrapingFacebook(url) {
     const raw = mHd?.[1] || mSd?.[1] || mPlayableHd?.[1] || mPlayable?.[1]
     if (raw) videoUrl = raw.replace(/\\u0025/g, "%").replace(/\\\//g, "/").replace(/\\/g, "")
   }
-  // Respaldo: version mbasic
   if (!videoUrl) {
     try {
       const mbasicUrl = url.replace("www.facebook.com", "mbasic.facebook.com").replace("m.facebook.com", "mbasic.facebook.com")
@@ -257,7 +274,6 @@ async function scrapingFacebook(url) {
     } catch {}
   }
   if (!videoUrl) throw new Error("SCRAPING_SIN_VIDEO")
-  // Descargar el mp4.
   const r = await fetch(videoUrl, {
     redirect: "follow",
     signal: AbortSignal.timeout(TIEMPO_PROVEEDOR_MS),
@@ -273,28 +289,6 @@ async function scrapingFacebook(url) {
   return salida
 }
 
-async function portadaFacebook(url, pagina) {
-  const candidata = pagina?.miniatura || metaContenido("", "og:image")
-  let urlPortada = candidata
-  if (!urlPortada) {
-    try {
-      const r = await fetch(url, { redirect: "follow", signal: AbortSignal.timeout(8000), headers: { "User-Agent": UA_GBOT } })
-      const html = await r.text()
-      urlPortada = metaContenido(html, "og:image")
-    } catch {}
-  }
-  if (!urlPortada) return null
-  try {
-    const r = await fetch(urlPortada, { signal: AbortSignal.timeout(10000), headers: { "User-Agent": UA_NAVEGADOR } })
-    if (!r.ok) return null
-    const buf = Buffer.from(await r.arrayBuffer())
-    if (buf.length < 1000) return null
-    return buf
-  } catch {
-    return null
-  }
-}
-
 export default {
   command: ["facebook", "fb"],
   category: "descargas",
@@ -306,12 +300,12 @@ export default {
   async execute(sock, m, args, ctx) {
     const texto = String(args.join(" ") || "").trim()
     if (!texto) {
-      await m.reply(panel("USO DEL COMANDO", `> Mandame el link:\\n> ${ctx.prefix}facebook https://www.facebook.com/...`))
+      await sock.sendMessage(m.chat, { text: "❌ Mandame un link de Facebook." })
       return
     }
     const urlOriginal = extraerUrlFacebook(texto)
     if (!urlOriginal) {
-      await m.reply(panel("ENLACE INVÁLIDO", "> Mandame un link de Facebook (facebook.com, fb.watch, fb.com)"))
+      await sock.sendMessage(m.chat, { text: "❌ No reconocí ese link de Facebook. Acepto facebook.com, fb.watch y fb.com." })
       return
     }
     m.reaccionar(["⏳", "📥"]).catch(() => {})
@@ -325,7 +319,6 @@ export default {
     try {
       resuelto = await resolverFacebook(urlOriginal)
       console.log(`[FB] original=${urlOriginal} final=${resuelto.final} id=${resuelto.id || "?"} tipo=${resuelto.tipo || "?"}`)
-      // Info en paralelo (no bloquea).
       const infoPromesa = Promise.all([metaPaginaFb(resuelto.final), fechaPaginaFb(resuelto.final)])
         .then(([p, f]) => ({ pagina: p, fecha: f }))
         .catch(() => ({ pagina: null, fecha: null }))
@@ -339,12 +332,10 @@ export default {
         { nombre: "yt-dlp local", fn: () => descargarConYtDlp(urlFinal) },
         { nombre: "scraping directo", fn: () => scrapingFacebook(urlFinal) }
       ]
-      // Respaldo por API (Nexury) si está disponible.
       try {
         const { nexuryVideoSocial } = await import("../../lib/nexury.js")
         proveedores.push({ nombre: "Nexury", fn: () => nexuryVideoSocial(urlFinal) })
       } catch {}
-      // Respaldo adicional: API propia.
       try {
         const { customApiInfo, customApiDownloadUrl } = await import("../../youtube.js")
         if (customApiInfo()) proveedores.push({ nombre: "API propia", fn: () => customApiDownloadUrl(urlFinal, "video", `zenith_facebook_${Date.now()}`) })
@@ -369,7 +360,6 @@ export default {
           console.log(`[FB] ${p.nombre} fallo en ${Date.now() - t0}ms: ${msg.slice(0, 200)}`)
           falloCircuito(p.nombre)
           if (!motivo) motivo = msg
-          // Errores permanentes: no seguir intentando.
           if (/VIDEO_PRIVADO_O_LOGIN|VIDEO_BORRADO|ENLACE/i.test(msg)) {
             motivo = msg
             break
@@ -378,7 +368,6 @@ export default {
       }
 
       if (!archivo) {
-        // Mensaje según motivo.
         if (/VIDEO_PRIVADO_O_LOGIN/i.test(motivo)) throw new Error("VIDEO_PRIVADO_O_LOGIN")
         if (/VIDEO_BORRADO/i.test(motivo)) throw new Error("VIDEO_BORRADO")
         if (/scraping bloqueado|bloque/i.test(motivo)) throw new Error("SCRAPING_BLOQUEADO")
@@ -387,27 +376,43 @@ export default {
 
       let peso = 0
       try { peso = fs.statSync(archivo).size } catch {}
-      const caption = captionFacebook({ pagina, fecha, peso, link: resuelto.final })
 
-      // Portada primero.
-      let portadaEnviada = false
-      const bufPortada = await portadaFacebook(resuelto.final, pagina)
-      if (bufPortada) {
-        try {
-          await sock.sendMessage(m.chat, { image: bufPortada }, { quoted: m.mensaje || undefined })
-          portadaEnviada = true
-        } catch (e) {
-          console.log(`[FB] portada fallo: ${String(e?.message || e).slice(0, 120)}`)
-        }
-      }
+      // Título: primera línea de la descripción, sin hashtags.
+      let titulo = ""
+      const rawDesc = pagina?.descripcionRaw || pagina?.descripcion || ""
+      titulo = String(rawDesc).split(/\n/)[0].trim()
+      titulo = titulo.replace(/#\S+/g, "").replace(/\s+/g, " ").trim()
+      if (titulo.length > 80) titulo = titulo.slice(0, 77).trim() + "..."
+
+      const paginaNombre = pagina?.autor ? String(pagina.autor).trim() : ""
+      const likesNum = pagina?.reaccionesExactas || pagina?.reacciones
+      const likesStr = likesNum ? fmtNumero(likesNum) : ""
+
+      const dur = await duracionArchivo(archivo)
+      const duracionStr = dur ? fmtDuracion(dur) : ""
+
+      const esSubBot = /^SUB-BOT/i.test(String(ctx?.instancia || ""))
+      const firma = esSubBot
+        ? (String(sock.user?.name || "").trim() || String(ctx?.instancia || "").trim() || "Sub-Bot")
+        : "ErzaBot-MD"
+
+      const caption = captionFacebook({
+        titulo,
+        pagina: paginaNombre,
+        duracion: duracionStr,
+        likes: likesStr,
+        peso: fmtPeso(peso),
+        link: resuelto.final || urlOriginal,
+        firma
+      })
 
       if (peso > LIMITE_VIDEO) {
-        await sock.sendMessage(m.chat, { document: { url: archivo }, mimetype: "video/mp4", fileName: "erzabot_facebook.mp4", caption }, { quoted: m.mensaje || undefined })
+        await sock.sendMessage(m.chat, { document: { url: archivo }, mimetype: "video/mp4", fileName: "erzabot_facebook.mp4", caption })
       } else {
-        await sock.sendMessage(m.chat, { video: fs.readFileSync(archivo), mimetype: "video/mp4", caption }, { quoted: m.mensaje || undefined })
+        await sock.sendMessage(m.chat, { video: fs.readFileSync(archivo), mimetype: "video/mp4", caption })
       }
       m.reaccionar(["✅"]).catch(() => {})
-      console.log(`[FB] OK proveedor=${proveedor} calidad=HD peso=${peso} tiempo=${Date.now() - tInicio}ms portada=${portadaEnviada}`)
+      console.log(`[FB] OK proveedor=${proveedor} calidad=HD peso=${peso} tiempo=${Date.now() - tInicio}ms`)
     } catch (error) {
       const msg = String(error?.message || error)
       console.log(`[FB] fallo final: ${msg.slice(0, 200)} (original=${urlOriginal} final=${resuelto?.final || "?"})`)
@@ -417,7 +422,7 @@ export default {
       else if (/VIDEO_BORRADO/i.test(msg)) textoError = "🗑️ Ese video fue borrado o ya no existe."
       else if (/SCRAPING_BLOQUEADO|bloque/i.test(msg)) textoError = "🌐 Facebook bloqueó la descarga en este momento. Probá de nuevo en unos minutos."
       else if (/no se pudo descargar|sin video/i.test(msg)) textoError = "❌ No se pudo descargar ese video. Probá con otro link."
-      await m.reply(panel("ERROR EN FACEBOOK", `${textoError}\\n> Probá con otro link`))
+      await sock.sendMessage(m.chat, { text: textoError })
       m.reaccionar(["❌"]).catch(() => {})
     } finally {
       if (archivo) {
