@@ -1,0 +1,19 @@
+{
+  "economy": {},
+  "gacha": {},
+  "profiles": {},
+  "warns": {},
+  "levels": {},
+  "stickers": {},
+  "uno": {},
+  "groups": {},
+  "subbots": {},
+  "settings": {
+    "owners": [],
+    "modoPrivado": false,
+    "comandosOff": [],
+    "subbotsAvisados": [],
+    "avisoPrivado": {},
+    "mapLid": {}
+  }
+}

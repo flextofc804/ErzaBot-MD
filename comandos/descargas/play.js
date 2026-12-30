@@ -1,0 +1,255 @@
+import fs from "fs"
+import path from "path"
+import { panel } from "../../lib/handler.js"
+import { captionFicha, removeFile } from "../../lib/legacy-bridge.js"
+import { enviarPortadaCompuesta } from "../../lib/portada-play.js"
+import { seguirHasta } from "../../lib/tarea-larga.js"
+
+const LIMITE_MEDIA = 20 * 1024 * 1024
+
+function explicarError(mensaje) {
+  const texto = String(mensaje || "")
+  if (/IP_BLOQUEADA/i.test(texto)) {
+    return "⚠️ YouTube bloqueó la IP del servidor un momento.\n> Probá de nuevo en 1 o 2 minutos"
+  }
+  if (/anti-bot|verificaci[oó]n|no se pudo obtener|bloque|403|inicia sesi[oó]n/i.test(texto)) {
+    return "⚠️ YouTube bloqueó la descarga en este momento.\n> Probá de nuevo en unos minutos"
+  }
+  if (/enotfound|econnrefused|network|fetch failed|timeout|aborted/i.test(texto)) {
+    return "🌐 La API no respondió. Probá de nuevo en unos minutos"
+  }
+  if (/no encontré|no encontre|sin resultados/i.test(texto)) {
+    return "🔎 No encontré esa canción. Probá con otro nombre"
+  }
+  if (/no es audio|no es un archivo valido|vino vacio|no es valido|texto en lugar/i.test(texto)) {
+    return "⚠️ La API devolvió un archivo que no es audio.\n> Probá de nuevo o con otra canción"
+  }
+  return "❌ No se pudo descargar ese audio. Probá de nuevo en unos minutos"
+}
+
+function mimetypeDe(archivo) {
+  const ext = String(path.extname(archivo) || "").toLowerCase()
+  if (ext === ".mp3") return "audio/mpeg"
+  if (ext === ".opus" || ext === ".ogg") return "audio/ogg"
+  if (ext === ".webm") return "audio/webm"
+  return "audio/mp4"
+}
+
+async function dejarAudio(archivo) {
+  const { dejarSoloAudio } = await import("../../lib/tipo-media.js")
+  return await dejarSoloAudio(archivo).catch(() => archivo)
+}
+
+async function porZetaCore(consulta) {
+  const { xcasperMeta, xcasperDescargar } = await import("../../lib/xcasper.js")
+  let ultimo = null
+  let videoId = null
+
+  let metaXc = null
+  try {
+    metaXc = await xcasperMeta(consulta)
+    if (metaXc?.videoId) videoId = metaXc.videoId
+  } catch (e) {
+    ultimo = e
+  }
+  if (!videoId) {
+    const m = String(consulta).match(/(?:v=|youtu\.be\/|shorts\/|embed\/|live\/)([A-Za-z0-9_-]{11})/)
+    if (m) videoId = m[1]
+  }
+
+  if (videoId) {
+    try {
+      const r = await xcasperDescargar(videoId, "audio")
+      const meta = {
+        videoId,
+        titulo: r.titulo || metaXc?.titulo || consulta,
+        link: `https://www.youtube.com/watch?v=${videoId}`,
+        miniatura: `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`,
+        canal: metaXc?.canal || "",
+        duracion: metaXc?.duracion || 0,
+        visitas: metaXc?.visitas ? String(metaXc.visitas) : ""
+      }
+      return { archivo: r.archivo, meta }
+    } catch (e) {
+      ultimo = e
+      console.log(`[PLAY] xcasper fallo: ${String(e?.message || e).slice(0, 120)}`)
+    }
+  }
+
+  for (let i = 1; i <= 1; i++) {
+    try {
+      const { descargarYoutubeLocal } = await import("../../youtube.js")
+      const r = await descargarYoutubeLocal(consulta, "audio")
+      const meta = {
+        videoId: videoId || "",
+        titulo: r.titulo || consulta,
+        link: videoId ? `https://www.youtube.com/watch?v=${videoId}` : "",
+        miniatura: videoId ? `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg` : "",
+        canal: "",
+        duracion: "",
+        visitas: ""
+      }
+      return { archivo: r.archivo, meta }
+    } catch (e) {
+      ultimo = e
+      console.log(`[PLAY] yt-dlp local fallo: ${String(e?.message || e).slice(0, 120)}`)
+    }
+  }
+
+  throw ultimo || new Error("no se pudo descargar el audio")
+}
+
+async function bajarYEnviar(sock, m, consulta) {
+  let archivoLocal = null
+  let archivoCrudo = null
+  let portadaEnviada = null
+  let metaPrev = null
+  try {
+
+    // Extraer videoId del query para poder enviar la portada aunque xcasper falle.
+    const mId = String(consulta).match(/(?:v=|youtu\.be\/|shorts\/|embed\/|live\/)([A-Za-z0-9_-]{11})/)
+    const videoIdQuery = mId ? mId[1] : (/^[A-Za-z0-9_-]{11}$/.test(String(consulta).trim()) ? String(consulta).trim() : "")
+    try {
+      const { xcasperMeta } = await import("../../lib/xcasper.js")
+      const mx = await xcasperMeta(consulta)
+      if (mx?.videoId) {
+        metaPrev = {
+          videoId: mx.videoId,
+          titulo: mx.titulo || consulta,
+          link: mx.link || `https://www.youtube.com/watch?v=${mx.videoId}`,
+          miniatura: mx.miniatura || `https://i.ytimg.com/vi/${mx.videoId}/hqdefault.jpg`,
+          canal: mx.canal || "",
+          duracion: mx.duracion || 0,
+          visitas: mx.visitas || ""
+        }
+      }
+    } catch (e) {
+      console.log(`[PLAY] xcasperMeta fallo: ${String(e?.message || e).slice(0, 120)}`)
+    }
+    // Si xcasper no dio metadata pero tenemos videoId, armar meta minima.
+    if (!metaPrev && videoIdQuery) {
+      metaPrev = {
+        videoId: videoIdQuery,
+        titulo: consulta,
+        link: `https://www.youtube.com/watch?v=${videoIdQuery}`,
+        miniatura: `https://i.ytimg.com/vi/${videoIdQuery}/mqdefault.jpg`,
+        canal: "",
+        duracion: 0,
+        visitas: ""
+      }
+    }
+    if (metaPrev) {
+      const fichaPrev = captionFicha(metaPrev, "audio")
+      portadaEnviada = await enviarPortadaCompuesta(sock, m.chat, m.mensaje, metaPrev, "audio", fichaPrev)
+      if (!portadaEnviada && fichaPrev) {
+        try { await m.reply(fichaPrev); portadaEnviada = true } catch (e) { console.log(`[PLAY] m.reply fallo: ${String(e?.message || e).slice(0, 120)}`) }
+      }
+    }
+
+    const { verificarAudio } = await import("../../lib/media-valida.js")
+    const { obtenerCache, guardarCache } = await import("../../lib/cache-descargas.js")
+    const { adquirirSlot } = await import("../../lib/cola-descargas.js")
+
+    const botId = process.env.SUBBOT_NUM ? `subbot ${process.env.SUBBOT_NUM}` : "principal"
+    const cacheId = metaPrev?.videoId || videoIdQuery || ""
+
+    let elegido = null
+    let bajado = null
+    let desdeCache = false
+    const cacheHit = cacheId ? obtenerCache(cacheId, "audio") : null
+    if (cacheHit) {
+      desdeCache = true
+      const tmp = path.join(process.cwd(), `zenith_audio_cache_${Date.now()}.mp3`)
+      fs.copyFileSync(cacheHit.archivo, tmp)
+      archivoCrudo = tmp
+      elegido = { archivo: tmp, meta: cacheHit.meta }
+      bajado = { videoId: cacheHit.meta?.videoId || cacheId, titulo: cacheHit.meta?.titulo || consulta, meta: cacheHit.meta }
+      console.log(`[PLAY] ${botId} salió de caché, tardó 0s`)
+    } else {
+      const slot = await adquirirSlot(botId)
+      let ultimoErr = null
+      try {
+        for (let intento = 1; intento <= 3; intento++) {
+          try {
+            const t0 = Date.now()
+            elegido = await porZetaCore(consulta)
+            archivoCrudo = elegido.archivo
+            bajado = { videoId: elegido.meta?.videoId || "", titulo: elegido.meta?.titulo || consulta, meta: elegido.meta }
+            const vid = elegido.meta?.videoId || cacheId
+            if (vid) guardarCache(vid, "audio", archivoCrudo, elegido.meta)
+            console.log(`[PLAY] ${botId} intento ${intento} ok, tardó ${Math.round((Date.now() - t0) / 1000)}s`)
+            ultimoErr = null
+            break
+          } catch (e) {
+            ultimoErr = e
+            console.log(`[PLAY] ${botId} intento ${intento} falló: ${String(e?.message || e).slice(0, 120)}`)
+            if (intento < 3) await new Promise((r) => setTimeout(r, 2000 * intento))
+          }
+        }
+        if (ultimoErr) throw ultimoErr
+      } finally {
+        slot()
+      }
+    }
+    archivoLocal = await verificarAudio(await dejarAudio(archivoCrudo))
+
+    let meta = bajado.meta || metaPrev || {
+      videoId: bajado.videoId || "",
+      titulo: bajado.titulo || consulta,
+      link: bajado.videoId ? `https://www.youtube.com/watch?v=${bajado.videoId}` : "",
+      miniatura: bajado.videoId ? `https://i.ytimg.com/vi/${bajado.videoId}/hqdefault.jpg` : ""
+    }
+
+    if (!portadaEnviada) {
+      const ficha = captionFicha(meta, "audio")
+      if (meta.videoId || meta.miniatura) {
+        portadaEnviada = await enviarPortadaCompuesta(sock, m.chat, m.mensaje, meta, "audio", ficha)
+      }
+      if (!portadaEnviada && ficha) await m.reply(ficha)
+    }
+
+    const mimetype = mimetypeDe(archivoLocal)
+    if (fs.statSync(archivoLocal).size > LIMITE_MEDIA) {
+      await sock.sendMessage(
+        m.chat,
+        { document: { url: archivoLocal }, mimetype, fileName: `erzabot_audio${path.extname(archivoLocal) || ".mp3"}` },
+        { quoted: m.mensaje || undefined }
+      )
+    } else {
+      await sock.sendMessage(
+        m.chat,
+        { audio: fs.readFileSync(archivoLocal), mimetype, ptt: false },
+        { quoted: m.mensaje || undefined }
+      )
+    }
+    m.reaccionar(["✅", "🎶"]).catch(() => {})
+  } catch (error) {
+    console.log(`[PLAY] fallo: ${String(error?.message || error).slice(0, 160)}`)
+    await m.reply("> ⋆｡°✩ 𝐄𝐫𝐳𝐚𝐁𝐨𝐭-𝐌𝐃 ✩°｡⋆ 💙\n> ╭─「 ❌ 𝐄𝐑𝐑𝐎𝐑 𝐄𝐍 𝐋𝐀 𝐃𝐄𝐒𝐂𝐀𝐑𝐆𝐀 」\n\n> No se pudo descargar 🩵\n> Probá de nuevo en un rato ✨")
+  } finally {
+    if (archivoLocal) removeFile(archivoLocal)
+    if (archivoCrudo && archivoCrudo !== archivoLocal) removeFile(archivoCrudo)
+  }
+}
+
+export default {
+  command: ["play", "audio", "mp3", "playaudio", "ytaudio", "song", "musica", "ytmp3", "yt"],
+  category: "descargas",
+  group: false,
+  admin: false,
+  botAdmin: false,
+  owner: false,
+  description: "Descarga el audio de un video de YouTube",
+  async execute(sock, m, args, ctx) {
+    const consulta = String(args.join(" ") || "").trim()
+    if (!consulta) {
+      await m.reply(panel("USO DEL COMANDO", `> Escribí un nombre o un link:\n> *${ctx.prefix}play nombre de la canción*\n> *${ctx.prefix}play https://youtu.be/xxxx*`))
+      return
+    }
+
+    m.reaccionar(["⏳", "🎧", "🔎"]).catch(() => {})
+    try { await m.reply("🔎 Buscando audio...") } catch (e) { console.log(`[PLAY] aviso inicial fallo: ${String(e?.message || e).slice(0, 120)}`) }
+
+    await seguirHasta(bajarYEnviar(sock, m, consulta))
+  }
+}
