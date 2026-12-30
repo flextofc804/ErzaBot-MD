@@ -1,5 +1,6 @@
 import fs from "fs"
 import path from "path"
+import sharp from "sharp"
 import { execFile } from "child_process"
 import { promisify } from "util"
 
@@ -289,6 +290,108 @@ async function scrapingFacebook(url) {
   return salida
 }
 
+const PLANTILLA_FB = path.join(process.cwd(), "media", "fb-plantilla.png")
+const FRAME_X0 = Math.round(1296 * 0.64)
+const FRAME_Y0 = Math.round(1616 * 0.19)
+const FRAME_W = Math.round(1296 * 0.34)
+const FRAME_H = Math.round(1616 * 0.37)
+const TEXT_X = Math.round(1296 * 0.18)
+const TEXT_MAX_X = Math.round(1296 * 0.63)
+const MAX_TEXT_W = TEXT_MAX_X - TEXT_X
+const CIRCLE_X = Math.round(1296 * 0.12)
+const BOXES_Y = [0.31, 0.41, 0.50, 0.59, 0.68, 0.77].map((p) => Math.round(1616 * p))
+
+function wrapText(text, maxChars, maxLines) {
+  const words = String(text || "").split(/\s+/).filter(Boolean)
+  const lines = []
+  let cur = ""
+  let i = 0
+  for (; i < words.length; i++) {
+    const w = words[i]
+    if (!cur) cur = w
+    else if (cur.length + 1 + w.length <= maxChars) cur += " " + w
+    else {
+      lines.push(cur)
+      cur = w
+      if (lines.length === maxLines) break
+    }
+  }
+  if (cur && lines.length < maxLines) lines.push(cur)
+  if (i < words.length && lines.length) {
+    const lastIdx = lines.length - 1
+    if (lines[lastIdx].length + 3 <= maxChars) lines[lastIdx] += "..."
+    else lines[lastIdx] = lines[lastIdx].slice(0, Math.max(1, maxChars - 3)) + "..."
+  }
+  if (lines.length > maxLines) lines.splice(maxLines)
+  return lines.length ? lines : [""]
+}
+function escXml(s) {
+  return String(s || "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+}
+async function generarImagenFb({ titulo, pagina, duracion, likes, peso, link, firma, miniatura }) {
+  const datos = [
+    { icon: "💧", label: "Título:", value: titulo, twoLines: true, size: 40, shrink: false },
+    { icon: "👤", label: "Página:", value: pagina, twoLines: true, size: 38, shrink: false },
+    { icon: "⏱️", label: "Duración:", value: duracion, twoLines: false, size: 38, shrink: false },
+    { icon: "❤️", label: "Likes:", value: likes, twoLines: false, size: 38, shrink: false },
+    { icon: "📦", label: "Peso:", value: peso, twoLines: false, size: 38, shrink: false },
+    { icon: "🔗", label: "Link:", value: link, twoLines: false, size: 34, shrink: true }
+  ]
+  let svg = `<svg width="1296" height="1616" xmlns="http://www.w3.org/2000/svg">`
+  svg += `<text x="648" y="${Math.round(1616 * 0.13)}" text-anchor="middle" font-family="Times New Roman, serif" font-size="62" font-weight="bold" fill="white" stroke="#1e40af" stroke-width="2" paint-order="stroke fill">${escXml("💙 Facebook Download 💙")}</text>`
+  datos.forEach((d, idx) => {
+    const y = BOXES_Y[idx]
+    svg += `<text x="${CIRCLE_X}" y="${y + 12}" text-anchor="middle" font-family="Segoe UI Emoji, Apple Color Emoji, Noto Color Emoji, sans-serif" font-size="40" fill="white">${escXml(d.icon)}</text>`
+    const value = d.value ? `${d.label} ${d.value}` : `${d.label} -`
+    const sizes = d.shrink ? [d.size, 30, 26, 22] : [d.size, d.size - 6, d.size - 12]
+    const maxLines = d.twoLines ? 2 : 1
+    let fontSize = d.size
+    let lines = [value]
+    for (const fs of sizes) {
+      const maxChars = Math.max(8, Math.floor(MAX_TEXT_W / (fs * 0.5)))
+      lines = wrapText(value, maxChars, maxLines)
+      const maxLineLen = lines.reduce((a, b) => Math.max(a, b.length), 0)
+      const estWidth = maxLineLen * fs * 0.5
+      if (estWidth <= MAX_TEXT_W || fs === sizes[sizes.length - 1]) {
+        fontSize = fs
+        break
+      }
+    }
+    const lineHeight = Math.round(fontSize * 1.25)
+    const startY = y - Math.round(((lines.length - 1) * lineHeight) / 2) + 10
+    lines.forEach((line, i) => {
+      svg += `<text x="${TEXT_X}" y="${startY + i * lineHeight}" font-family="Times New Roman, serif" font-size="${fontSize}" fill="white">${escXml(line)}</text>`
+    })
+  })
+  const firmaY = Math.round(1616 * 0.89)
+  svg += `<text x="648" y="${firmaY}" text-anchor="middle" font-family="Times New Roman, serif" font-size="46" font-weight="bold" fill="white" stroke="#1e40af" stroke-width="2" paint-order="stroke fill">${escXml("🌊 " + firma)}</text>`
+  svg += `</svg>`
+
+  let thumbBuf = null
+  if (miniatura) {
+    try {
+      const r = await fetch(miniatura, { signal: AbortSignal.timeout(10000) })
+      if (r.ok) {
+        const buf = Buffer.from(await r.arrayBuffer())
+        const resized = await sharp(buf).resize(FRAME_W, FRAME_H, { fit: "cover" }).png().toBuffer()
+        const mask = Buffer.from(`<svg width="${FRAME_W}" height="${FRAME_H}"><rect x="0" y="0" width="${FRAME_W}" height="${FRAME_H}" rx="24" ry="24" fill="white"/></svg>`)
+        thumbBuf = await sharp(resized).composite([{ input: mask, blend: "dest-in" }]).png().toBuffer()
+      }
+    } catch (e) {
+      console.log(`[FB] portada fallo: ${String(e?.message || e).slice(0, 120)}`)
+    }
+  }
+  const composites = []
+  if (thumbBuf) composites.push({ input: thumbBuf, left: FRAME_X0, top: FRAME_Y0 })
+  composites.push({ input: Buffer.from(svg), left: 0, top: 0 })
+  const out = await sharp(PLANTILLA_FB).composite(composites).png().toBuffer()
+  return out
+}
+
 export default {
   command: ["facebook", "fb"],
   category: "descargas",
@@ -396,20 +499,29 @@ export default {
         ? (String(sock.user?.name || "").trim() || String(ctx?.instancia || "").trim() || "Sub-Bot")
         : "JuviaBot-MD"
 
-      const caption = captionFacebook({
-        titulo,
-        pagina: paginaNombre,
-        duracion: duracionStr,
-        likes: likesStr,
-        peso: fmtPeso(peso),
-        link: resuelto.final || urlOriginal,
-        firma
-      })
+      let imagenBuffer = null
+      try {
+        imagenBuffer = await generarImagenFb({
+          titulo,
+          pagina: paginaNombre,
+          duracion: duracionStr,
+          likes: likesStr,
+          peso: fmtPeso(peso),
+          link: resuelto.final || urlOriginal,
+          firma,
+          miniatura: pagina?.miniatura
+        })
+      } catch (e) {
+        console.log(`[FB] imagen fallo: ${String(e?.message || e).slice(0, 160)}`)
+      }
+      if (imagenBuffer) {
+        try { await sock.sendMessage(m.chat, { image: imagenBuffer, mimetype: "image/png" }) } catch (e) { console.log(`[FB] envio imagen fallo: ${String(e?.message || e).slice(0, 120)}`) }
+      }
 
       if (peso > LIMITE_VIDEO) {
-        await sock.sendMessage(m.chat, { document: { url: archivo }, mimetype: "video/mp4", fileName: "erzabot_facebook.mp4", caption })
+        await sock.sendMessage(m.chat, { document: { url: archivo }, mimetype: "video/mp4", fileName: "erzabot_facebook.mp4" })
       } else {
-        await sock.sendMessage(m.chat, { video: fs.readFileSync(archivo), mimetype: "video/mp4", caption })
+        await sock.sendMessage(m.chat, { video: fs.readFileSync(archivo), mimetype: "video/mp4" })
       }
       m.reaccionar(["✅"]).catch(() => {})
       console.log(`[FB] OK proveedor=${proveedor} calidad=HD peso=${peso} tiempo=${Date.now() - tInicio}ms`)
