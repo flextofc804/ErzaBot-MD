@@ -523,31 +523,22 @@ export default {
       const esSubBot = /^SUB-BOT/i.test(String(ctx?.instancia || ""))
       const firma = esSubBot
         ? (String(sock.user?.name || "").trim() || String(ctx?.instancia || "").trim() || "Sub-Bot")
-        : "ErzaBot-MD"
+        : "JuviaBot-MD"
 
-      let imagenBuffer = null
-      try {
-        imagenBuffer = await generarImagenFb({
-          titulo,
-          pagina: paginaNombre,
-          duracion: duracionStr,
-          likes: likesStr,
-          peso: fmtPeso(peso),
-          link: resuelto.final || urlOriginal,
-          firma,
-          miniatura: pagina?.miniatura
-        })
-      } catch (e) {
-        console.log(`[FB] imagen fallo: ${String(e?.message || e).slice(0, 160)}`)
-      }
-      if (imagenBuffer) {
-        try { await sock.sendMessage(m.chat, { image: imagenBuffer, mimetype: "image/png" }) } catch (e) { console.log(`[FB] envio imagen fallo: ${String(e?.message || e).slice(0, 120)}`) }
-      }
+      const caption = captionFacebook({
+        titulo,
+        pagina: paginaNombre,
+        duracion: duracionStr,
+        likes: likesStr,
+        peso: fmtPeso(peso),
+        link: resuelto.final || urlOriginal,
+        firma
+      })
 
       if (peso > LIMITE_VIDEO) {
-        await sock.sendMessage(m.chat, { document: { url: archivo }, mimetype: "video/mp4", fileName: "erzabot_facebook.mp4" })
+        await sock.sendMessage(m.chat, { document: { url: archivo }, mimetype: "video/mp4", fileName: "erzabot_facebook.mp4", caption })
       } else {
-        await sock.sendMessage(m.chat, { video: fs.readFileSync(archivo), mimetype: "video/mp4" })
+        await sock.sendMessage(m.chat, { video: fs.readFileSync(archivo), mimetype: "video/mp4", caption })
       }
       m.reaccionar(["✅"]).catch(() => {})
       console.log(`[FB] OK proveedor=${proveedor} calidad=HD peso=${peso} tiempo=${Date.now() - tInicio}ms`)
