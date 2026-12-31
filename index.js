@@ -11,6 +11,7 @@ import path from "path"
 import { fileURLToPath } from "url"
 import QRCode from "qrcode"
 import { obtenerDB, guardarDB } from "./lib/db.js"
+import { envolverEnvioCanal, resolverCanal } from "./lib/canal.js"
 import { cargarComandos, procesarMensaje, comandosDisponibles, desenvuelto, extraerTexto } from "./lib/handler.js"
 import subbots from "./lib/subbotManager.js"
 import { iniciarPanelWeb } from "./web/panel.js"
@@ -165,6 +166,14 @@ async function iniciarPrincipal() {
   presenciaPrincipal = presencia
   registrarEventosGrupo(sock, "BOT PRINCIPAL")
   subbots.registrarSockAvisos(sock)
+  envolverEnvioCanal(sock, {
+    alEnviar: (respuesta) => {
+      if (respuesta?.key?.id) {
+        idsPropios.set(String(respuesta.key.id), Date.now())
+        if (idsPropios.size > 5000) idsPropios.clear()
+      }
+    }
+  })
 
   const envioBase = sock.sendMessage.bind(sock)
   sock.sendMessage = async (...args) => {
@@ -213,6 +222,7 @@ async function iniciarPrincipal() {
         reconexiones: principalReconexiones
       })
       logEvento("BOT PRINCIPAL", `socket abierto (conexión WhatsApp) como +${propio}`)
+      resolverCanal(sock).catch(() => {})
       if (!yaAvisoConectado) {
         yaAvisoConectado = true
         logActivo({ numero: propio, version: VERSION_BOT, subbots: subbots.total() })

@@ -176,6 +176,8 @@ npm start
 | `PREFIJO` | Prefijo principal del bot (por defecto `#`). |
 | `JUVIA_CLAVE_MENU` | Clave para el menú secreto `.juviabot`. |
 | `NEXURY_API_KEY` | Key de la API para `.play`, `.play2` y `.s2`. Se lee de `.env` o de `nexury.txt` (no se sube al repo). |
+| `CANAL_CODIGO` / `CANAL_LINK` | Canal oficial de WhatsApp. La ID `@newsletter` y el nombre se resuelven al arrancar con `newsletterMetadata("invite", CANAL_CODIGO)` y quedan en memoria. |
+| `GRUPO_ID` / `GRUPO_CODIGO` | Grupo oficial para el comando manual `.grupo` (solo dueño). |
 
 ### `.env` (opcional)
 

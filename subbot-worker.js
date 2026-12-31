@@ -11,6 +11,7 @@ import pino from "pino"
 import fs from "fs"
 import path from "path"
 import { fileURLToPath } from "url"
+import { envolverEnvioCanal, resolverCanal } from "./lib/canal.js"
 import { cargarComandos, procesarMensaje, desenvuelto, extraerTexto } from "./lib/handler.js"
 import { logSubbot, logEvento, logError, logCodigo, logEnvio, logEntrante, esErrorIgnorable, horaActual } from "./lib/logger.js"
 import { registrarEventosGrupo } from "./lib/eventos-grupo.js"
@@ -494,6 +495,7 @@ async function conectar(reconexion = false) {
       numero: NUMERO
     })
     presenciaActual = presenciaConexion
+    envolverEnvioCanal(newSock)
     const envioBase = newSock.sendMessage.bind(newSock)
     newSock.sendMessage = async (...args) => {
       let resultado
@@ -576,6 +578,7 @@ async function conectar(reconexion = false) {
       const { connection, lastDisconnect } = actualizacion || {}
       if (connection === "open") {
         logSubbot(`+${NUMERO}`, "socket abierto (conexión WhatsApp)")
+        resolverCanal(newSock).catch(() => {})
         intentos = 0
         fallosSesion = 0
         conectadoAhora = true

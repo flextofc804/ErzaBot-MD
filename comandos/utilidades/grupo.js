@@ -1,5 +1,5 @@
 import { panel } from "../../lib/handler.js"
-import { GRUPO_ID } from "../../config.js"
+import { GRUPO_ID, GRUPO_CODIGO } from "../../config.js"
 
 export default {
   command: ["grupo", "invitargrupo", "joingroup", "vergrupo"],
@@ -7,7 +7,7 @@ export default {
   group: false,
   admin: false,
   botAdmin: false,
-  owner: false,
+  owner: true,
   soloPrincipal: true,
   description: "Invitacion al grupo oficial con boton Unirme al grupo",
   async execute(sock, m, args, ctx) {
@@ -16,7 +16,11 @@ export default {
       return
     }
     try {
-      const code = await sock.groupInviteCode(GRUPO_ID)
+      let code = GRUPO_CODIGO || ""
+      try {
+        code = (await sock.groupInviteCode(GRUPO_ID)) || code
+      } catch {}
+      if (!code) throw new Error("no se pudo obtener el codigo de invitacion")
       let subject = GRUPO_ID
       try {
         const meta = await sock.groupMetadata(GRUPO_ID)

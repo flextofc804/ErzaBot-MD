@@ -18,6 +18,7 @@ import path from "path"
 import { fileURLToPath } from "url"
 import { menuOrder, menuAliases, menuCategories } from "../../menus.js"
 import { JUVIA_CLAVE_MENU } from "../../config.js"
+import { contextoConCanal } from "../../lib/canal.js"
 
 const DIR = path.dirname(fileURLToPath(import.meta.url))
 const BANNER_LOCAL = path.join(DIR, "juvia-banner.jpg")
@@ -360,7 +361,8 @@ async function mandarFlowGalaxy(ctx, key) {
             nativeFlowMessage: proto.Message.InteractiveMessage.NativeFlowMessage.create({
               buttons: botonesGalaxy(key),
               messageParamsJson: "{}"
-            })
+            }),
+            contextInfo: contextoConCanal()
           })
         }
       }
@@ -447,7 +449,8 @@ async function mandarFlow(ctx, texto, botones) {
             }),
             body: proto.Message.InteractiveMessage.Body.create({ text: texto }),
             footer: proto.Message.InteractiveMessage.Footer.create({ text: `${ARBOL} ${FELIZ} ${COPO} ${CORAZON} ${ROJO} #E53935` }),
-            nativeFlowMessage: proto.Message.InteractiveMessage.NativeFlowMessage.create({ buttons: botones })
+            nativeFlowMessage: proto.Message.InteractiveMessage.NativeFlowMessage.create({ buttons: botones }),
+            contextInfo: contextoConCanal()
           })
         }
       }

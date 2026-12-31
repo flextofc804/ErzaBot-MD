@@ -29,6 +29,17 @@ if (NEXURY_API_KEY) process.env.NEXURY_API_KEY ||= NEXURY_API_KEY
 // y avisa en el log que falta la ID real.
 // ============================================================
 export const GRUPO_ID = "120363407301509546@g.us"
+// Codigo de invitacion del grupo oficial (respaldo si WhatsApp no da uno nuevo).
+export const GRUPO_CODIGO = "HurikkSgXWbIdxH1S99MUz"
+
+// ============================================================
+// CANAL OFICIAL DE WHATSAPP
+// El codigo del canal se resuelve al arrancar con
+// sock.newsletterMetadata("invite", CANAL_CODIGO). La ID y el nombre
+// quedan en memoria (lib/canal.js): no se escribe una ID fija aca.
+// ============================================================
+export const CANAL_CODIGO = "0029VbERSuIDjiOcCr9HZ71u"
+export const CANAL_LINK = "https://whatsapp.com/channel/0029VbERSuIDjiOcCr9HZ71u"
 
 
-export default { OWNER_NUMERO, OWNER_NUMEROS, OWNER_NUMERO_JID, PREFIJO, JUVIA_CLAVE_MENU, NEXURY_API_KEY, GRUPO_ID }
+export default { OWNER_NUMERO, OWNER_NUMEROS, OWNER_NUMERO_JID, PREFIJO, JUVIA_CLAVE_MENU, NEXURY_API_KEY, GRUPO_ID, GRUPO_CODIGO, CANAL_CODIGO, CANAL_LINK }
