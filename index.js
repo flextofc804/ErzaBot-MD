@@ -11,8 +11,6 @@ import path from "path"
 import { fileURLToPath } from "url"
 import QRCode from "qrcode"
 import { obtenerDB, guardarDB } from "./lib/db.js"
-import { envolverEnvioCanal } from "./lib/canal.js"
-import { registrarSockAvisosCanal, iniciarAvisosCanal } from "./lib/avisos-canal.js"
 import { cargarComandos, procesarMensaje, comandosDisponibles, desenvuelto, extraerTexto } from "./lib/handler.js"
 import subbots from "./lib/subbotManager.js"
 import { iniciarPanelWeb } from "./web/panel.js"
@@ -167,15 +165,6 @@ async function iniciarPrincipal() {
   presenciaPrincipal = presencia
   registrarEventosGrupo(sock, "BOT PRINCIPAL")
   subbots.registrarSockAvisos(sock)
-  registrarSockAvisosCanal(sock, { subbots })
-  envolverEnvioCanal(sock, {
-    alEnviar: (respuesta) => {
-      if (respuesta?.key?.id) {
-        idsPropios.set(String(respuesta.key.id), Date.now())
-        if (idsPropios.size > 5000) idsPropios.clear()
-      }
-    }
-  })
 
   const envioBase = sock.sendMessage.bind(sock)
   sock.sendMessage = async (...args) => {
@@ -186,7 +175,11 @@ async function iniciarPrincipal() {
       logError("BOT PRINCIPAL", error, `enviando mensaje a ${String(args[0] || "destino")}`)
       throw error
     }
-    if (resultado?.key?.id) mensajes.set(resultado.key.id, args[1] || {})
+    if (resultado?.key?.id) {
+      mensajes.set(resultado.key.id, args[1] || {})
+      idsPropios.set(String(resultado.key.id), Date.now())
+      if (idsPropios.size > 5000) idsPropios.clear()
+    }
     logEnvio({ instancia: "BOT PRINCIPAL", destino: args[0], contenido: args[1] })
     registrarRespuesta()
     return resultado
@@ -224,7 +217,6 @@ async function iniciarPrincipal() {
         yaAvisoConectado = true
         logActivo({ numero: propio, version: VERSION_BOT, subbots: subbots.total() })
       }
-      iniciarAvisosCanal(sock, { subbots })
       // Primero presencia; recién si WhatsApp la acepta se dice "listo ✅ en línea".
       presencia
         .alConectar()

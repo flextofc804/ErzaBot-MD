@@ -11,7 +11,6 @@ import pino from "pino"
 import fs from "fs"
 import path from "path"
 import { fileURLToPath } from "url"
-import { envolverEnvioCanal } from "./lib/canal.js"
 import { cargarComandos, procesarMensaje, desenvuelto, extraerTexto } from "./lib/handler.js"
 import { logSubbot, logEvento, logError, logCodigo, logEnvio, logEntrante, esErrorIgnorable, horaActual } from "./lib/logger.js"
 import { registrarEventosGrupo } from "./lib/eventos-grupo.js"
@@ -521,7 +520,6 @@ async function conectar(reconexion = false) {
     }
 
     registrarEventosGrupo(newSock, `SUB-BOT +${NUMERO}`)
-    envolverEnvioCanal(newSock)
     newSock.ev.on("creds.update", async () => {
       try {
         await saveCreds()
