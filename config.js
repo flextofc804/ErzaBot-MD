@@ -21,8 +21,14 @@ export const NEXURY_API_KEY = ""
 // lib/nexury.js lee la key de la variable de entorno: la copiamos al arrancar.
 if (NEXURY_API_KEY) process.env.NEXURY_API_KEY ||= NEXURY_API_KEY
 
-// ID del grupo que se muestra como "Ver grupo" en las respuestas del bot
-export const GRUPO_ID = "120363000000000000@g.us"
+// ============================================================
+// ID DEL GRUPO (pegala aca una sola vez)
+// Debe ser el remoteJid del grupo terminado en @g.us
+// (usa .idgrupo dentro del grupo o .misgrupos para obtenerla).
+// Dejalo vacio si aun no la tenes: el bot manda el mensaje normal
+// y avisa en el log que falta la ID real.
+// ============================================================
+export const GRUPO_ID = ""
 
 // Canal oficial de WhatsApp del bot
 export const CANAL_JID = "120363433868379666@newsletter"
