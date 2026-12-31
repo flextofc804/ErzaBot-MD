@@ -686,9 +686,9 @@ async function descargarVideoAdaptativo(consulta, alTenerInfo) {
 
   // Selector adaptativo por peso (720 si entra en 60 MB, si no 480, si no 360).
   const selector =
-    "bv*[height<=720][filesize<60M][vcodec^=avc1][ext=mp4]+ba[ext=m4a]/" +
-    "bv*[height<=720][filesize<60M][vcodec^=avc1]+ba[ext=m4a]/" +
-    "bv*[height<=480][filesize<60M][vcodec^=avc1][ext=mp4]+ba[ext=m4a]/" +
+    "bv*[height<=720][filesize_approx<60M][vcodec^=avc1][ext=mp4]+ba[ext=m4a]/" +
+    "bv*[height<=720][filesize_approx<60M][vcodec^=avc1]+ba[ext=m4a]/" +
+    "bv*[height<=480][filesize_approx<60M][vcodec^=avc1][ext=mp4]+ba[ext=m4a]/" +
     "bv*[height<=360][vcodec^=avc1][ext=mp4]+ba[ext=m4a]/" +
     "b[height<=720]/b"
 

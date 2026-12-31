@@ -1105,7 +1105,7 @@ async function descargarVideoLocalInterno(consulta, opciones = {}) {
   }
   let ultimoError = null
 
-  for (const cliente of ["tv_embedded", null]) {
+  for (const cliente of [null, "tv_embedded"]) {
     try {
       const r = await intentoLocal(binary, url, destino, { ...extras, cliente, noCheckFormats: true })
       const fin = resolverArchivoLocal(r.ruta, prefijo)
@@ -2788,8 +2788,8 @@ export async function descargarYoutubeLocal(consulta, tipo = "video", opciones =
   }
   let ultimoError = null
   const intentos = esAudio
-    ? [[formatos[0], "tv_embedded"], [formatos[0], null]]
-    : [[formatos[0], "tv_embedded"], [formatos[0], null]]
+    ? [[formatos[0], null]]
+    : [[formatos[0], null], [formatos[0], "tv_embedded"]]
   for (const [formato, cliente] of intentos) {
     try {
       const r = await intentar(formato, cliente)
