@@ -2,15 +2,19 @@ import { panel } from "../../lib/handler.js"
 import { GRUPO_ID } from "../../config.js"
 
 export default {
-  command: ["grupo", "invitargrupo", "joingroup", "vergrupo"],
+  command: ["grupolink"],
   category: "utilidades",
   group: false,
   admin: false,
   botAdmin: false,
   owner: false,
-  soloPrincipal: true,
-  description: "Invitacion al grupo oficial con boton Unirme al grupo",
+  description: "Prueba: envia la invitacion al grupo oficial con boton Unirme al grupo",
   async execute(sock, m, args, ctx) {
+    // Silencio total en sub-bots: solo el bot oficial responde.
+    if (process.env.SUBBOT_NUM) return
+    // Silencio total para no owners.
+    if (!m.esOwner) return
+
     if (!GRUPO_ID || !GRUPO_ID.endsWith("@g.us")) {
       await m.reply(panel("GRUPO", "> Falta configurar GRUPO_ID en config.js"))
       return
@@ -22,6 +26,7 @@ export default {
         const meta = await sock.groupMetadata(GRUPO_ID)
         if (meta?.subject) subject = meta.subject
       } catch {}
+
       await sock.sendMessage(
         m.chat,
         {
@@ -35,10 +40,11 @@ export default {
         },
         m.isGroup ? { quoted: m.mensaje } : {}
       )
-      console.log("[grupo] Invitacion enviada. codigo:", code, "grupo:", subject)
+      console.log("[grupolink] Invitacion enviada. codigo:", code, "grupo:", subject)
     } catch (error) {
-      console.warn("[grupo] No se pudo generar la invitacion:", String(error?.message || error))
-      await m.reply(panel("GRUPO", `> No se pudo generar la invitacion: ${String(error?.message || error).slice(0, 200)}`))
+      const msg = String(error?.message || error)
+      console.warn("[grupolink] No se pudo generar la invitacion:", msg)
+      await m.reply(panel("GRUPO", `> No se pudo generar la invitacion: ${msg.slice(0, 200)}`))
     }
   }
 }
