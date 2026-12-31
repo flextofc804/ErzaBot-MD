@@ -92,34 +92,34 @@ async function bajarYEnviar(sock, m, consulta) {
 
     // 1) Datos: para link/ID no hay red (xcasperMeta local); para nombre busca.
     const mId = String(consulta).match(/(?:v=|youtu\.be\/|shorts\/|embed\/|live\/)([A-Za-z0-9_-]{11})/)
-    const videoIdQuery = mId ? mId[1] : (/^[A-Za-z0-9_-]{11}$/.test(String(consulta).trim()) ? String(consulta).trim() : "")
-    try {
-      const { xcasperMeta } = await import("../../lib/xcasper.js")
-      const mx = await conTimeout(xcasperMeta(consulta), 8000, "xcasper meta")
-      if (mx?.videoId) {
-        metaPrev = {
-          videoId: mx.videoId,
-          titulo: mx.titulo || consulta,
-          link: mx.link || `https://www.youtube.com/watch?v=${mx.videoId}`,
-          miniatura: mx.miniatura || `https://i.ytimg.com/vi/${mx.videoId}/hqdefault.jpg`,
-          canal: mx.canal || "",
-          duracion: mx.duracion || 0,
-          visitas: mx.visitas || ""
-        }
+    let videoIdQuery = mId ? mId[1] : (/^[A-Za-z0-9_-]{11}$/.test(String(consulta).trim()) ? String(consulta).trim() : "")
+    if (!videoIdQuery) {
+      try {
+        const { resolveVideo } = await import("../../youtube.js")
+        const rid = await conTimeout(resolveVideo(consulta), 8000, "resolve video")
+        if (rid) videoIdQuery = rid
+      } catch (e) {
+        console.log(`[PLAY] resolveVideo fallo: ${String(e?.message || e).slice(0, 120)}`)
       }
-    } catch (e) {
-      console.log(`[PLAY] xcasperMeta fallo: ${String(e?.message || e).slice(0, 120)}`)
     }
-    if (!metaPrev && videoIdQuery) {
+    if (videoIdQuery) {
       metaPrev = {
         videoId: videoIdQuery,
         titulo: consulta,
         link: `https://www.youtube.com/watch?v=${videoIdQuery}`,
-        miniatura: `https://i.ytimg.com/vi/${videoIdQuery}/mqdefault.jpg`,
+        miniatura: `https://i.ytimg.com/vi/${videoIdQuery}/hqdefault.jpg`,
         canal: "",
         duracion: 0,
         visitas: ""
       }
+      try {
+        const r = await fetch(`https://www.youtube.com/oembed?url=https://www.youtube.com/watch?v=${videoIdQuery}&format=json`, { signal: AbortSignal.timeout(2000) })
+        if (r.ok) {
+          const j = await r.json()
+          if (j?.title) metaPrev.titulo = j.title
+          if (j?.thumbnail_url) metaPrev.miniatura = j.thumbnail_url
+        }
+      } catch {}
     }
     tDatos = Date.now()
 
@@ -162,7 +162,8 @@ async function bajarYEnviar(sock, m, consulta) {
         const tD = Date.now()
         let bajado
         try {
-          bajado = await porZetaCore(consulta, cacheId || videoIdQuery)
+          const consultaDescarga = metaPrev?.videoId ? `https://www.youtube.com/watch?v=${metaPrev.videoId}` : consulta
+          bajado = await porZetaCore(consultaDescarga, cacheId || videoIdQuery)
           archivoCrudo = bajado.archivo
         } finally {
           slot()

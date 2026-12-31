@@ -71,38 +71,30 @@ function explicarError(mensaje) {
 // Manda el video como video normal (se ve y suena en el chat). Si WhatsApp
 // rechaza la subida, reintenta una vez y devuelve el error.
 async function mandarVideo(sock, m, media) {
-  for (let intento = 1; intento <= 2; intento++) {
-    try {
-      await sock.sendMessage(
-        m.chat,
-        { video: media, mimetype: "video/mp4" },
-        { quoted: m.mensaje || undefined }
-      )
-      return null
-    } catch (e) {
-      if (intento === 2) return e
-      await new Promise((r) => setTimeout(r, 4000 * intento))
-    }
+  try {
+    await sock.sendMessage(
+      m.chat,
+      { video: media, mimetype: "video/mp4" },
+      { quoted: m.mensaje || undefined }
+    )
+    return null
+  } catch (e) {
+    return e
   }
-  return null
 }
 
 // Ultimo recurso: manda el video como documento para que igual llegue.
 async function mandarDocumento(sock, m, media, nombreArchivo, existeArchivo) {
-  for (let intento = 1; intento <= 3; intento++) {
-    try {
-      await sock.sendMessage(
-        m.chat,
-        { document: media, mimetype: "video/mp4", fileName: nombreArchivo },
-        { quoted: m.mensaje || undefined }
-      )
-      return null
-    } catch (e) {
-      if (intento === 3 || (existeArchivo && !existeArchivo())) return e
-      await new Promise((r) => setTimeout(r, 6000 * intento))
-    }
+  try {
+    await sock.sendMessage(
+      m.chat,
+      { document: media, mimetype: "video/mp4", fileName: nombreArchivo },
+      { quoted: m.mensaje || undefined }
+    )
+    return null
+  } catch (e) {
+    return e
   }
-  return null
 }
 
 function ffmpegBinario() {
@@ -692,7 +684,12 @@ async function descargarVideoAdaptativo(consulta, alTenerInfo) {
     }
   }
 
-  // 2) Calidad adaptativa segun duracion, resolucion original y peso estimado.
+  // 2) La tarjeta arranca ya, en paralelo con la descarga (no esperar formatos).
+  if (alTenerInfo) {
+    try { alTenerInfo(meta) } catch {}
+  }
+
+  // 3) Calidad adaptativa segun duracion, resolucion original y peso estimado.
   const sel = elegirCalidadVideo({
     duracionSeg: meta.duracion,
     formatos: info?.formatos || [],
@@ -702,11 +699,6 @@ async function descargarVideoAdaptativo(consulta, alTenerInfo) {
   console.log(
     `[PLAY2] ${hora()} formato elegido: ${sel.altura}p (original ${sel.original || "?"}p), estimado ${sel.estimadoMB || "?"} MB, ${sel.motivo}`
   )
-
-  // 3) La tarjeta arranca ya, en paralelo con la descarga.
-  if (alTenerInfo) {
-    try { alTenerInfo(meta) } catch {}
-  }
 
   let archivo = null
   let calidadFinal = `${sel.altura}p`

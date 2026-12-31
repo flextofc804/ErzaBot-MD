@@ -943,7 +943,7 @@ async function intentoLocal(binary, url, destino, extras) {
     "--merge-output-format", "mp4",
     "--max-filesize", TAMANO_MAXIMO_LOCAL,
     "--no-playlist", "--no-warnings", "--geo-bypass", "--no-mtime", "--no-simulate", "--user-agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
-    "--retries", "2", "--fragment-retries", "2", "--socket-timeout", "15",
+    "--retries", "1", "--fragment-retries", "1", "--socket-timeout", "10",
     "--concurrent-fragments", "4",
     "--newline", "--progress",
     "--print", "after_move:filepath",
@@ -1100,7 +1100,7 @@ async function descargarVideoLocalInterno(consulta, opciones = {}) {
   }
   let ultimoError = null
 
-  for (const cliente of [null, "android_vr", "ios"]) {
+  for (const cliente of ["tv_embedded", null]) {
     try {
       const r = await intentoLocal(binary, url, destino, { ...extras, cliente })
       const fin = resolverArchivoLocal(r.ruta, prefijo)
@@ -2657,49 +2657,59 @@ export async function obtenerInfoYoutube(consulta, opciones = {}) {
       ? texto
       : `ytsearch1:${texto}`
   const cookiesPath = path.join(root, "cookies.txt")
-  const args = ["--dump-json", "--no-download", "--no-playlist", "--no-warnings", "--geo-bypass", "--skip-download"]
-  if (fs.existsSync(cookiesPath)) args.push("--cookies", cookiesPath)
-  const base = path.basename(String(process.execPath || "")).toLowerCase()
-  if (base.includes("node")) args.push("--js-runtimes", `node:${process.execPath}`)
-  args.push(entrada)
-  const { stdout } = await ejecutar(binary, args, {
-    timeout: Number(opciones?.timeoutMs) > 0 ? Number(opciones.timeoutMs) : 25000,
-    maxBuffer: 64 * 1024 * 1024,
-    windowsHide: true,
-    cwd: root
-  })
-  const linea = String(stdout || "").split(/\r?\n/).map((l) => l.trim()).find((l) => l.startsWith("{"))
-  if (!linea) throw new Error("yt-dlp no devolvio informacion del video")
-  const j = JSON.parse(linea)
-  const id = extractVideoId(String(j.id || "")) || idDirecto || ""
-  const formatos = (Array.isArray(j.formats) ? j.formats : []).map((f) => ({
-    format_id: f.format_id,
-    ext: f.ext,
-    vcodec: f.vcodec,
-    acodec: f.acodec,
-    height: Number(f.height) || 0,
-    width: Number(f.width) || 0,
-    fps: Number(f.fps) || 0,
-    tbr: Number(f.tbr) || 0,
-    abr: Number(f.abr) || 0,
-    filesize: Number(f.filesize) || 0,
-    filesize_approx: Number(f.filesize_approx) || 0,
-    protocol: f.protocol || ""
-  }))
-  return {
-    videoId: id,
-    titulo: String(j.title || ""),
-    canal: String(j.channel || j.uploader || ""),
-    visitas: Number(j.view_count) || 0,
-    likes: Number(j.like_count) || 0,
-    duracion: Number(j.duration) || 0,
-    miniatura: String(j.thumbnail || (id ? `https://i.ytimg.com/vi/${id}/hqdefault.jpg` : "")),
-    publicacion: String(j.upload_date || ""),
-    descripcion: String(j.description || "").slice(0, 140),
-    alturaMaxima: Math.max(0, ...formatos.map((f) => f.height || 0)),
-    fps: Number(j.fps) || 0,
-    formatos
+  const clientes = Array.isArray(opciones?.clientes) ? opciones.clientes : ["tv_embedded", null]
+  let ultimoError = null
+  for (const cliente of clientes) {
+    const args = ["--dump-json", "--no-download", "--no-playlist", "--no-warnings", "--geo-bypass", "--skip-download", "--no-check-formats"]
+    if (fs.existsSync(cookiesPath)) args.push("--cookies", cookiesPath)
+    const base = path.basename(String(process.execPath || "")).toLowerCase()
+    if (base.includes("node")) args.push("--js-runtimes", `node:${process.execPath}`)
+    if (cliente) args.push("--extractor-args", `youtube:player_client=${cliente}`)
+    args.push(entrada)
+    try {
+      const { stdout } = await ejecutar(binary, args, {
+        timeout: Number(opciones?.timeoutMs) > 0 ? Number(opciones.timeoutMs) : 12000,
+        maxBuffer: 64 * 1024 * 1024,
+        windowsHide: true,
+        cwd: root
+      })
+      const linea = String(stdout || "").split(/\r?\n/).map((l) => l.trim()).find((l) => l.startsWith("{"))
+      if (!linea) throw new Error("yt-dlp no devolvio informacion del video")
+      const j = JSON.parse(linea)
+      const id = extractVideoId(String(j.id || "")) || idDirecto || ""
+      const formatos = (Array.isArray(j.formats) ? j.formats : []).map((f) => ({
+        format_id: f.format_id,
+        ext: f.ext,
+        vcodec: f.vcodec,
+        acodec: f.acodec,
+        height: Number(f.height) || 0,
+        width: Number(f.width) || 0,
+        fps: Number(f.fps) || 0,
+        tbr: Number(f.tbr) || 0,
+        abr: Number(f.abr) || 0,
+        filesize: Number(f.filesize) || 0,
+        filesize_approx: Number(f.filesize_approx) || 0,
+        protocol: f.protocol || ""
+      }))
+      return {
+        videoId: id,
+        titulo: String(j.title || ""),
+        canal: String(j.channel || j.uploader || ""),
+        visitas: Number(j.view_count) || 0,
+        likes: Number(j.like_count) || 0,
+        duracion: Number(j.duration) || 0,
+        miniatura: String(j.thumbnail || (id ? `https://i.ytimg.com/vi/${id}/hqdefault.jpg` : "")),
+        publicacion: String(j.upload_date || ""),
+        descripcion: String(j.description || "").slice(0, 140),
+        alturaMaxima: Math.max(0, ...formatos.map((f) => f.height || 0)),
+        fps: Number(j.fps) || 0,
+        formatos
+      }
+    } catch (e) {
+      ultimoError = e
+    }
   }
+  throw ultimoError || new Error("yt-dlp no devolvio informacion del video")
 }
 
 export async function descargarYoutubeLocal(consulta, tipo = "video", opciones = {}) {
@@ -2726,7 +2736,7 @@ export async function descargarYoutubeLocal(consulta, tipo = "video", opciones =
     const args = [
       "-f", formato,
       "--no-playlist", "--no-progress", "--no-warnings", "--geo-bypass", "--no-mtime",
-      "--retries", "2", "--fragment-retries", "2", "--socket-timeout", "15",
+      "--retries", "1", "--fragment-retries", "1", "--socket-timeout", "10", "--no-check-formats",
       "--no-simulate",
       "--print", "after_move:filepath",
       "--print", "after_move:title",
@@ -2759,8 +2769,8 @@ export async function descargarYoutubeLocal(consulta, tipo = "video", opciones =
   }
   let ultimoError = null
   const intentos = esAudio
-    ? [[formatos[0], null], [formatos[0], "android_vr"], [formatos[1], null]]
-    : [[formatos[0], null], [formatos[1], null], [formatos[0], "android_vr"]]
+    ? [[formatos[0], "tv_embedded"], [formatos[0], null]]
+    : [[formatos[0], "tv_embedded"], [formatos[0], null]]
   for (const [formato, cliente] of intentos) {
     try {
       const r = await intentar(formato, cliente)
