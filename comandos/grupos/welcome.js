@@ -56,7 +56,8 @@ if (accion === "probar" || accion === "test" || objetivo) {
   const destino = objetivo || sender
   let meta = null
   try { meta = await sock.groupMetadata(from) } catch {}
-  await enviarBienvenida(sock, from, destino, { ...welcomeSettings, meta })
+  const nombreDestino = destino === sender ? (m.pushName || "") : ""
+  await enviarBienvenida(sock, from, destino, { ...welcomeSettings, meta, nombre: nombreDestino })
   return
 }
 
@@ -69,6 +70,6 @@ welcomeSettings.welcome = true
 saveDB()
 let metaDemo = null
 try { metaDemo = await sock.groupMetadata(from) } catch {}
-await enviarBienvenida(sock, from, sender, { ...welcomeSettings, meta: metaDemo })
+await enviarBienvenida(sock, from, sender, { ...welcomeSettings, meta: metaDemo, nombre: m.pushName || "" })
   }
 }

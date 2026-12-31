@@ -1,4 +1,5 @@
 import { panel, obtenerMetaGrupo, getGroupSettings, getUserEconomy, getUserProfile, getUserGacha, getWarns, addXP, formatCoins, getRarityColor, reaccionar, startTyping, stopTyping, sleep, tempFile, removeFile, searchHistory, ttSearchCooldown, gachaCharacters, config, downloadMediaMessage, getContentType, fs, path, pino, axios, crypto, enviarPortada, decorarPortada, fmtDuracion, fmtVisitas, isNsfwText, normalizeText, menuCategorias, contarUsuariosBot, formatearUptime, fechaHoraArgentina, imageToSticker, videoToSticker, stickerToImage, primerFrameVideo, loadSharp, loadFfmpeg, stickerListo, spackPorNombre, SPACK_PENDIENTES, mandarPackReal, sendAlbumVideos, enviarMenuVisual, elegirSimbolos, estilizarLetra, jidCore, jidVariantSet, jidANumero, numeroLimpioSub, pinSearchCooldown, iniciarSubBot, detenerSubBot, SUBBOTS, PEDIGO_CODIGO, PREFIJOS_BASE } from "../../lib/legacy-bridge.js"
+import { generarImagenPerfil } from "../../lib/plantillas.js"
 
 export default {
   command: ["profile"],
@@ -66,6 +67,31 @@ const cuerpoPerfil = [
   `> ⭐ Favorito: ${profileUser.favourite || "No establecido"}`,
   `> 💍 Casado con: ${parejaPerfil}`
 ].join("\n")
-await reply(panel(esPropio ? "MI PERFIL" : "PERFIL", cuerpoPerfil), mencionesPerfil.length ? { mentions: [...new Set(mencionesPerfil)] } : {})
+const textoPerfil = panel(esPropio ? "MI PERFIL" : "PERFIL", cuerpoPerfil)
+const menciones = [...new Set(mencionesPerfil)]
+const nombreTarjeta = esPropio
+  ? (m.pushName || "Usuario")
+  : (`@${profileTarget.split("@")[0]}`)
+const tarjetaPerfil = await generarImagenPerfil({
+  sock,
+  jid: profileTarget,
+  nombre: nombreTarjeta,
+  nivel: nivelPerfil,
+  xp: xpPerfil,
+  xpNecesario,
+  coins: profileEcon.coins + profileEcon.bank,
+  favorito: profileUser.favourite || ""
+})
+if (tarjetaPerfil) {
+  try {
+    await sock.sendMessage(from, {
+      image: tarjetaPerfil,
+      caption: textoPerfil,
+      ...(menciones.length ? { mentions: menciones } : {})
+    }, { quoted: msg })
+    return
+  } catch {}
+}
+await reply(textoPerfil, menciones.length ? { mentions: menciones } : {})
   }
 }

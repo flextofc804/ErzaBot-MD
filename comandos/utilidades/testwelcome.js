@@ -40,6 +40,6 @@ if (!(await isAdmin())) {
 const testSettings = getGroupSettings(from)
 let testMeta = null
 try { testMeta = await sock.groupMetadata(from) } catch {}
-await enviarBienvenida(sock, from, sender, { ...testSettings, meta: testMeta })
+await enviarBienvenida(sock, from, sender, { ...testSettings, meta: testMeta, nombre: m.pushName || "" })
   }
 }
