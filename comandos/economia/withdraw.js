@@ -1,46 +1,41 @@
-import { panel, obtenerMetaGrupo, getGroupSettings, getUserEconomy, getUserProfile, getUserGacha, getWarns, addXP, formatCoins, getRarityColor, reaccionar, startTyping, stopTyping, sleep, tempFile, removeFile, searchHistory, ttSearchCooldown, gachaCharacters, config, downloadMediaMessage, getContentType, fs, path, pino, axios, crypto, enviarPortada, decorarPortada, fmtDuracion, fmtVisitas, isNsfwText, normalizeText, menuCategorias, contarUsuariosBot, formatearUptime, fechaHoraArgentina, imageToSticker, videoToSticker, stickerToImage, primerFrameVideo, loadSharp, loadFfmpeg, stickerListo, spackPorNombre, SPACK_PENDIENTES, mandarPackReal, sendAlbumVideos, enviarMenuVisual, elegirSimbolos, estilizarLetra, jidCore, jidVariantSet, jidANumero, numeroLimpioSub, pinSearchCooldown, iniciarSubBot, detenerSubBot, SUBBOTS, PEDIGO_CODIGO, PREFIJOS_BASE } from "../../lib/legacy-bridge.js"
+import { panel, formatCoins } from "../../lib/legacy-bridge.js"
+import { asegurarEconomia, numeroDe } from "../../lib/economia.js"
 
 export default {
-  command: ["withdraw","with","retirar"],
+  command: ["retirar", "withdraw", "with"],
   category: "economia",
   group: false,
   admin: false,
   botAdmin: false,
   owner: false,
-  description: "Migrado de index-legacy.js (withdraw, with, retirar)",
+  description: "Sacar coins del banco a la cartera (<cantidad|all>)",
   async execute(sock, m, args, ctx) {
-    const msg = m.mensaje || { key: m.key, message: {} }
-    const from = m.chat
-    const sender = m.sender
-    const senderNumber = m.senderNumber
-    const isGroup = m.isGroup
-    const isOwner = m.esOwner
-    const isAdmin = async () => m.esAdmin
-    const isBotAdmin = async () => m.botEsAdmin
     const reply = (texto, extra) => m.reply(texto, extra)
-    const replyWithMention = (texto, menciones) => m.replyMencion(texto, menciones)
-    const text = args.join(" ")
-    const command = "withdraw"
-    const quoted = m.quoted
-    const mentioned = m.mentioned
-    const prefix = m.prefix || ctx.prefix
-    const db = ctx.db
+    const sender = m.sender
+    const numero = m.senderNumber || numeroDe(sender)
     const saveDB = ctx.guardarDB
-    const getGroupMeta = (s, j) => obtenerMetaGrupo(s, j || from)
-
-const withUser = getUserEconomy(sender)
-const withAmount = args[0] === "all" ? withUser.bank : parseInt(args[0])
-if (isNaN(withAmount) || withAmount < 1) {
-  await reply(panel("¿CUÁNTO RETIRAMOS?", `> Uso de comando: #withdraw <cantidad|all>`))
-  return
-}
-if (withUser.bank < withAmount) {
-  await reply("No tienes suficientes coins en el banco")
-  return
-}
-withUser.bank -= withAmount
-withUser.coins += withAmount
-saveDB()
-await reply(`${panel(`RETIRO`, `> Retiraste: ${formatCoins(withAmount)} coins\n> Cartera: ${formatCoins(withUser.coins)} coins\n> Banco: ${formatCoins(withUser.bank)} coins`)}`)
+    const econ = asegurarEconomia(sender)
+    const entrada = String(args[0] ?? "").toLowerCase()
+    const banco = Math.max(0, Number(econ.bank) || 0)
+    let cantidad = 0
+    if (entrada === "all" || entrada === "todo") cantidad = banco
+    else if (/^\d+$/.test(entrada)) cantidad = Number(entrada)
+    if (!Number.isFinite(cantidad) || cantidad < 1) {
+      await reply(panel("¿CUÁNTO RETIRAMOS?", "> Uso: .retirar <cantidad|all>"), { mentions: [sender] })
+      return
+    }
+    if (banco < cantidad) {
+      await reply(panel("SALDO INSUFICIENTE", `> No tienes suficientes coins en el banco\n> 🏦 Banco: ${formatCoins(banco)} coins`), { mentions: [sender] })
+      return
+    }
+    econ.bank = banco - cantidad
+    econ.coins = Math.max(0, Number(econ.coins) || 0) + cantidad
+    saveDB()
+    await reply(panel("RETIRO", [
+      `> 👤 Usuario: @${numero}`,
+      `> 💳 Retiraste: ${formatCoins(cantidad)} coins`,
+      `> 💳 Cartera: ${formatCoins(econ.coins)} coins`,
+      `> 🏦 Banco: ${formatCoins(econ.bank)} coins`
+    ].join("\n")), { mentions: [sender] })
   }
 }

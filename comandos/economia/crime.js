@@ -41,12 +41,12 @@ if (crimeNow - crimeUser.lastCrime < crimeCooldown) {
     const amount = Math.floor(Math.random() * 3000) + 1000
     crimeUser.coins += amount
     crimeUser.lastCrime = crimeNow
-    addXP(sender, 15)
+    addXP(sender, Math.max(5, Math.round(amount / 10)))
     saveDB()
     await reply(`${panel(`CRIMEN EXITOSO`, `> Robaste: ${formatCoins(amount)} coins\n> Cartera: ${formatCoins(crimeUser.coins)} coins`)}`)
   } else {
     const fine = Math.min(Math.floor(Math.random() * 1000) + 500, crimeUser.coins)
-    crimeUser.coins -= fine
+    crimeUser.coins = Math.max(0, crimeUser.coins - fine)
     crimeUser.lastCrime = crimeNow
     saveDB()
     await reply(`${panel(`CRIMEN FALLIDO`, `> Te atraparon\n> Multa: ${formatCoins(fine)} coins\n> Cartera: ${formatCoins(crimeUser.coins)} coins`)}`)

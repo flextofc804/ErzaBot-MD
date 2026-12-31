@@ -1,47 +1,50 @@
-import { panel, obtenerMetaGrupo, getGroupSettings, getUserEconomy, getUserProfile, getUserGacha, getWarns, addXP, formatCoins, getRarityColor, reaccionar, startTyping, stopTyping, sleep, tempFile, removeFile, searchHistory, ttSearchCooldown, gachaCharacters, config, downloadMediaMessage, getContentType, fs, path, pino, axios, crypto, enviarPortada, decorarPortada, fmtDuracion, fmtVisitas, isNsfwText, normalizeText, menuCategorias, contarUsuariosBot, formatearUptime, fechaHoraArgentina, imageToSticker, videoToSticker, stickerToImage, primerFrameVideo, loadSharp, loadFfmpeg, stickerListo, spackPorNombre, SPACK_PENDIENTES, mandarPackReal, sendAlbumVideos, enviarMenuVisual, elegirSimbolos, estilizarLetra, jidCore, jidVariantSet, jidANumero, numeroLimpioSub, pinSearchCooldown, iniciarSubBot, detenerSubBot, SUBBOTS, PEDIGO_CODIGO, PREFIJOS_BASE } from "../../lib/legacy-bridge.js"
+import { asegurarEconomia, enCooldown, marcarCooldown, enteroEntre, darRecompensa, responderGanancia, panelCooldown, numeroDe, diaArgentina, formatCoins } from "../../lib/economia.js"
+
+function diasEntre(fechaA, fechaB) {
+  const a = Date.parse(`${fechaA}T00:00:00Z`)
+  const b = Date.parse(`${fechaB}T00:00:00Z`)
+  if (!Number.isFinite(a) || !Number.isFinite(b)) return -1
+  return Math.round((b - a) / 86400000)
+}
 
 export default {
-  command: ["daily"],
+  command: ["daily", "diario"],
   category: "economia",
   group: false,
   admin: false,
   botAdmin: false,
   owner: false,
-  description: "Migrado de index-legacy.js (daily)",
+  description: "Recompensa diaria con racha y bonus (cada 24 h)",
   async execute(sock, m, args, ctx) {
-    const msg = m.mensaje || { key: m.key, message: {} }
-    const from = m.chat
-    const sender = m.sender
-    const senderNumber = m.senderNumber
-    const isGroup = m.isGroup
-    const isOwner = m.esOwner
-    const isAdmin = async () => m.esAdmin
-    const isBotAdmin = async () => m.botEsAdmin
     const reply = (texto, extra) => m.reply(texto, extra)
-    const replyWithMention = (texto, menciones) => m.replyMencion(texto, menciones)
-    const text = args.join(" ")
-    const command = "daily"
-    const quoted = m.quoted
-    const mentioned = m.mentioned
-    const prefix = m.prefix || ctx.prefix
-    const db = ctx.db
+    const sender = m.sender
+    const numero = m.senderNumber || numeroDe(sender)
     const saveDB = ctx.guardarDB
-    const getGroupMeta = (s, j) => obtenerMetaGrupo(s, j || from)
-
-const dailyUser = getUserEconomy(sender)
-const now = Date.now()
-const dailyCooldown = 24 * 60 * 60 * 1000
-if (now - dailyUser.lastDaily < dailyCooldown) {
-  const remaining = dailyCooldown - (now - dailyUser.lastDaily)
-  const hours = Math.floor(remaining / 3600000)
-  const minutes = Math.floor((remaining % 3600000) / 60000)
-  await reply(`${panel(`DAILY`, `> Ya reclamaste tu daily\n> Vuelve en: ${hours}h ${minutes}m`)}`)
-} else {
-  const amount = Math.floor(Math.random() * 2000) + 1000
-  dailyUser.coins += amount
-  dailyUser.lastDaily = now
-  saveDB()
-  await reply(`${panel(`DAILY RECLAMADO`, `> Recibiste: ${formatCoins(amount)} coins\n> Cartera: ${formatCoins(dailyUser.coins)} coins`)}`)
-}
+    const econ = asegurarEconomia(sender)
+    const ahora = Date.now()
+    const cd = enCooldown(econ, "daily", ahora)
+    if (cd.bloqueado) {
+      await reply(panelCooldown("DIARIO", numero, cd.restante), { mentions: [sender] })
+      return
+    }
+    const hoy = diaArgentina(ahora)
+    const anterior = String(econ.dailyLastDay || "")
+    const diferencia = anterior ? diasEntre(anterior, hoy) : -1
+    const racha = diferencia === 1 ? Math.min(7, Math.max(1, Number(econ.dailyStreak) || 1) + 1) : 1
+    const bonus = racha > 1 ? Math.min(racha, 7) * 150 : 0
+    const base = enteroEntre(1000, 2000)
+    const coins = base + bonus
+    const xp = enteroEntre(100, 200) + bonus
+    econ.dailyStreak = racha
+    econ.dailyLastDay = hoy
+    marcarCooldown(econ, "daily", ahora)
+    const r = darRecompensa(sender, coins, xp)
+    saveDB()
+    const lineas = [
+      `📅 Recompensa diaria: +${formatCoins(base)} coins`,
+      `🔥 Racha: ${racha} día${racha === 1 ? "" : "s"}`,
+      `✨ Bonus de racha: +${formatCoins(bonus)} coins`
+    ]
+    await responderGanancia(reply, sender, numero, "DIARIO", lineas, r)
   }
 }

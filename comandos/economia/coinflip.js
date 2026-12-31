@@ -54,10 +54,11 @@ if (cfUser.coins < cfAmount) {
 const resultCF = Math.random() > 0.5 ? "cara" : "cruz"
 if (cfChoice === resultCF) {
   cfUser.coins += cfAmount
+  addXP(sender, Math.max(5, Math.round(cfAmount / 10)))
   saveDB()
   await reply(`${panel(`COINFLIP`, `> Salió: ${resultCF}\n> Ganaste: ${formatCoins(cfAmount)} coins\n> Cartera: ${formatCoins(cfUser.coins)} coins`)}`)
 } else {
-  cfUser.coins -= cfAmount
+  cfUser.coins = Math.max(0, cfUser.coins - cfAmount)
   saveDB()
   await reply(`${panel(`COINFLIP`, `> Salió: ${resultCF}\n> Perdiste: ${formatCoins(cfAmount)} coins\n> Cartera: ${formatCoins(cfUser.coins)} coins`)}`)
 }

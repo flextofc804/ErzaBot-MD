@@ -1,6 +1,6 @@
 import "./log-limpio.js"
 
-const menuOrder = ["owner", "economia", "stickers", "gacha", "descargas", "perfil", "subbots", "utilidades", "admin", "reacciones", "uno", "anime"]
+const menuOrder = ["owner","economia","stickers","gacha","descargas","perfil","subbots","utilidades","admin","reacciones","uno","anime"]
 
 const menuAliases = {
   owner: "owner",
@@ -45,10 +45,12 @@ const menuCategories = {
       {
         title: "💠 SISTEMA",
         items: [
-          { cmd: "update", desc: "actualizar el bot con git pull" },
+          { cmd: "update", desc: "actualizar el bot con git pull (owner)" },
           { cmd: "reload", desc: "recargar la base de datos" },
           { cmd: "backup", desc: "crear un backup de la db" },
-          { cmd: "modo", desc: "privado o público" }
+          { cmd: "modo", desc: "privado o público" },
+          { cmd: "status", desc: "estado y uptime" },
+          { cmd: "botinfo", desc: "info del bot" }
         ]
       },
       {
@@ -64,34 +66,38 @@ const menuCategories = {
         ]
       },
       {
-        title: "🖼️ MENÚ",
+        title: "🖼️ MENÚ Y PREFIJOS",
         items: [
-          { cmd: "setmenu", desc: "imagen propia del menú (foto o URL)" },
-          { cmd: "setmenu off", desc: "volver a la imagen por defecto" }
+          { cmd: "setmenu", desc: "imagen propia del menú (foto o URL) (owner)" },
+          { cmd: "setprefix", desc: "prefijos extra del bot (solo owner)" }
         ]
       },
       {
-        title: "🎴 GACHA",
-        items: [
-          { cmd: "givechar", desc: "dar un personaje" },
-          { cmd: "giveallharem", desc: "dar el harem completo" },
-          { cmd: "deletewaifu", desc: "borrar un personaje" },
-          { cmd: "setclaimmsg", desc: "mensaje de reclamo" },
-          { cmd: "delclaimmsg", desc: "borrar mensaje de reclamo" }
-        ]
-      },
-      {
-        title: "🔑 SESIÓN Y SUB-BOTS",
+        title: "🔑 SESIÓN, GRUPOS Y SUB-BOTS",
         items: [
           { cmd: "logout", desc: "cerrar la sesión del bot" },
           { cmd: "join", desc: "unir el bot a un grupo" },
-          { cmd: "delbot", desc: "borrar la sesión de un sub-bot" }
+          { cmd: "leave", desc: "salir del grupo" },
+          { cmd: "autojoin", desc: "auto unirse" },
+          { cmd: "grupo", desc: "unir el bot a un grupo (solo owner)" },
+          { cmd: "idgrupo", desc: "ID del grupo (solo owner)" },
+          { cmd: "misgrupos", desc: "grupos del bot (solo owner)" },
+          { cmd: "subbots", desc: "sub-bots del grupo (solo owner)" },
+          { cmd: "kickall", desc: "expulsar a todos (solo owner) (solo grupos)" },
+          { cmd: "estadobots", desc: "estado de los sub-bots (solo owner)" },
+          { cmd: "pausarbot", desc: "pausar un sub-bot (solo owner)" },
+          { cmd: "prenderbot", desc: "prender un sub-bot (solo owner)" },
+          { cmd: "reiniciarbot", desc: "reiniciar un sub-bot (solo owner)" }
         ]
       },
       {
-        title: "🔍 DIAGNÓSTICO",
+        title: "🔍 DIAGNÓSTICO Y PRUEBAS",
         items: [
-          { cmd: "ytdebug", desc: "diagnóstico de YouTube" }
+          { cmd: "juviabot", desc: "menú secreto de pruebas (solo owner)" },
+          { cmd: "ytdebug", desc: "diagnóstico de YouTube" },
+          { cmd: "ytdlp", desc: "actualizar yt-dlp (solo owner)" },
+          { cmd: "reporte", desc: "Comando oculto del dueño" },
+          { cmd: "premium", desc: "info premium" }
         ]
       }
     ]
@@ -101,17 +107,23 @@ const menuCategories = {
     title: "ECONOMÍA",
     sections: [
       {
-        title: "💵 GANANCIAS",
+        title: "⛏️ GANANCIAS",
         items: [
-          { cmd: "daily", desc: "recompensa cada 24 h" },
-          { cmd: "work", desc: "trabajar cada hora" },
+          { cmd: "minar", desc: "minar minerales (cooldown 10 min)" },
+          { cmd: "trabajar", desc: "trabajar por más coins (cooldown 30 min)" },
+          { cmd: "pescar", desc: "pescar coins; a veces pez raro (15 min)" },
+          { cmd: "cazar", desc: "cazar coins; a veces presa rara (15 min)" },
+          { cmd: "daily", desc: "recompensa diaria con racha y bonus (24 h)" },
+          { cmd: "semanal", desc: "recompensa grande cada 7 días" },
           { cmd: "crime", desc: "cometer un crimen" },
           { cmd: "slut", desc: "trabajo sexual" }
         ]
       },
       {
-        title: "🎲 APUESTAS",
+        title: "🎲 APUESTAS Y ROBOS",
         items: [
+          { cmd: "apostar", desc: "apostar coins: 50% gana el doble, 50% pierde" },
+          { cmd: "robar", desc: "intentar robar coins (@usuario, cooldown 1 h)" },
           { cmd: "coinflip", desc: "apostar cara o cruz" },
           { cmd: "roulette", desc: "ruleta rojo / negro / verde" }
         ]
@@ -119,15 +131,26 @@ const menuCategories = {
       {
         title: "🏦 BANCO Y COINS",
         items: [
-          { cmd: "balance", desc: "ver tus coins y tu banco" },
-          { cmd: "deposit", desc: "guardar coins en el banco" },
-          { cmd: "withdraw", desc: "sacar coins del banco" },
-          { cmd: "givecoins", desc: "dar coins a alguien" }
+          { cmd: "balance", desc: "ver coins en mano y en banco" },
+          { cmd: "depositar", desc: "pasar coins al banco (<cantidad|all>)" },
+          { cmd: "retirar", desc: "sacar coins del banco (<cantidad|all>)" },
+          { cmd: "transferir", desc: "pasar coins a otra persona (@usuario cantidad)" }
+        ]
+      },
+      {
+        title: "🛒 TIENDA E INVENTARIO",
+        items: [
+          { cmd: "tienda", desc: "lista de ítems comprables con precio" },
+          { cmd: "comprar", desc: "comprar un ítem de la tienda" },
+          { cmd: "vender", desc: "vender un ítem por menos de lo que costó" },
+          { cmd: "inventario", desc: "ver tus ítems" }
         ]
       },
       {
         title: "📊 RANKING E INFO",
         items: [
+          { cmd: "baltop", desc: "Top de coins del grupo" },
+          { cmd: "balglobal", desc: "Top global de coins con paginas" },
           { cmd: "economyboard", desc: "ranking de economía" },
           { cmd: "economyinfo", desc: "cómo funciona la economía" }
         ]
@@ -142,6 +165,7 @@ const menuCategories = {
         title: "🖌️ CREAR",
         items: [
           { cmd: "sticker", desc: "imagen o video a sticker" },
+          { cmd: "s2", desc: "sticker con sonido (responde a un video)" },
           { cmd: "brat", desc: "sticker de texto estilo brat" },
           { cmd: "newpack", desc: "crear un pack nuevo" },
           { cmd: "stickeradd", desc: "añadir sticker a un pack" },
@@ -172,20 +196,15 @@ const menuCategories = {
   },
   gacha: {
     emoji: "🎴",
-    title: "GACHA",
+    title: "GACHA / WAIFU",
     sections: [
       {
         title: "🎰 JUGAR",
         items: [
-          { cmd: "rollwaifu", desc: "tirar el gacha (personaje aleatorio)" },
-          { cmd: "c", desc: "reclamar el personaje que salio" },
           { cmd: "gacha", desc: "activar/desactivar gacha (admin)" },
-          { cmd: "waifus", desc: "ver tu colección" }
-        ]
-      },
-      {
-        title: "🛒 TIENDA Y TRUEQUES",
-        items: [
+          { cmd: "rollwaifu", desc: "tirar el gacha (personaje aleatorio)" },
+          { cmd: "claim", desc: "comando claim" },
+          { cmd: "waifus", desc: "ver tu colección" },
           { cmd: "haremshop", desc: "tienda de personajes" },
           { cmd: "buycharacter", desc: "comprar un personaje" },
           { cmd: "sell", desc: "vender un personaje" },
@@ -210,6 +229,17 @@ const menuCategories = {
           { cmd: "waifusboard", desc: "ranking de harenes" },
           { cmd: "favoritetop", desc: "top de favoritos" }
         ]
+      },
+      {
+        title: "📌 OTROS",
+        items: [
+          { cmd: "delclaimmsg", desc: "borrar mensaje de reclamo" },
+          { cmd: "deletewaifu", desc: "borrar un personaje" },
+          { cmd: "giveallharem", desc: "dar el harem completo" },
+          { cmd: "givechar", desc: "dar un personaje" },
+          { cmd: "removesale", desc: "sacar personaje de venta" },
+          { cmd: "setclaimmsg", desc: "mensaje de reclamo" }
+        ]
       }
     ]
   },
@@ -220,29 +250,32 @@ const menuCategories = {
       {
         title: "🎬 YOUTUBE",
         items: [
-          { cmd: "play", aliases: ["audio", "mp3", "playaudio", "ytaudio", "song", "musica"], desc: "audio de YouTube" },
-          { cmd: "play2", aliases: ["playvideo", "video", "mp4", "ytmp4"], desc: "video de YouTube" },
-          { cmd: "ytsearch", aliases: ["search"], desc: "buscar en YouTube" },
-          { cmd: "whatmusic", aliases: ["whmusic", "shazam", "identify"], desc: "identificar música de audio o video" }
+          { cmd: "play", desc: "audio de YouTube" },
+          { cmd: "play2", desc: "video de YouTube" },
+          { cmd: "youtube", desc: "descargar audio/video de YouTube" },
+          { cmd: "ytsearch", desc: "buscar en YouTube" },
+          { cmd: "whatmusic", desc: "identificar música de audio o video" }
         ]
       },
       {
         title: "🌐 REDES SOCIALES",
         items: [
-          { cmd: "tiktok", aliases: ["tt", "ttdl"], desc: "descargar de TikTok" },
-          { cmd: "facebook", aliases: ["fb"], desc: "descargar de Facebook" },
-          { cmd: "instagram", aliases: ["reel", "ig"], desc: "descargar de Instagram" },
-          { cmd: "twitter", aliases: ["x"], desc: "descargar de Twitter / X" },
-          { cmd: "pinterest", aliases: ["pin"], desc: "buscar en Pinterest" },
-          { cmd: "pinterest2", aliases: ["pins2"], desc: "videos de Pinterest" }
+          { cmd: "tiktok", desc: "descargar de TikTok" },
+          { cmd: "facebook", desc: "descargar de Facebook" },
+          { cmd: "instagram", desc: "descargar de Instagram" },
+          { cmd: "twitter", desc: "descargar de Twitter / X" },
+          { cmd: "pinterest", desc: "buscar en Pinterest" },
+          { cmd: "pinterest2", desc: "videos de Pinterest" },
+          { cmd: "spotify", desc: "descargar de Spotify" }
         ]
       },
       {
-        title: "📁 ARCHIVOS",
+        title: "📁 ARCHIVOS Y WEB",
         items: [
-          { cmd: "mediafire", aliases: ["mf"], desc: "descargar de MediaFire" },
+          { cmd: "mediafire", desc: "descargar de MediaFire" },
           { cmd: "apk", desc: "descargar APK de Android" },
-          { cmd: "pixiv", aliases: ["px", "pixivpdf"], desc: "buscar en Pixiv" }
+          { cmd: "pixiv", desc: "buscar en Pixiv" },
+          { cmd: "zap", desc: "captura de pantalla de una web" }
         ]
       }
     ]
@@ -273,23 +306,17 @@ const menuCategories = {
           { cmd: "setdescription", desc: "cambiar tu descripción" },
           { cmd: "setbirth", desc: "tu cumpleaños" },
           { cmd: "setgenre", desc: "tu género" },
-          { cmd: "setfavourite", desc: "tu personaje favorito" }
-        ]
-      },
-      {
-        title: "🎂 CUMPLEAÑOS Y DATOS",
-        items: [
-          { cmd: "birthdays", desc: "cumpleaños del grupo" },
-          { cmd: "allbirthdays", desc: "todos los cumpleaños" },
+          { cmd: "setfavourite", desc: "tu personaje favorito" },
           { cmd: "delbirth", desc: "borrar tu cumpleaños" },
           { cmd: "delfavourite", desc: "borrar favorito" },
           { cmd: "delgenre", desc: "borrar género" }
         ]
       },
       {
-        title: "🏘️ GRUPO",
+        title: "🎂 CUMPLEAÑOS",
         items: [
-          { cmd: "group", desc: "info del grupo" }
+          { cmd: "birthdays", desc: "cumpleaños del grupo" },
+          { cmd: "allbirthdays", desc: "todos los cumpleaños" }
         ]
       }
     ]
@@ -304,25 +331,17 @@ const menuCategories = {
           { cmd: "qr", desc: "código QR" },
           { cmd: "code", desc: "código de pairing" },
           { cmd: "reenviar", desc: "reenviar tu código de pairing" },
-          { cmd: "premium", desc: "info premium" },
-          { cmd: "botinfo", desc: "info del bot" }
+          { cmd: "qrpremium", desc: "comando qrpremium" },
+          { cmd: "listbots", desc: "Muestra el estado real de los sub-bots y del bot principal" }
         ]
       },
       {
-        title: "🚪 GRUPOS",
+        title: "🚪 CONTROL",
         items: [
-          { cmd: "leave", desc: "salir del grupo" },
-          { cmd: "autojoin", desc: "auto unirse" },
-          { cmd: "subbots on", desc: "que respondan los sub-bots del grupo" },
-          { cmd: "subbots off", desc: "que responda solo el bot oficial" }
-        ]
-      },
-      {
-        title: "💠 PREFIJOS",
-        items: [
-          { cmd: "setprefix add", desc: "agregar un prefijo extra (ej: #setprefix add >)" },
-          { cmd: "setprefix del", desc: "quitar un prefijo extra (ej: #setprefix del >)" },
-          { cmd: "setprefix off", desc: "volver a los prefijos originales" }
+          { cmd: "stop", desc: "comando stop" },
+          { cmd: "delbot", desc: "borrar la sesión de un sub-bot" },
+          { cmd: "subon", desc: "Prende un sub-bot solo en este grupo (.subon <numero>)" },
+          { cmd: "suboff", desc: "Apaga un sub-bot solo en este grupo (.suboff <numero>)" }
         ]
       }
     ]
@@ -335,8 +354,11 @@ const menuCategories = {
         title: "💠 SISTEMA",
         items: [
           { cmd: "ping", desc: "velocidad de respuesta" },
-          { cmd: "status", desc: "estado y uptime" },
-          { cmd: "bots", desc: "bots activos" }
+          { cmd: "menu", desc: "Muestra el menú con video, imagen y botón de categorías" },
+          { cmd: "menu2", desc: "enlace de ZETA-CORE (solo owner)" },
+          { cmd: "comando", desc: "Activa o desactiva comandos de forma global o por grupo" },
+          { cmd: "commands", desc: "comando commands" },
+          { cmd: "setlang", desc: "cambiar idioma" }
         ]
       },
       {
@@ -345,23 +367,34 @@ const menuCategories = {
           { cmd: "del", desc: "borrar un mensaje" },
           { cmd: "getpic", desc: "foto de perfil" },
           { cmd: "toimage", desc: "sticker a imagen" },
-          { cmd: "invite", desc: "link de invitación" }
+          { cmd: "invite", desc: "link de invitación" },
+          { cmd: "spack", desc: "comando spack" },
+          { cmd: "hd", desc: "mejorar calidad de imagen" },
+          { cmd: "ttsearch", desc: "buscar en TikTok" },
+          { cmd: "soporte", desc: "soporte y verificación de WhatsApp" }
         ]
       },
       {
         title: "📮 OTROS",
         items: [
           { cmd: "owner", desc: "contacto del dueño" },
-          { cmd: "grupos", aliases: ["groups"], desc: "grupos oficiales del bot" },
-          { cmd: "setlang", desc: "cambiar idioma" },
-          { cmd: "suggest", desc: "mandar una sugerencia" }
+          { cmd: "grupos", desc: "grupos oficiales del bot" },
+          { cmd: "suggest", desc: "mandar una sugerencia" },
+          { cmd: "myid", desc: "comando myid" },
+          { cmd: "ventas", desc: "planes y formas de pago" }
+        ]
+      },
+      {
+        title: "📌 OTROS",
+        items: [
+          { cmd: "setprimary", desc: "elegir el bot principal" }
         ]
       }
     ]
   },
   admin: {
     emoji: "🛡️",
-    title: "ADMIN",
+    title: "ADMIN / GRUPO",
     sections: [
       {
         title: "⚠️ MODERACIÓN",
@@ -375,10 +408,10 @@ const menuCategories = {
       {
         title: "👥 MIEMBROS",
         items: [
-          { cmd: "kick", desc: "expulsar del grupo" },
+          { cmd: "kick", desc: "expulsar del grupo (admin)" },
           { cmd: "promote", desc: "ascender a admin" },
           { cmd: "demote", desc: "quitar admin" },
-          { cmd: "tag", desc: "mencionar a todos" }
+          { cmd: "hidetag", desc: "Menciona a todo el grupo sin mostrar las etiquetas (tambien responde a audio, sticker, texto, foto o video) (admin)" }
         ]
       },
       {
@@ -386,15 +419,16 @@ const menuCategories = {
         items: [
           { cmd: "open", desc: "abrir el grupo" },
           { cmd: "close", desc: "cerrar el grupo" },
-          { cmd: "antilink", desc: "anti enlaces" },
-          { cmd: "onlyadmin", desc: "solo admins escriben" }
+          { cmd: "antilink", desc: "anti enlaces (admin) (solo grupos)" },
+          { cmd: "onlyadmin", desc: "solo admins escriben (solo grupos)" },
+          { cmd: "group", desc: "info del grupo" },
+          { cmd: "alerts", desc: "alertas del grupo" }
         ]
       },
       {
         title: "👋 BIENVENIDAS",
         items: [
           { cmd: "welcome", desc: "activar y enviar bienvenida + menú" },
-          { cmd: "welcome off", desc: "desactivar la bienvenida" },
           { cmd: "goodbye", desc: "activar despedida" },
           { cmd: "setwelcome", desc: "mensaje de bienvenida" },
           { cmd: "setgoodbye", desc: "mensaje de despedida" },
@@ -404,19 +438,18 @@ const menuCategories = {
       {
         title: "📊 ESTADÍSTICAS",
         items: [
-          { cmd: "msgcount", desc: "contar mensajes" },
-          { cmd: "topcount", desc: "top de mensajes" },
-          { cmd: "topinactive", desc: "top de inactivos" },
-          { cmd: "alerts", desc: "alertas del grupo" }
+          { cmd: "msgcount", desc: "contar mensajes (solo grupos)" },
+          { cmd: "topcount", desc: "top de mensajes (solo grupos)" },
+          { cmd: "topinactive", desc: "top de inactivos (solo grupos)" }
         ]
       },
       {
         title: "💠 ACTIVACIÓN",
         items: [
-          { cmd: "bot on/off", desc: "activar o apagar el bot" },
-          { cmd: "economy on/off", desc: "activar economía" },
-          { cmd: "gacha on/off", desc: "activar gacha" },
-          { cmd: "nsfw on/off", desc: "activar NSFW" }
+          { cmd: "bot", desc: "Prende o apaga el bot dentro del grupo (admin)" },
+          { cmd: "economy", desc: "comando economy" },
+          { cmd: "nsfw", desc: "comando nsfw" },
+          { cmd: "testwelcome", desc: "Probar la bienvenida con foto y menú" }
         ]
       }
     ]
@@ -426,61 +459,88 @@ const menuCategories = {
     title: "REACCIONES",
     sections: [
       {
-        title: "😊 EMOCIONES",
+        title: "😊 REACCIONES",
         items: [
-          { cmd: "angry" }, { cmd: "blush" }, { cmd: "bored" }, { cmd: "cry" },
-          { cmd: "dramatic" }, { cmd: "happy" }, { cmd: "sad" }, { cmd: "scared" },
-          { cmd: "shy" }, { cmd: "sick" }, { cmd: "think" }, { cmd: "pout" }
-        ]
-      },
-      {
-        title: "🤗 AFECTO",
-        items: [
-          { cmd: "hug" }, { cmd: "cuddle" }, { cmd: "kiss" }, { cmd: "kisscheek" },
-          { cmd: "kisshead" }, { cmd: "pat" }, { cmd: "poke" }, { cmd: "tickle" },
-          { cmd: "love" }, { cmd: "seduce" }, { cmd: "smile" }
-        ]
-      },
-      {
-        title: "🎮 ACCIONES",
-        items: [
-          { cmd: "bite" }, { cmd: "call" }, { cmd: "clap" }, { cmd: "dance" },
-          { cmd: "draw" }, { cmd: "eat" }, { cmd: "gaming" }, { cmd: "jump" },
-          { cmd: "kicked" }, { cmd: "kill" }, { cmd: "laugh" }, { cmd: "lick" },
-          { cmd: "look" }, { cmd: "nope" }, { cmd: "punch" }, { cmd: "push" },
-          { cmd: "run" }, { cmd: "slap" }, { cmd: "sleep" }, { cmd: "spit" },
-          { cmd: "step" }
-        ]
-      },
-      {
-        title: "☕ VIDA DIARIA",
-        items: [
-          { cmd: "bath" }, { cmd: "bleh" }, { cmd: "coffee" }, { cmd: "cold" },
-          { cmd: "cook" }, { cmd: "drunk" }, { cmd: "facepalm" }, { cmd: "greet" },
-          { cmd: "hang" }, { cmd: "heat" }, { cmd: "icecream" }, { cmd: "impregnate" },
-          { cmd: "lewd" }, { cmd: "psycho" }, { cmd: "read" }, { cmd: "scream" },
-          { cmd: "scrub" }, { cmd: "sing" }, { cmd: "smoke" }, { cmd: "sneeze" },
-          { cmd: "study" }, { cmd: "talk" }, { cmd: "walk" }, { cmd: "yawn" }
+          { cmd: "angry", desc: "Reacción: se enoja" },
+          { cmd: "bath", desc: "Reacción: se baña" },
+          { cmd: "bite", desc: "Reacción: muerde a" },
+          { cmd: "bleh", desc: "Reacción: saca la lengua" },
+          { cmd: "blush", desc: "Reacción: se sonroja" },
+          { cmd: "bored", desc: "Reacción: se aburre" },
+          { cmd: "call", desc: "Reacción: llama a" },
+          { cmd: "clap", desc: "Reacción: aplaude" },
+          { cmd: "coffee", desc: "Reacción: toma café" },
+          { cmd: "cold", desc: "Reacción: tiene frío" },
+          { cmd: "cook", desc: "Reacción: cocina" },
+          { cmd: "cry", desc: "Reacción: llora" },
+          { cmd: "cuddle", desc: "Reacción: se acurruca con" },
+          { cmd: "dance", desc: "Reacción: baila" },
+          { cmd: "dramatic", desc: "Reacción: hace un drama" },
+          { cmd: "draw", desc: "Reacción: dibuja" },
+          { cmd: "drunk", desc: "Reacción: está borrach@" },
+          { cmd: "eat", desc: "Reacción: come" },
+          { cmd: "facepalm", desc: "Reacción: se tapa la cara" },
+          { cmd: "gaming", desc: "Reacción: juega" },
+          { cmd: "greet", desc: "Reacción: saluda" },
+          { cmd: "hang", desc: "Reacción: se cuelga" },
+          { cmd: "happy", desc: "Reacción: está feliz" },
+          { cmd: "heat", desc: "Reacción: tiene calor" },
+          { cmd: "hug", desc: "Reacción: abraza" },
+          { cmd: "icecream", desc: "Reacción: come helado" },
+          { cmd: "impregnate", desc: "Reacción: deja embarazada a" },
+          { cmd: "jump", desc: "Reacción: salta" },
+          { cmd: "kicked", desc: "Reacción: patea a" },
+          { cmd: "kill", desc: "Reacción: elimina a" },
+          { cmd: "kiss", desc: "Reacción: besa" },
+          { cmd: "kisscheek", desc: "Reacción: besa la mejilla de" },
+          { cmd: "kisshead", desc: "Reacción: besa la cabeza de" },
+          { cmd: "laugh", desc: "Reacción: se ríe" },
+          { cmd: "lewd", desc: "Reacción: piensa mal" },
+          { cmd: "lick", desc: "Reacción: lame a" },
+          { cmd: "look", desc: "Reacción: mira a" },
+          { cmd: "love", desc: "Reacción: ama" },
+          { cmd: "nope", desc: "Reacción: dice que no" },
+          { cmd: "pat", desc: "Reacción: acaricia" },
+          { cmd: "poke", desc: "Reacción: molesta a" },
+          { cmd: "pout", desc: "Reacción: hace pucheros" },
+          { cmd: "psycho", desc: "Reacción: se pone psicópata con" },
+          { cmd: "punch", desc: "Reacción: golpea a" },
+          { cmd: "push", desc: "Reacción: empuja a" },
+          { cmd: "read", desc: "Reacción: lee" },
+          { cmd: "run", desc: "Reacción: corre" },
+          { cmd: "sad", desc: "Reacción: está triste" },
+          { cmd: "scared", desc: "Reacción: se asusta" },
+          { cmd: "scream", desc: "Reacción: grita" },
+          { cmd: "scrub", desc: "Reacción: frota a" },
+          { cmd: "seduce", desc: "Reacción: seduce" },
+          { cmd: "shy", desc: "Reacción: se pone tímid@" },
+          { cmd: "sick", desc: "Reacción: se siente mal" },
+          { cmd: "sing", desc: "Reacción: canta" },
+          { cmd: "slap", desc: "Reacción: cachetea a" },
+          { cmd: "sleep", desc: "Reacción: se duerme" },
+          { cmd: "smile", desc: "Reacción: sonríe" },
+          { cmd: "smoke", desc: "Reacción: fuma" },
+          { cmd: "sneeze", desc: "Reacción: estornuda" },
+          { cmd: "spit", desc: "Reacción: escupe a" },
+          { cmd: "step", desc: "Reacción: pisa a" },
+          { cmd: "study", desc: "Reacción: estudia" },
+          { cmd: "talk", desc: "Reacción: habla con" },
+          { cmd: "think", desc: "Reacción: piensa" },
+          { cmd: "tickle", desc: "Reacción: hace cosquillas a" },
+          { cmd: "walk", desc: "Reacción: camina" },
+          { cmd: "yawn", desc: "Reacción: bosteza" }
         ]
       }
     ]
   },
   uno: {
     emoji: "🃏",
-    title: "UNO",
+    title: "JUEGOS / UNO",
     sections: [
       {
-        title: "🎮 PARTIDA",
+        title: "🎮 JUEGOS",
         items: [
-          { cmd: "uno create", desc: "crear partida con apuesta" },
-          { cmd: "uno join", desc: "unirte a la partida" },
-          { cmd: "uno start", desc: "iniciar la partida" },
-          { cmd: "uno leave", desc: "salir de la partida" }
-        ]
-      },
-      {
-        title: "📊 ESTADÍSTICAS",
-        items: [
+          { cmd: "uno", desc: "comando uno" },
           { cmd: "unohistory", desc: "historial de partidas" },
           { cmd: "unostats", desc: "tus estadísticas" },
           { cmd: "unotop", desc: "ranking de UNO" }
@@ -493,7 +553,7 @@ const menuCategories = {
     title: "ANIME",
     sections: [
       {
-        title: "🍥 BUSCAR Y DESCARGAR",
+        title: "🍥 ANIME",
         items: [
           { cmd: "ani", desc: "búsqueda, temporada, calidad e idioma" }
         ]

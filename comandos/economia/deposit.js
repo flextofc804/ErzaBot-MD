@@ -1,46 +1,41 @@
-import { panel, obtenerMetaGrupo, getGroupSettings, getUserEconomy, getUserProfile, getUserGacha, getWarns, addXP, formatCoins, getRarityColor, reaccionar, startTyping, stopTyping, sleep, tempFile, removeFile, searchHistory, ttSearchCooldown, gachaCharacters, config, downloadMediaMessage, getContentType, fs, path, pino, axios, crypto, enviarPortada, decorarPortada, fmtDuracion, fmtVisitas, isNsfwText, normalizeText, menuCategorias, contarUsuariosBot, formatearUptime, fechaHoraArgentina, imageToSticker, videoToSticker, stickerToImage, primerFrameVideo, loadSharp, loadFfmpeg, stickerListo, spackPorNombre, SPACK_PENDIENTES, mandarPackReal, sendAlbumVideos, enviarMenuVisual, elegirSimbolos, estilizarLetra, jidCore, jidVariantSet, jidANumero, numeroLimpioSub, pinSearchCooldown, iniciarSubBot, detenerSubBot, SUBBOTS, PEDIGO_CODIGO, PREFIJOS_BASE } from "../../lib/legacy-bridge.js"
+import { panel, formatCoins } from "../../lib/legacy-bridge.js"
+import { asegurarEconomia, numeroDe } from "../../lib/economia.js"
 
 export default {
-  command: ["deposit","dep","depositar","d"],
+  command: ["depositar", "deposit", "dep", "d"],
   category: "economia",
   group: false,
   admin: false,
   botAdmin: false,
   owner: false,
-  description: "Migrado de index-legacy.js (deposit, dep, depositar, d)",
+  description: "Pasar coins de la cartera al banco (<cantidad|all>)",
   async execute(sock, m, args, ctx) {
-    const msg = m.mensaje || { key: m.key, message: {} }
-    const from = m.chat
-    const sender = m.sender
-    const senderNumber = m.senderNumber
-    const isGroup = m.isGroup
-    const isOwner = m.esOwner
-    const isAdmin = async () => m.esAdmin
-    const isBotAdmin = async () => m.botEsAdmin
     const reply = (texto, extra) => m.reply(texto, extra)
-    const replyWithMention = (texto, menciones) => m.replyMencion(texto, menciones)
-    const text = args.join(" ")
-    const command = "deposit"
-    const quoted = m.quoted
-    const mentioned = m.mentioned
-    const prefix = m.prefix || ctx.prefix
-    const db = ctx.db
+    const sender = m.sender
+    const numero = m.senderNumber || numeroDe(sender)
     const saveDB = ctx.guardarDB
-    const getGroupMeta = (s, j) => obtenerMetaGrupo(s, j || from)
-
-const depUser = getUserEconomy(sender)
-const depAmount = args[0] === "all" ? depUser.coins : parseInt(args[0])
-if (isNaN(depAmount) || depAmount < 1) {
-  await reply(panel("¿CUÁNTO DEPOSITAMOS?", `> Uso de comando: #deposit <cantidad|all>`))
-  return
-}
-if (depUser.coins < depAmount) {
-  await reply("No tienes suficientes coins")
-  return
-}
-depUser.coins -= depAmount
-depUser.bank += depAmount
-saveDB()
-await reply(`${panel(`DEPÓSITO`, `> Depositaste: ${formatCoins(depAmount)} coins\n> Cartera: ${formatCoins(depUser.coins)} coins\n> Banco: ${formatCoins(depUser.bank)} coins`)}`)
+    const econ = asegurarEconomia(sender)
+    const entrada = String(args[0] ?? "").toLowerCase()
+    const cartera = Math.max(0, Number(econ.coins) || 0)
+    let cantidad = 0
+    if (entrada === "all" || entrada === "todo") cantidad = cartera
+    else if (/^\d+$/.test(entrada)) cantidad = Number(entrada)
+    if (!Number.isFinite(cantidad) || cantidad < 1) {
+      await reply(panel("¿CUÁNTO DEPOSITAMOS?", "> Uso: .depositar <cantidad|all>"), { mentions: [sender] })
+      return
+    }
+    if (cartera < cantidad) {
+      await reply(panel("SALDO INSUFICIENTE", `> No tienes suficientes coins en mano\n> 💳 Cartera: ${formatCoins(cartera)} coins`), { mentions: [sender] })
+      return
+    }
+    econ.coins = cartera - cantidad
+    econ.bank = Math.max(0, Number(econ.bank) || 0) + cantidad
+    saveDB()
+    await reply(panel("DEPÓSITO", [
+      `> 👤 Usuario: @${numero}`,
+      `> 🏦 Depositaste: ${formatCoins(cantidad)} coins`,
+      `> 💳 Cartera: ${formatCoins(econ.coins)} coins`,
+      `> 🏦 Banco: ${formatCoins(econ.bank)} coins`
+    ].join("\n")), { mentions: [sender] })
   }
 }

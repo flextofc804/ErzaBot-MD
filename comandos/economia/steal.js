@@ -1,70 +1,68 @@
-import { panel, obtenerMetaGrupo, getGroupSettings, getUserEconomy, getUserProfile, getUserGacha, getWarns, addXP, formatCoins, getRarityColor, reaccionar, startTyping, stopTyping, sleep, tempFile, removeFile, searchHistory, ttSearchCooldown, gachaCharacters, config, downloadMediaMessage, getContentType, fs, path, pino, axios, crypto, enviarPortada, decorarPortada, fmtDuracion, fmtVisitas, isNsfwText, normalizeText, menuCategorias, contarUsuariosBot, formatearUptime, fechaHoraArgentina, imageToSticker, videoToSticker, stickerToImage, primerFrameVideo, loadSharp, loadFfmpeg, stickerListo, spackPorNombre, SPACK_PENDIENTES, mandarPackReal, sendAlbumVideos, enviarMenuVisual, elegirSimbolos, estilizarLetra, jidCore, jidVariantSet, jidANumero, numeroLimpioSub, pinSearchCooldown, iniciarSubBot, detenerSubBot, SUBBOTS, PEDIGO_CODIGO, PREFIJOS_BASE } from "../../lib/legacy-bridge.js"
+import { panel, formatCoins, getUserProfile } from "../../lib/legacy-bridge.js"
+import { asegurarEconomia, enCooldown, marcarCooldown, enteroEntre, darRecompensa, textoResultado, textoSubidaNivel, panelCooldown, numeroDe } from "../../lib/economia.js"
 
 export default {
-  command: ["steal","robar","rob"],
+  command: ["robar", "steal", "rob"],
   category: "economia",
   group: false,
   admin: false,
   botAdmin: false,
   owner: false,
-  description: "Migrado de index-legacy.js (steal, robar, rob)",
+  description: "Intentar robar coins a alguien con mención (cooldown 1 h)",
   async execute(sock, m, args, ctx) {
-    const msg = m.mensaje || { key: m.key, message: {} }
-    const from = m.chat
-    const sender = m.sender
-    const senderNumber = m.senderNumber
-    const isGroup = m.isGroup
-    const isOwner = m.esOwner
-    const isAdmin = async () => m.esAdmin
-    const isBotAdmin = async () => m.botEsAdmin
     const reply = (texto, extra) => m.reply(texto, extra)
-    const replyWithMention = (texto, menciones) => m.replyMencion(texto, menciones)
-    const text = args.join(" ")
-    const command = "steal"
-    const quoted = m.quoted
-    const mentioned = m.mentioned
-    const prefix = m.prefix || ctx.prefix
-    const db = ctx.db
+    const sender = m.sender
+    const numero = m.senderNumber || numeroDe(sender)
     const saveDB = ctx.guardarDB
-    const getGroupMeta = (s, j) => obtenerMetaGrupo(s, j || from)
-
-if (!isGroup) {
-  await reply("Este comando solo funciona en grupos")
-  return
-}
-const stealUser = getUserEconomy(sender)
-const stealNow = Date.now()
-const stealCooldown = 4 * 60 * 60 * 1000
-if (stealNow - stealUser.lastSteal < stealCooldown) {
-  const remaining = stealCooldown - (stealNow - stealUser.lastSteal)
-  const minutes = Math.floor(remaining / 60000)
-  await reply(`${panel(`ROBAR`, `> Debes esperar\n> Vuelve en: ${minutes} minutos`)}`)
-  return
-}
-if (mentioned.length === 0) {
-  await reply("Menciona a alguien para robarle")
-  return
-}
-const target = mentioned[0]
-const targetEcon = getUserEconomy(target)
-if (targetEcon.coins < 100) {
-  await reply("Esa persona no tiene suficientes coins para robar")
-  return
-}
-const successSteal = Math.random() > 0.5
-if (successSteal) {
-  const amount = Math.floor(Math.random() * Math.min(targetEcon.coins, 2000)) + 100
-  stealUser.coins += amount
-  targetEcon.coins -= amount
-  stealUser.lastSteal = stealNow
-  saveDB()
-  await reply(`${panel(`ROBÓ EXITOSO`, `> Robaste: ${formatCoins(amount)} coins\n> De: @${target.split("@")[0]}`)}`)
-} else {
-  const fine = Math.min(Math.floor(Math.random() * 800) + 200, stealUser.coins)
-  stealUser.coins -= fine
-  stealUser.lastSteal = stealNow
-  saveDB()
-  await reply(`${panel(`ROBÓ FALLIDO`, `> Te atraparon\n> Multa: ${formatCoins(fine)} coins`)}`)
-}
+    const mentioned = m.mentioned || []
+    const econ = asegurarEconomia(sender)
+    const ahora = Date.now()
+    const cd = enCooldown(econ, "robar", ahora)
+    if (cd.bloqueado) {
+      await reply(panelCooldown("ROBAR", numero, cd.restante), { mentions: [sender] })
+      return
+    }
+    if (!mentioned.length) {
+      await reply(panel("FALTA MENCIONAR", "> Uso: .robar @usuario"), { mentions: [sender] })
+      return
+    }
+    const objetivo = mentioned[0]
+    if (objetivo === sender) {
+      await reply(panel("ROBAR", "> No puedes robarte a ti mismo"), { mentions: [sender] })
+      return
+    }
+    const otra = asegurarEconomia(objetivo)
+    const objetivoNumero = numeroDe(objetivo)
+    if ((Number(otra.coins) || 0) <= 0) {
+      await reply(panel("NADA QUE ROBAR", `> @${objetivoNumero} no tiene coins en mano (todo está en el banco)`), { mentions: [sender, objetivo] })
+      return
+    }
+    marcarCooldown(econ, "robar", ahora)
+    const exito = Math.random() < 0.55
+    if (exito) {
+      const maximo = Math.min(Math.max(1, Math.floor(otra.coins)), 2000)
+      const minimo = Math.max(1, Math.floor(maximo * 0.1))
+      const botin = enteroEntre(minimo, maximo)
+      otra.coins = Math.max(0, otra.coins - botin)
+      const r = darRecompensa(sender, botin, enteroEntre(10, 40))
+      saveDB()
+      await reply(textoResultado("ROBO EXITOSO", numero, [`🕵️ Le robaste coins a @${objetivoNumero}`, `💰 Botín: ${formatCoins(botin)} coins`], r), { mentions: [sender, objetivo] })
+      const subida = textoSubidaNivel(numero, r)
+      if (subida) await reply(subida, { mentions: [sender] })
+      return
+    }
+    const multa = Math.min(Math.max(0, Number(econ.coins) || 0), enteroEntre(100, 350))
+    econ.coins = Math.max(0, (Number(econ.coins) || 0) - multa)
+    saveDB()
+    const perfil = getUserProfile(sender)
+    const nivel = Math.max(1, Number(perfil.level) || 1)
+    await reply(panel("ROBO FALLIDO", [
+      `> 👤 Usuario: @${numero}`,
+      `> 🚨 Te atraparon intentando robar a @${objetivoNumero}`,
+      `> 💸 Multa: ${formatCoins(multa)} coins`,
+      `> 💳 Cartera: ${formatCoins(econ.coins)} coins`,
+      `> 🏦 Banco: ${formatCoins(econ.bank)} coins`,
+      `> 🏅 Nivel: ${nivel}`
+    ].join("\n")), { mentions: [sender, objetivo] })
   }
 }

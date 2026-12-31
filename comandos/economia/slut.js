@@ -39,7 +39,7 @@ if (slutNow - slutUser.lastSlut < slutCooldown) {
   const amount = Math.floor(Math.random() * 2500) + 800
   slutUser.coins += amount
   slutUser.lastSlut = slutNow
-  addXP(sender, 12)
+  addXP(sender, Math.max(5, Math.round(amount / 10)))
   saveDB()
   await reply(`${panel(`SLUT`, `> Ganaste: ${formatCoins(amount)} coins\n> Cartera: ${formatCoins(slutUser.coins)} coins`)}`)
 }

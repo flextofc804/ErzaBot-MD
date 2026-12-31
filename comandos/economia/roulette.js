@@ -59,10 +59,11 @@ if (rtChoice === color) {
   const multiplier = color === "verde" ? 14 : 2
   const win = rtAmount * multiplier
   rtUser.coins += win
+  addXP(sender, Math.max(5, Math.round(win / 10)))
   saveDB()
   await reply(`${panel(`RULETA`, `> Número: ${num} (${color})\n> Ganaste: ${formatCoins(win)} coins\n> Cartera: ${formatCoins(rtUser.coins)} coins`)}`)
 } else {
-  rtUser.coins -= rtAmount
+  rtUser.coins = Math.max(0, rtUser.coins - rtAmount)
   saveDB()
   await reply(`${panel(`RULETA`, `> Número: ${num} (${color})\n> Perdiste: ${formatCoins(rtAmount)} coins\n> Cartera: ${formatCoins(rtUser.coins)} coins`)}`)
 }
