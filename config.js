@@ -28,10 +28,7 @@ if (NEXURY_API_KEY) process.env.NEXURY_API_KEY ||= NEXURY_API_KEY
 // Dejalo vacio si aun no la tenes: el bot manda el mensaje normal
 // y avisa en el log que falta la ID real.
 // ============================================================
-export const GRUPO_ID = ""
+export const GRUPO_ID = "120363407301509546@g.us"
 
-// Canal oficial de WhatsApp del bot
-export const CANAL_JID = "120363433868379666@newsletter"
-export const CANAL_NOMBRE = "꒰ᐢ. .ᐢ꒱ ᴇʀᴢᴀʙᴏᴛ-ᴍᴅ/ᴄʜᴀɴᴇᴇʟ/ᴏꜰᴄ"
 
-export default { OWNER_NUMERO, OWNER_NUMEROS, OWNER_NUMERO_JID, PREFIJO, JUVIA_CLAVE_MENU, NEXURY_API_KEY, CANAL_JID, CANAL_NOMBRE, GRUPO_ID }
+export default { OWNER_NUMERO, OWNER_NUMEROS, OWNER_NUMERO_JID, PREFIJO, JUVIA_CLAVE_MENU, NEXURY_API_KEY, GRUPO_ID }
