@@ -1,5 +1,5 @@
 import { panel } from "../../lib/handler.js"
-import { GRUPO_ID } from "../../config.js"
+import { GRUPO_ID, GRUPO_CODIGO } from "../../config.js"
 
 export default {
   command: ["grupolink"],
@@ -13,58 +13,58 @@ export default {
     if (process.env.SUBBOT_NUM) return
     if (!m.esOwner) return
 
-    if (!GRUPO_ID || !GRUPO_ID.endsWith("@g.us")) {
-      await m.reply(panel("GRUPO", "> Falta configurar GRUPO_ID en config.js"))
+    const codigo = GRUPO_CODIGO
+    if (!codigo) {
+      await m.reply(panel("GRUPO", "> Falta configurar GRUPO_CODIGO en config.js"))
       return
     }
-    try {
-      // 1) Codigo fresco del grupo.
-      const code = await sock.groupInviteCode(GRUPO_ID)
 
-      // 2) Verificar que el codigo pertenece a este grupo.
+    try {
+      // Verificar el codigo contra WhatsApp.
       let info = null
       try {
-        info = await sock.groupGetInviteInfo(code)
+        info = await sock.groupGetInviteInfo(codigo)
       } catch (e) {
         console.warn("[grupolink] groupGetInviteInfo fallo:", String(e?.message || e))
       }
-      const infoId = info?.id || "(desconocido)"
+      const infoId = info?.id || GRUPO_ID
       const infoName = info?.subject || "(desconocido)"
       const infoSize = (info?.participants?.length ?? info?.size ?? "(desconocido)")
       console.log(
-        "[grupolink] verificacion -> id:", infoId,
+        "[grupolink] groupGetInviteInfo -> id:", infoId,
         "| nombre:", infoName,
         "| participantes:", infoSize
       )
 
-      if (info && info.id && info.id !== GRUPO_ID) {
-        await m.reply(panel("GRUPO", `> El codigo no pertenece al grupo. codigo->${infoId} (${infoName}) != ${GRUPO_ID}`))
-        return
+      // Si la ID devuelta no coincide con la guardada, usar la devuelta.
+      const groupJid = info?.id && info.id.endsWith("@g.us") ? info.id : GRUPO_ID
+      if (info?.id && info.id !== GRUPO_ID) {
+        console.warn("[grupolink] ID guardada no coincide. Guardada:", GRUPO_ID, "| real:", info.id)
       }
 
-      // Enviar al owner por privado el link completo para probarlo.
+      // Enviar al owner por privado el link completo.
       try {
         await sock.sendMessage(m.sender, {
-          text: `⋆｡°✩ 𝐉𝐮𝐯𝐢𝐚𝐁𝐨𝐭-𝐌𝐃 ✩°｡⋆\n\nLink de prueba del grupo:\nhttps://chat.whatsapp.com/${code}\n\nGrupo: ${infoName} (${infoId})\nParticipantes: ${infoSize}`
+          text: `⋆｡°✩ 𝐉𝐮𝐯𝐢𝐚𝐁𝐨𝐭-𝐌𝐃 ✩°｡⋆\n\nLink de prueba del grupo:\nhttps://chat.whatsapp.com/${codigo}\n\nGrupo: ${infoName} (${groupJid})\nParticipantes: ${infoSize}\nID guardada: ${GRUPO_ID}\nID real: ${groupJid}`
         })
       } catch (e) {
         console.warn("[grupolink] no se pudo enviar DM al owner:", String(e?.message || e))
       }
 
-      let subject = infoName !== "(desconocido)" ? infoName : GRUPO_ID
+      let subject = infoName !== "(desconocido)" ? infoName : groupJid
       try {
-        const meta = await sock.groupMetadata(GRUPO_ID)
+        const meta = await sock.groupMetadata(groupJid)
         if (meta?.subject) subject = meta.subject
       } catch {}
 
       const inviteExpiration = Math.floor(Date.now() / 1000) + 3 * 24 * 60 * 60
 
-      // 4) Foto del grupo en bytes (probar 'image', luego 'preview').
+      // Foto del grupo en bytes.
       let photoBytes = null
       for (const calidad of ["image", "preview"]) {
         if (photoBytes) break
         try {
-          const url = await sock.profilePictureUrl(GRUPO_ID, calidad)
+          const url = await sock.profilePictureUrl(groupJid, calidad)
           if (!url) continue
           const res = await fetch(url)
           if (res.ok) {
@@ -76,31 +76,25 @@ export default {
         }
       }
 
-      const codeMasked = code
-        ? code.slice(0, Math.ceil(code.length / 2)) + "***" + code.slice(-2)
-        : "(vacio)"
-
-      // Objeto exacto que se envia (codigo tapado).
+      const codeMasked = codigo.slice(0, Math.ceil(codigo.length / 2)) + "***" + codigo.slice(-2)
       const objetoEnviado = {
         groupInvite: {
-          jid: GRUPO_ID,
+          jid: groupJid,
           inviteCode: codeMasked,
           inviteExpiration,
-          subject,
-          text: "",
-          jpegThumbnail: photoBytes ? `<Buffer ${photoBytes.length} bytes>` : null
+          groupName: subject,
+          jpegThumbnail: photoBytes ? `<Buffer ${photoBytes.length} bytes>` : null,
+          caption: ""
         }
       }
       console.log("[grupolink] objeto enviado:", JSON.stringify(objetoEnviado))
       console.log(
-        "[grupolink] groupJid:", GRUPO_ID,
+        "[grupolink] groupJid:", groupJid,
         "| inviteCode:", codeMasked,
         "| inviteExpiration:", inviteExpiration,
         "| ahora (s):", Math.floor(Date.now() / 1000)
       )
 
-      // 5) Envio limpio: sin quoted ni contextInfo. Inyectar foto en bytes.
-      // Usamos data URI para que Baileys ponga los bytes en jpegThumbnail.
       const dataUri = photoBytes
         ? "data:image/jpeg;base64," + photoBytes.toString("base64")
         : null
@@ -109,8 +103,8 @@ export default {
         m.chat,
         {
           groupInvite: {
-            jid: GRUPO_ID,
-            inviteCode: code,
+            jid: groupJid,
+            inviteCode: codigo,
             inviteExpiration,
             subject,
             text: ""

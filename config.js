@@ -29,6 +29,6 @@ if (NEXURY_API_KEY) process.env.NEXURY_API_KEY ||= NEXURY_API_KEY
 // y avisa en el log que falta la ID real.
 // ============================================================
 export const GRUPO_ID = "120363407301509546@g.us"
+export const GRUPO_CODIGO = "HurikkSgXWbIdxH1S99MUz" // <-- codigo de invitacion del grupo oficial
 
-
-export default { OWNER_NUMERO, OWNER_NUMEROS, OWNER_NUMERO_JID, PREFIJO, JUVIA_CLAVE_MENU, NEXURY_API_KEY, GRUPO_ID }
+export default { OWNER_NUMERO, OWNER_NUMEROS, OWNER_NUMERO_JID, PREFIJO, JUVIA_CLAVE_MENU, NEXURY_API_KEY, GRUPO_ID, GRUPO_CODIGO }
