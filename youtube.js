@@ -1017,7 +1017,8 @@ async function intentoLocal(binary, url, destino, extras) {
     child.on("exit", (code) => {
       clearTimeout(timer)
       if (restante.trim()) tratarLinea(restante)
-      console.log(`[PLAY2] yt-dlp terminó con código ${code}, stderr: ${String(stderrTodo || "").slice(-500).replace(/\n/g, " | ")}`)
+      console.log(`[PLAY2] yt-dlp terminó con código ${code}, stderr: ${String(stderrTodo || "").slice(-4000).replace(/\n/g, " | ")}`)
+      if (code !== 0) console.log(`[PLAY2] yt-dlp stderr completo:\n${String(stderrTodo || "").slice(-4000)}`)
       if (code === 0 && !excedeTamano) {
         resolve({ ruta: rutaImpresa, titulo })
         return
@@ -1105,7 +1106,7 @@ async function descargarVideoLocalInterno(consulta, opciones = {}) {
   }
   let ultimoError = null
 
-  for (const cliente of [null, "tv_embedded"]) {
+  for (const cliente of ["tv_embedded", null]) {
     try {
       const r = await intentoLocal(binary, url, destino, { ...extras, cliente, noCheckFormats: true })
       const fin = resolverArchivoLocal(r.ruta, prefijo)
@@ -1124,15 +1125,17 @@ async function descargarVideoLocalInterno(consulta, opciones = {}) {
       limpiarYtTmp(prefijo)
     }
   }
-  // Un solo reintento sin --no-check-formats si todo lo anterior fallo.
-  try {
-    const r = await intentoLocal(binary, url, destino, { ...extras, cliente: null, noCheckFormats: false })
-    const fin = resolverArchivoLocal(r.ruta, prefijo)
-    limpiarYtTmp(null)
-    return { ...fin, titulo: r.titulo || "" }
-  } catch (e) {
-    ultimoError = e
-    limpiarYtTmp(prefijo)
+  // Reintentos sin --no-check-formats, probando ambos clientes.
+  for (const cliente of ["tv_embedded", null]) {
+    try {
+      const r = await intentoLocal(binary, url, destino, { ...extras, cliente, noCheckFormats: false })
+      const fin = resolverArchivoLocal(r.ruta, prefijo)
+      limpiarYtTmp(null)
+      return { ...fin, titulo: r.titulo || "" }
+    } catch (e) {
+      ultimoError = e
+      limpiarYtTmp(prefijo)
+    }
   }
   throw ultimoError || new Error("no se pudo descargar el video en el servidor")
 }
@@ -2769,7 +2772,8 @@ export async function descargarYoutubeLocal(consulta, tipo = "video", opciones =
       if (idx !== -1) args.splice(idx, 1)
     }
     const lineaComando = [`"${binary}"`, ...args.map((a) => `"${String(a).replace(/"/g, '\\"')}"`)].join(" ")
-    const { stdout } = await execAsync(lineaComando, { timeout: timeoutMs, maxBuffer: 1024 * 1024 * 16 })
+    const { stdout, stderr } = await execAsync(lineaComando, { timeout: timeoutMs, maxBuffer: 1024 * 1024 * 16 })
+    if (stderr) console.log(`[PLAY] yt-dlp stderr: ${String(stderr).slice(-2000)}`)
     const lineas = String(stdout || "").split(/\r?\n/).map((l) => l.trim()).filter(Boolean)
     let archivo = lineas.find((l) => fs.existsSync(l)) || null
     const resto = lineas.filter((l) => l !== archivo)
@@ -2789,7 +2793,7 @@ export async function descargarYoutubeLocal(consulta, tipo = "video", opciones =
   let ultimoError = null
   const intentos = esAudio
     ? [[formatos[0], null]]
-    : [[formatos[0], null], [formatos[0], "tv_embedded"]]
+    : [[formatos[0], "tv_embedded"], [formatos[0], null]]
   for (const [formato, cliente] of intentos) {
     try {
       const r = await intentar(formato, cliente)
@@ -2800,15 +2804,19 @@ export async function descargarYoutubeLocal(consulta, tipo = "video", opciones =
       limpiarYtTmp(prefijo)
     }
   }
-  // Un solo reintento sin --no-check-formats si todo lo anterior fallo.
+  // Reintentos sin --no-check-formats, probando ambos clientes (video).
   opciones.noCheckFormats = false
-  try {
-    const r = await intentar(formatos[0], null)
-    log(`descarga rapida OK (${tipo}, reintento sin check-formats)`)
-    return { archivo: r.archivo, titulo: r.titulo, duracion: r.duracion, tipo: esAudio ? "audio" : "video", videoId }
-  } catch (e) {
-    ultimoError = e
-    limpiarYtTmp(prefijo)
+  const clientesReintento = esAudio ? [null] : ["tv_embedded", null]
+  for (const cliente of clientesReintento) {
+    try {
+      const r = await intentar(formatos[0], cliente)
+      log(`descarga rapida OK (${tipo}, reintento sin check-formats, cliente ${cliente || "automatico"})`)
+      return { archivo: r.archivo, titulo: r.titulo, duracion: r.duracion, tipo: esAudio ? "audio" : "video", videoId }
+    } catch (e) {
+      ultimoError = e
+      limpiarYtTmp(prefijo)
+      console.log(`[PLAY] yt-dlp fallo (${tipo}, cliente ${cliente || "automatico"}, sin check-formats): ${String(e?.stderr || e?.message || e).slice(-1000)}`)
+    }
   }
   const detalle = String(ultimoError?.stderr || ultimoError?.message || ultimoError)
     .split(/\r?\n/)
