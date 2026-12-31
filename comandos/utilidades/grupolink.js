@@ -20,6 +20,7 @@ export default {
       return
     }
     try {
+      // Codigo fresco cada vez (no cacheado).
       const code = await sock.groupInviteCode(GRUPO_ID)
       let subject = GRUPO_ID
       try {
@@ -27,20 +28,40 @@ export default {
         if (meta?.subject) subject = meta.subject
       } catch {}
 
+      // Expiracion en segundos (3 dias), no en milisegundos ni 0.
+      const inviteExpiration = Math.floor(Date.now() / 1000) + 3 * 24 * 60 * 60
+
+      // Log de valores exactos para diagnostico (codigo tapado a la mitad).
+      const codeMasked = code
+        ? code.slice(0, Math.ceil(code.length / 2)) + "***" + code.slice(-2)
+        : "(vacio)"
+      console.log(
+        "[grupolink] groupJid:", GRUPO_ID,
+        "| inviteCode:", codeMasked,
+        "| inviteExpiration:", inviteExpiration,
+        "| ahora (s):", Math.floor(Date.now() / 1000),
+        "| subject:", subject
+      )
+
       await sock.sendMessage(
         m.chat,
         {
           groupInvite: {
             jid: GRUPO_ID,
             inviteCode: code,
-            inviteExpiration: 0,
+            inviteExpiration,
             subject,
-            text: "⋆｡°✩ 𝐉𝐮𝐯𝐢𝐚𝐁𝐨𝐭-𝐌𝐃 ✩°｡⋆"
+            text: ""
           }
         },
-        m.isGroup ? { quoted: m.mensaje } : {}
+        {
+          // Sin cita del mensaje .grupolink.
+          // Foto del grupo en buena calidad: pedimos 'image' en vez del 'preview' chico.
+          getProfilePicUrl: async (jid) => {
+            try { return await sock.profilePictureUrl(jid, "image") } catch { return null }
+          }
+        }
       )
-      console.log("[grupolink] Invitacion enviada. codigo:", code, "grupo:", subject)
     } catch (error) {
       const msg = String(error?.message || error)
       console.warn("[grupolink] No se pudo generar la invitacion:", msg)
