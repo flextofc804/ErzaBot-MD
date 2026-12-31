@@ -9,6 +9,7 @@ import pino from "pino"
 import fs from "fs"
 import path from "path"
 import { fileURLToPath } from "url"
+import { execSync } from "node:child_process"
 import QRCode from "qrcode"
 import { obtenerDB, guardarDB } from "./lib/db.js"
 import { envolverEnvioCanal, resolverCanal } from "./lib/canal.js"
@@ -28,6 +29,9 @@ const CARPETA_SESIONES = path.join(RAIZ, "sessions")
 const SESION_PRINCIPAL = path.join(CARPETA_SESIONES, "principal")
 const SESION_HEREDADA = path.join(RAIZ, "zenith_session")
 const VERSION_BOT = "2.1.0"
+let COMMIT_BOT = "desconocido"
+try { COMMIT_BOT = execSync("git rev-parse --short HEAD", { cwd: RAIZ, encoding: "utf8", timeout: 5000 }).trim() } catch {}
+logSistema(`Commit del bot: ${COMMIT_BOT}`)
 const PREFIJOS_TEXTO = "# $ % & / . ! ? ;"
 usarActividad("principal")
 const LIMPIEZA_MS = 10 * 60 * 1000

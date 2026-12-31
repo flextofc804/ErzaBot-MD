@@ -6,7 +6,7 @@ export default {
   group: false,
   admin: false,
   botAdmin: false,
-  owner: false,
+  owner: true,
   description: "Migrado de index-legacy.js (ytdebug, ytdiag)",
   async execute(sock, m, args, ctx) {
     const msg = m.mensaje || { key: m.key, message: {} }
@@ -34,8 +34,9 @@ if (!isOwner) {
 }
 try {
   await reply("Diagnosticando descargas de YouTube... (puede tardar 1-2 minutos)")
-  const { diagnose } = await import("../../youtube.js")
-  const report = await diagnose()
+  const arg = text.trim() || "nlXqp3FVrq8"
+  const { diagnoseVideo } = await import("../../youtube.js")
+  const report = await diagnoseVideo(arg)
   await reply(`🩺 DIAGNÓSTICO YOUTUBE\n\n${report}`)
 } catch (e) {
   console.log("Error en ytdebug:", e?.message || e)

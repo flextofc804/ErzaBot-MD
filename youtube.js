@@ -2850,7 +2850,9 @@ export {
   spotifyDetalleTrack,
   zetaCoreTtSearch,
   zetaCorePin,
-  metaVistaYoutube
+  metaVistaYoutube,
+  checkCookiesSession,
+  diagnoseVideo
 }
 
 log(`cookies: ${readCookiesHeader() ? "sí" : "no (subí cookies.txt si YouTube bloquea la IP del servidor)"}`)
@@ -2865,4 +2867,91 @@ if (invokedDirectly) {
   }
   const file = await mediaFile(id, "audio")
   console.log(`OK ${file}`)
+}
+
+async function diagnoseVideo(query) {
+  const lines = []
+  const t = String(query || "").trim()
+  const m = t.match(/(?:v=|youtu\.be\/|shorts\/)([A-Za-z0-9_-]{11})/)
+  const id = m ? m[1] : (/^[A-Za-z0-9_-]{11}$/.test(t) ? t : "")
+  const url = id ? `https://www.youtube.com/watch?v=${id}` : t
+  lines.push(`URL: ${url}`)
+
+  const binary = await ensureYtDlp()
+  if (!binary) {
+    lines.push("yt-dlp: NO disponible")
+    return lines.join("\n")
+  }
+  try {
+    const { stdout } = await execAsync(`"${binary}" --version`, { timeout: 30000 })
+    lines.push(`yt-dlp: ${String(stdout).trim()} (${binary})`)
+  } catch (e) {
+    lines.push(`yt-dlp: error al ejecutar (${String(e?.message || e).slice(0, 120)})`)
+  }
+
+  try {
+    const c = await checkCookiesSession()
+    const cookieState =
+      c.count === 0
+        ? "NO presente"
+        : c.loggedIn === true
+          ? `presente (${c.count} cookies, sesion: SI)`
+          : c.loggedIn === false
+            ? `presente (${c.count} cookies, sesion: NO)`
+            : `presente (${c.count} cookies, sesion: no verificada)`
+    lines.push(`cookies: ${cookieState}`)
+  } catch (e) {
+    lines.push(`cookies: error (${String(e?.message || e).slice(0, 120)})`)
+  }
+
+  const selector = "bv*[height<=720][filesize_approx<?55M][vcodec^=avc1][ext=mp4]+ba[ext=m4a]/bv*[height<=720][filesize_approx<?55M][vcodec^=avc1]+ba[ext=m4a]/bv*[height<=480][filesize_approx<?55M][vcodec^=avc1][ext=mp4]+ba[ext=m4a]/bv*[height<=360][vcodec^=avc1][ext=mp4]+ba[ext=m4a]/b[height<=720]/b"
+
+  const intentos = [
+    { cliente: "tv_embedded", noCheck: true },
+    { cliente: "tv_embedded", noCheck: false },
+    { cliente: "auto", noCheck: true },
+    { cliente: "auto", noCheck: false }
+  ]
+
+  for (const it of intentos) {
+    const args = [
+      "-f", selector,
+      "--merge-output-format", "mp4",
+      "--max-filesize", "1900M",
+      "--no-playlist", "--no-warnings", "--geo-bypass", "--no-mtime", "--no-simulate",
+      "--user-agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+      "--retries", "1", "--fragment-retries", "1", "--socket-timeout", "10",
+      "--concurrent-fragments", "8",
+      "--print", "after_move:filepath"
+    ]
+    if (it.noCheck) args.push("--no-check-formats")
+    if (it.cliente !== "auto") args.push("--extractor-args", `youtube:player_client=${it.cliente}`)
+    args.push("-o", "/tmp/ytdebug.%(ext)s", url)
+
+    const inicio = Date.now()
+    let rc = 0
+    let stderr = ""
+    let stdout = ""
+    try {
+      const r = await execAsync(`"${binary}" ${args.map((a) => `"${String(a).replace(/"/g, '\\"')}"`).join(" ")}`, { timeout: 120000, maxBuffer: 1024 * 1024 * 4 })
+      stdout = String(r.stdout || "")
+      stderr = String(r.stderr || "")
+    } catch (e) {
+      rc = typeof e?.code === "number" ? e.code : 1
+      stdout = String(e?.stdout || "")
+      stderr = String(e?.stderr || e?.message || "")
+    }
+    const dur = Date.now() - inicio
+    const ultimas = stderr.split(/\r?\n/).map((l) => l.trim()).filter(Boolean).slice(-3).join(" | ") || "(sin stderr)"
+    lines.push(`${it.cliente}/${it.noCheck ? "no-check" : "check"}: ${rc === 0 ? "OK" : "FAIL"} ${Math.round(dur / 1000)}s`)
+    lines.push(`  ${ultimas.slice(0, 260)}`)
+    try {
+      const fs = await import("node:fs")
+      for (const n of fs.readdirSync("/tmp")) {
+        if (n.startsWith("ytdebug.")) try { fs.rmSync(`/tmp/${n}`, { force: true }) } catch {}
+      }
+    } catch {}
+  }
+
+  return lines.join("\n")
 }
