@@ -10,9 +10,7 @@ export default {
   owner: false,
   description: "Prueba: envia la invitacion al grupo oficial con boton Unirme al grupo",
   async execute(sock, m, args, ctx) {
-    // Silencio total en sub-bots: solo el bot oficial responde.
     if (process.env.SUBBOT_NUM) return
-    // Silencio total para no owners.
     if (!m.esOwner) return
 
     if (!GRUPO_ID || !GRUPO_ID.endsWith("@g.us")) {
@@ -22,16 +20,34 @@ export default {
     try {
       // Codigo fresco cada vez (no cacheado).
       const code = await sock.groupInviteCode(GRUPO_ID)
+
+      // Verificar que el codigo pertenece a este grupo.
+      let info = null
+      try {
+        info = await sock.groupGetInviteInfo(code)
+      } catch (e) {
+        console.warn("[grupolink] groupGetInviteInfo fallo:", String(e?.message || e))
+      }
+      const infoId = info?.id || "(desconocido)"
+      const infoName = info?.subject || "(desconocido)"
+      console.log(
+        "[grupolink] verificacion codigo -> grupo:",
+        infoId, "| nombre:", infoName
+      )
+
+      if (info && info.id && info.id !== GRUPO_ID) {
+        await m.reply(panel("GRUPO", `> El codigo no pertenece al grupo. codigo->${infoId} (${infoName}) != ${GRUPO_ID}`))
+        return
+      }
+
       let subject = GRUPO_ID
       try {
         const meta = await sock.groupMetadata(GRUPO_ID)
         if (meta?.subject) subject = meta.subject
       } catch {}
 
-      // Expiracion en segundos (3 dias), no en milisegundos ni 0.
       const inviteExpiration = Math.floor(Date.now() / 1000) + 3 * 24 * 60 * 60
 
-      // Log de valores exactos para diagnostico (codigo tapado a la mitad).
       const codeMasked = code
         ? code.slice(0, Math.ceil(code.length / 2)) + "***" + code.slice(-2)
         : "(vacio)"
@@ -40,7 +56,9 @@ export default {
         "| inviteCode:", codeMasked,
         "| inviteExpiration:", inviteExpiration,
         "| ahora (s):", Math.floor(Date.now() / 1000),
-        "| subject:", subject
+        "| subject:", subject,
+        "| infoId:", infoId,
+        "| infoName:", infoName
       )
 
       await sock.sendMessage(
@@ -55,8 +73,6 @@ export default {
           }
         },
         {
-          // Sin cita del mensaje .grupolink.
-          // Foto del grupo en buena calidad: pedimos 'image' en vez del 'preview' chico.
           getProfilePicUrl: async (jid) => {
             try { return await sock.profilePictureUrl(jid, "image") } catch { return null }
           }
