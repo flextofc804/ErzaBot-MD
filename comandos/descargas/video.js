@@ -619,59 +619,54 @@ function tipoDeArchivoPorFirma(archivo) {
 // Info (1 llamada a yt-dlp) + eleccion adaptativa + descarga directa en la
 // calidad elegida + preparacion para WhatsApp. Sin reintentos con esperas.
 async function descargarVideoAdaptativo(consulta, alTenerInfo) {
-  const { verificarVideo } = await import("../../lib/media-valida.js")
-  const { obtenerInfoYoutube, descargarVideoLocal } = await import("../../youtube.js")
-  const { elegirCalidadVideo } = await import("../../lib/calidad-adaptativa.js")
+  const { descargarVideoLocal } = await import("../../youtube.js")
   const { obtenerCache } = await import("../../lib/cache-descargas.js")
+  const { resolveVideo } = await import("../../youtube.js")
   const hora = () => new Date().toLocaleTimeString("es-AR", { hour12: false })
 
   const videoIdLink = idDeConsulta(consulta)
   console.log(`[PLAY2] ${hora()} buscando en YouTube: ${String(consulta).slice(0, 80)}`)
   const tInfo0 = Date.now()
 
-  // 1) Info completa con yt-dlp: para link/ID o busqueda (ytsearch1).
-  let info = null
-  try {
-    info = await conTimeout(obtenerInfoYoutube(consulta, { timeoutMs: 25000 }), 28000, "yt-dlp info")
-  } catch (e) {
-    console.log(`[PLAY2] ${hora()} yt-dlp info fallo: ${String(e?.message || e).slice(0, 140)}`)
-  }
-
-  let meta = info?.videoId ? metaDeInfo(info, consulta) : null
-
-  // Respaldo de datos: xcasper (busqueda) si yt-dlp no respondio.
-  if (!meta?.videoId) {
+  // 1) Solo el ID (busqueda liviana, sin extraer formatos).
+  let videoId = videoIdLink
+  if (!videoId) {
     try {
-      const { xcasperMeta } = await import("../../lib/xcasper.js")
-      const mx = await conTimeout(xcasperMeta(consulta), 8000, "xcasper meta")
-      if (mx?.videoId) {
-        meta = {
-          videoId: mx.videoId,
-          titulo: mx.titulo || consulta,
-          link: mx.link || `https://www.youtube.com/watch?v=${mx.videoId}`,
-          miniatura: mx.miniatura || `https://i.ytimg.com/vi/${mx.videoId}/hqdefault.jpg`,
-          canal: mx.canal || "",
-          likes: "",
-          duracion: Number(mx.duracion) || 0,
-          visitas: mx.visitas ? String(mx.visitas) : "",
-          publicacion: "",
-          descripcion: ""
-        }
-      }
+      videoId = await conTimeout(resolveVideo(consulta), 8000, "resolve video")
     } catch (e) {
-      console.log(`[PLAY2] ${hora()} xcasper meta fallo: ${String(e?.message || e).slice(0, 120)}`)
+      console.log(`[PLAY2] ${hora()} resolveVideo fallo: ${String(e?.message || e).slice(0, 120)}`)
     }
   }
-  if (!meta?.videoId && videoIdLink) meta = metaDeInfo(null, consulta, { videoId: videoIdLink })
-  const infoMs = Date.now() - tInfo0
-  if (!meta?.videoId) throw new Error("no encontré ese video")
+  if (!videoId) throw new Error("no encontré ese video")
 
-  // Cache por ID (aunque la busqueda haya sido por nombre).
-  const cacheHit = meta.videoId ? obtenerCache(meta.videoId, "video") : null
+  let meta = {
+    videoId,
+    titulo: consulta,
+    link: `https://www.youtube.com/watch?v=${videoId}`,
+    miniatura: `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`,
+    canal: "",
+    likes: "",
+    duracion: 0,
+    visitas: "",
+    publicacion: "",
+    descripcion: ""
+  }
+  try {
+    const r = await fetch(`https://www.youtube.com/oembed?url=https://www.youtube.com/watch?v=${videoId}&format=json`, { signal: AbortSignal.timeout(2000) })
+    if (r.ok) {
+      const j = await r.json()
+      if (j?.title) meta.titulo = j.title
+      if (j?.thumbnail_url) meta.miniatura = j.thumbnail_url
+    }
+  } catch {}
+  const infoMs = Date.now() - tInfo0
+
+  // Cache por ID.
+  const cacheHit = obtenerCache(videoId, "video")
   if (cacheHit?.extra?.listo) {
     const metaCache = cacheHit.meta || meta
     try { if (alTenerInfo) alTenerInfo(metaCache) } catch {}
-    console.log(`[PLAY2] ${hora()} salió de caché por ID ${meta.videoId}`)
+    console.log(`[PLAY2] ${hora()} salió de caché por ID ${videoId}`)
     return {
       ok: true,
       archivo: cacheHit.archivo,
@@ -684,37 +679,31 @@ async function descargarVideoAdaptativo(consulta, alTenerInfo) {
     }
   }
 
-  // 2) La tarjeta arranca ya, en paralelo con la descarga (no esperar formatos).
+  // Tarjeta en paralelo desde el principio.
   if (alTenerInfo) {
     try { alTenerInfo(meta) } catch {}
   }
 
-  // 3) Calidad adaptativa segun duracion, resolucion original y peso estimado.
-  const sel = elegirCalidadVideo({
-    duracionSeg: meta.duracion,
-    formatos: info?.formatos || [],
-    alturaOriginal: info?.alturaMaxima || 0,
-    topeMB: 60
-  })
-  console.log(
-    `[PLAY2] ${hora()} formato elegido: ${sel.altura}p (original ${sel.original || "?"}p), estimado ${sel.estimadoMB || "?"} MB, ${sel.motivo}`
-  )
+  // Selector adaptativo por peso (720 si entra en 60 MB, si no 480, si no 360).
+  const selector =
+    "bv*[height<=720][filesize<60M][vcodec^=avc1][ext=mp4]+ba[ext=m4a]/" +
+    "bv*[height<=720][filesize<60M][vcodec^=avc1]+ba[ext=m4a]/" +
+    "bv*[height<=480][filesize<60M][vcodec^=avc1][ext=mp4]+ba[ext=m4a]/" +
+    "bv*[height<=360][vcodec^=avc1][ext=mp4]+ba[ext=m4a]/" +
+    "b[height<=720]/b"
 
   let archivo = null
-  let calidadFinal = `${sel.altura}p`
+  let calidadFinal = "adaptativo"
   let ultimoError = null
   const tDesc0 = Date.now()
-
-  // 4) Descarga directa en la calidad elegida (no se baja en alta para achicar despues).
   try {
-    console.log(`[PLAY2] ${hora()} descarga local (yt-dlp, directo) hasta ${sel.altura}p...`)
+    console.log(`[PLAY2] ${hora()} descarga local (yt-dlp, directo) adaptativa por peso...`)
     let ultimoPctL = -1
     let ultimoLogL = 0
     const r = await conTimeout(
       descargarVideoLocal(consulta, {
-        videoId: meta.videoId,
-        maxHeight: sel.altura,
-        formato: sel.selector,
+        videoId,
+        formato: selector,
         onProgreso: (pct) => {
           const ahora = Date.now()
           const p = Number(pct) || 0
@@ -737,49 +726,10 @@ async function descargarVideoAdaptativo(consulta, alTenerInfo) {
     if (esErrorPermanente(e?.message)) throw e
   }
 
-  // Respaldo 1: xcasper (videos cortos), respetando la altura elegida.
-  const esPeliculaLarga = (Number(meta?.duracion) || 0) >= 15 * 60
-  if (!archivo && !esPeliculaLarga && meta.videoId) {
-    try {
-      console.log(`[PLAY2] ${hora()} pidiendo link a la API xcasper...`)
-      const { xcasperDescargar } = await import("../../lib/xcasper.js")
-      const r = await xcasperDescargar(meta.videoId, "video", {
-        duracion: meta.duracion,
-        alturaMaxima: sel.altura,
-        onProgreso: () => {}
-      })
-      archivo = r.archivo
-      calidadFinal = r.calidad ? `${r.calidad}p` : calidadFinal
-      console.log(`[PLAY2] ${hora()} API respondió: ${calidadFinal}`)
-    } catch (e) {
-      ultimoError = e
-      console.log(`[PLAY2] ${hora()} xcasper fallo: ${String(e?.message || e).slice(0, 140)}`)
-      if (esErrorPermanente(e?.message)) throw e
-    }
-  }
-
-  // Respaldo 2: Nexury.
-  if (!archivo) {
-    try {
-      const { nexuryListo, nexuryYoutubeInfo, nexuryYoutubeBajar } = await import("../../lib/nexury.js")
-      if (nexuryListo()) {
-        console.log(`[PLAY2] ${hora()} intentando Nexury (respaldo)...`)
-        const { data: dataNx } = await nexuryYoutubeInfo(consulta, "video", { calidad: `${sel.altura}p` })
-        const r = await nexuryYoutubeBajar(dataNx, "video")
-        archivo = await verificarVideo(r.archivo)
-        calidadFinal = "nexury"
-      }
-    } catch (e) {
-      ultimoError = e
-      console.log(`[PLAY2] ${hora()} Nexury fallo: ${String(e?.message || e).slice(0, 140)}`)
-      if (esErrorPermanente(e?.message)) throw e
-    }
-  }
-
   if (!archivo) throw ultimoError || new Error("no se pudo descargar el video")
   const descargaMs = Date.now() - tDesc0
 
-  // 5) Listo para WhatsApp sin reconvertir si ya es compatible.
+  // Preparacion para WhatsApp.
   const tConv0 = Date.now()
   const listo = await prepararVideoParaWhatsApp(archivo)
   const conversionMs = Date.now() - tConv0
@@ -887,6 +837,10 @@ async function bajarYEnviar(sock, m, consulta) {
     }
 
     const meta = r.meta || {}
+    if (!meta.duracion) {
+      const infoTmp = await analizarVideo(r.archivo)
+      if (infoTmp?.duracion) meta.duracion = infoTmp.duracion
+    }
     const infoFinal = r.info || (await analizarVideo(r.archivo))
     const tamanoListoMB = Math.round((fs.statSync(r.archivo).size || 0) / 1024 / 1024)
     console.log(

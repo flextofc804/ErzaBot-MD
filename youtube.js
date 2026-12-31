@@ -944,7 +944,8 @@ async function intentoLocal(binary, url, destino, extras) {
     "--max-filesize", TAMANO_MAXIMO_LOCAL,
     "--no-playlist", "--no-warnings", "--geo-bypass", "--no-mtime", "--no-simulate", "--user-agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
     "--retries", "1", "--fragment-retries", "1", "--socket-timeout", "10",
-    "--concurrent-fragments", "4",
+    "--no-check-formats",
+    "--concurrent-fragments", "8",
     "--newline", "--progress",
     "--print", "after_move:filepath",
     "--print", "json",
@@ -958,6 +959,10 @@ async function intentoLocal(binary, url, destino, extras) {
   if (ffmpeg && ffmpeg !== "ffmpeg") args.splice(args.length - 1, 0, "--ffmpeg-location", ffmpeg)
 
   return await new Promise((resolve, reject) => {
+    if (extras?.noCheckFormats === false) {
+      const idx = args.indexOf("--no-check-formats")
+      if (idx !== -1) args.splice(idx, 1)
+    }
     const child = spawn(binary, args, { cwd: root, stdio: ["ignore", "pipe", "pipe"] })
     let restante = ""
     let stderrTodo = ""
@@ -1102,7 +1107,7 @@ async function descargarVideoLocalInterno(consulta, opciones = {}) {
 
   for (const cliente of ["tv_embedded", null]) {
     try {
-      const r = await intentoLocal(binary, url, destino, { ...extras, cliente })
+      const r = await intentoLocal(binary, url, destino, { ...extras, cliente, noCheckFormats: true })
       const fin = resolverArchivoLocal(r.ruta, prefijo)
       try {
         const listado = fs.readdirSync(YT_TMP_DIR).map((n) => {
@@ -1118,6 +1123,16 @@ async function descargarVideoLocalInterno(consulta, opciones = {}) {
       ultimoError = e
       limpiarYtTmp(prefijo)
     }
+  }
+  // Un solo reintento sin --no-check-formats si todo lo anterior fallo.
+  try {
+    const r = await intentoLocal(binary, url, destino, { ...extras, cliente: null, noCheckFormats: false })
+    const fin = resolverArchivoLocal(r.ruta, prefijo)
+    limpiarYtTmp(null)
+    return { ...fin, titulo: r.titulo || "" }
+  } catch (e) {
+    ultimoError = e
+    limpiarYtTmp(prefijo)
   }
   throw ultimoError || new Error("no se pudo descargar el video en el servidor")
 }
@@ -2749,6 +2764,10 @@ export async function descargarYoutubeLocal(consulta, tipo = "video", opciones =
     if (fs.existsSync(cookiesPath)) args.push("--cookies", cookiesPath)
     if (ffmpeg && ffmpeg !== "ffmpeg") args.push("--ffmpeg-location", ffmpeg)
     args.push("-o", salida, `https://www.youtube.com/watch?v=${videoId}`)
+    if (opciones?.noCheckFormats === false) {
+      const idx = args.indexOf("--no-check-formats")
+      if (idx !== -1) args.splice(idx, 1)
+    }
     const lineaComando = [`"${binary}"`, ...args.map((a) => `"${String(a).replace(/"/g, '\\"')}"`)].join(" ")
     const { stdout } = await execAsync(lineaComando, { timeout: timeoutMs, maxBuffer: 1024 * 1024 * 16 })
     const lineas = String(stdout || "").split(/\r?\n/).map((l) => l.trim()).filter(Boolean)
@@ -2780,6 +2799,16 @@ export async function descargarYoutubeLocal(consulta, tipo = "video", opciones =
       ultimoError = e
       limpiarYtTmp(prefijo)
     }
+  }
+  // Un solo reintento sin --no-check-formats si todo lo anterior fallo.
+  opciones.noCheckFormats = false
+  try {
+    const r = await intentar(formatos[0], null)
+    log(`descarga rapida OK (${tipo}, reintento sin check-formats)`)
+    return { archivo: r.archivo, titulo: r.titulo, duracion: r.duracion, tipo: esAudio ? "audio" : "video", videoId }
+  } catch (e) {
+    ultimoError = e
+    limpiarYtTmp(prefijo)
   }
   const detalle = String(ultimoError?.stderr || ultimoError?.message || ultimoError)
     .split(/\r?\n/)
