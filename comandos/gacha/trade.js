@@ -69,12 +69,12 @@ if (["accept", "aceptar", "reject", "rechazar"].includes(accionTrade)) {
   return
 }
 if (mentioned.length === 0 || args.length < 2) {
-  await reply("Uso: #trade @usuario <tu_personaje> | <su_personaje>\n> Aceptar: #trade accept\n> Rechazar: #trade reject")
+  await reply(panel("¿CON QUIÉN TRADING?", `> Uso de comando: #trade @usuario <tu_personaje> | <su_personaje>\n> Aceptar: #trade accept\n> Rechazar: #trade reject`))
   return
 }
 const tradeParts = text.split("|")
 if (tradeParts.length < 2) {
-  await reply("Uso: #trade @usuario <tu_personaje> | <su_personaje>")
+  await reply(panel("¿CON QUIÉN TRADING?", `> Uso de comando: #trade @usuario <tu_personaje> | <su_personaje>`))
   return
 }
 const tradeTarget = mentioned[0]

@@ -34,7 +34,7 @@ if (!isGroup) {
 }
 if (!(await isAdmin())) { await reply("Solo admins pueden usar este comando"); return }
 if (mentioned.length === 0) {
-  await reply("Uso: #demote @usuario")
+  await reply(panel("¿A QUIÉN DEGRADAMOS?", `> Uso de comando: #demote @usuario`))
   return
 }
 await sock.groupParticipantsUpdate(from, mentioned, "demote")

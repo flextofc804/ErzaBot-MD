@@ -34,7 +34,7 @@ if (!isGroup) {
 }
 if (!(await isAdmin())) { await reply("Solo admins pueden usar este comando"); return }
 if (!text) {
-  await reply("Uso: #setwelcome <mensaje>")
+  await reply(panel("¿QUÉ BIENVENIDA PONEMOS?", `> Uso de comando: #setwelcome <mensaje>`))
   return
 }
 const setWelcomeSettings = getGroupSettings(from)

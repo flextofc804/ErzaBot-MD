@@ -8,7 +8,7 @@ export default async function translate(ctx) {
   const text = args.slice(1).join(' ').trim();
 
   if (!lang || !text || !/^[a-z-]{2,7}$/.test(lang)) {
-    await reply('Uso: !translate <idioma> <texto>\nEjemplos:\n!translate en Hola amigo\n!translate pt Bom dia\nIdiomas: es, en, pt, fr, it, de, ru, ja, zh...');
+    await reply(panel("¿QUÉ TRADUCIMOS?", `> Uso de comando: !translate <idioma> <texto>\nEjemplos:\n!translate en Hola amigo\n!translate pt Bom dia\nIdiomas: es, en, pt, fr, it, de, ru, ja, zh...`));
     return false;
   }
 

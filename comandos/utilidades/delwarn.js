@@ -34,7 +34,7 @@ if (!isGroup) {
 }
 if (!(await isAdmin())) { await reply("Solo admins pueden usar este comando"); return }
 if (mentioned.length === 0) {
-  await reply("Uso: #delwarn @usuario")
+  await reply(panel("¿A QUIÉN LE BORRAMOS WARN?", `> Uso de comando: #delwarn @usuario`))
   return
 }
 const delWarnTarget = mentioned[0]

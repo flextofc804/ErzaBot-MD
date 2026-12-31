@@ -29,7 +29,7 @@ export default {
     const getGroupMeta = (s, j) => obtenerMetaGrupo(s, j || from)
 
 if (!text) {
-  await reply("Uso: #setfavourite <personaje>")
+  await reply(panel("¿QUÉ PERSONAJE FAVORITO?", `> Uso de comando: #setfavourite <personaje>`))
   return
 }
 const favUser = getUserProfile(sender)

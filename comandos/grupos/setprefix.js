@@ -63,7 +63,11 @@ if (sub === "off" || sub === "reset" || sub === "default") {
   return
 }
 if (sub !== "add" && sub !== "del") {
-  await reply(`Prefijos actuales: ${prefijosActuales().join(" ")}\nUso: ${config.prefix}setprefix add <caracter> | ${config.prefix}setprefix del <caracter> | ${config.prefix}setprefix off\nEj: #setprefix add >`)
+  await reply(`⋆｡°✩ 𝐉𝐮𝐯𝐢𝐚𝐁𝐨𝐭-𝐌𝐃 ✩°｡⋆
+ʚ ¿QUÉ PREFIJO CAMBIAMOS? ɞ
+> Prefijos actuales: ${prefijosActuales().join(" ")}
+> Uso de comando: ${config.prefix}setprefix add <caracter> | ${config.prefix}setprefix del <caracter> | ${config.prefix}setprefix off
+> Ejemplo: ${config.prefix}setprefix add >`)
   return
 }
 const nuevo = String(args[1] || "")

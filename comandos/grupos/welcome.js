@@ -61,7 +61,7 @@ if (accion === "probar" || accion === "test" || objetivo) {
 }
 
 if (accion) {
-  await reply(`Uso: ${prefix}welcome on/off\nO ${prefix}welcome @usuario para mandar la bienvenida y el menú.`)
+  await reply(panel("¿ENVIAMOS LA BIENVENIDA?", `> Uso de comando: ${prefix}welcome on/off\n> Ejemplo: ${prefix}welcome on`))
   return
 }
 

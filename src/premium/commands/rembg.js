@@ -7,7 +7,7 @@ export default async function rembg(ctx) {
 
   const info = getMediaInfo(msg);
   if (!info || info.type !== 'imageMessage') {
-    await reply('Uso: responde a una foto con *!rembg* para quitarle el fondo.');
+    await reply(panel("¿A QUÉ FOTO LE QUITAMOS FONDO?", `> Uso de comando: responde a una foto con *!rembg* para quitarle el fondo.`));
     return false;
   }
 

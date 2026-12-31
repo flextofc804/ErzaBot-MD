@@ -33,7 +33,7 @@ if (!isOwner) {
   return
 }
 if (mentioned.length === 0) {
-  await reply("Uso: #giveallharem @usuario")
+  await reply(panel("¿A QUIÉN LE DAMOS EL HAREM?", `> Uso de comando: #giveallharem @usuario`))
   return
 }
 const allTarget = getUserGacha(mentioned[0])

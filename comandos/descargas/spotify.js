@@ -22,7 +22,7 @@ export default {
   async execute(sock, m, args, ctx) {
     const consulta = String(args.join(" ") || "").trim()
     if (!consulta) {
-      await m.reply(panel("USO DEL COMANDO", `> Escribí el nombre o link:\\n> *${ctx.prefix}spotify nombre de la canción*`))
+      await m.reply(panel("¿QUÉ ESCUCHAMOS EN SPOTIFY?", `> Uso de comando: \`${ctx.prefix}spotify\` + nombre o link\n> Ejemplo: *${ctx.prefix}spotify* una noche en Medellín`))
       return
     }
 

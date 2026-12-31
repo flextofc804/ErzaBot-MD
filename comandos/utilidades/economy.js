@@ -43,7 +43,7 @@ if (args[0] === "on") {
   saveDB()
   await reply("Economía desactivada")
 } else {
-  await reply("Uso: #economy on/off")
+  await reply(panel("¿ACTIVAMOS LA ECONOMÍA?", `> Uso de comando: #economy on/off`))
 }
   }
 }

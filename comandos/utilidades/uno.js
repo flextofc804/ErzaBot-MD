@@ -59,7 +59,7 @@ if (unoSub === "create") {
   saveDB()
   await reply("Saliste de la partida de UNO")
 } else {
-  await reply("Uso: #uno <create <apuesta> | join | start | leave>")
+  await reply(panel("¿CÓMO JUGAMOS AL UNO?", `> Uso de comando: #uno <create <apuesta> | join | start | leave>`))
 }
   }
 }

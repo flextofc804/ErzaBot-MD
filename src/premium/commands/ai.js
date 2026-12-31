@@ -6,7 +6,7 @@ export default async function ai(ctx) {
 
   const question = args.join(' ').trim();
   if (!question) {
-    await reply('Uso: !ai <pregunta>\nEjemplo: !ai explicame la teoria de la relatividad');
+    await reply(panel("¿QUÉ LE PREGUNTAMOS A LA IA?", `> Uso de comando: !ai <pregunta>\nEjemplo: !ai explicame la teoria de la relatividad`));
     return false;
   }
 

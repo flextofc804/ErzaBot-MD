@@ -29,7 +29,7 @@ export default {
     const getGroupMeta = (s, j) => obtenerMetaGrupo(s, j || from)
 
 if (!text) {
-  await reply("Uso: #buycharacter <nombre>")
+  await reply(panel("¿QUÉ PERSONAJE COMPRAMOS?", `> Uso de comando: #buycharacter <nombre>`))
   return
 }
 const buyChar = gachaCharacters.find(c => c.name.toLowerCase().includes(text.toLowerCase()))

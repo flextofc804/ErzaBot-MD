@@ -29,7 +29,7 @@ export default {
     const getGroupMeta = (s, j) => obtenerMetaGrupo(s, j || from)
 
 if (!text) {
-  await reply("Uso: #stickeradd <nombre_pack>")
+  await reply(panel("¿A QUÉ PACK AGREGAMOS?", `> Uso de comando: #stickeradd <nombre_pack>`))
   return
 }
 if (!quoted || !quoted.stickerMessage) {

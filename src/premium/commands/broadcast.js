@@ -8,7 +8,7 @@ export default async function broadcast(ctx) {
 
   const text = args.join(' ').trim();
   if (!text) {
-    await reply('Uso: !broadcast <mensaje>');
+    await reply(panel("¿QUÉ MENSAJE DIFUNDIMOS?", `> Uso de comando: !broadcast <mensaje>`));
     return false;
   }
 

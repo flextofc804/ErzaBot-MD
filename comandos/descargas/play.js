@@ -244,7 +244,7 @@ export default {
   async execute(sock, m, args, ctx) {
     const consulta = String(args.join(" ") || "").trim()
     if (!consulta) {
-      await m.reply(panel("USO DEL COMANDO", `> Escribí un nombre o un link:\n> *${ctx.prefix}play nombre de la canción*\n> *${ctx.prefix}play https://youtu.be/xxxx*`))
+      await m.reply(panel("¿QUÉ QUERÉS ESCUCHAR?", `> Uso de comando: \`${ctx.prefix}play\` + nombre o link\n> Ejemplo: *${ctx.prefix}play* una noche en Medellín`))
       return
     }
 

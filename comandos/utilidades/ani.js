@@ -29,7 +29,7 @@ export default {
     const getGroupMeta = (s, j) => obtenerMetaGrupo(s, j || from)
 
 if (!text) {
-  await reply("Uso: #ani [búsqueda] [s2e5] [720p] [lat] [sub:es] [doc]")
+  await reply(panel("¿QUÉ ANIME BUSCAMOS?", `> Uso de comando: #ani [búsqueda] [s2e5] [720p] [lat] [sub:es] [doc]`))
   return
 }
 await reply(`Buscando anime "${text}"... Próximamente descarga directa.`)

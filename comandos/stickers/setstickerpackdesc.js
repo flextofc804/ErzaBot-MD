@@ -29,7 +29,7 @@ export default {
     const getGroupMeta = (s, j) => obtenerMetaGrupo(s, j || from)
 
 if (!text) {
-  await reply("Uso: #setstickerpackdesc <nombre> <descripción>")
+  await reply(panel("¿QUÉ DESCRIPCIÓN AL PACK?", `> Uso de comando: #setstickerpackdesc <nombre> <descripción>`))
   return
 }
 const [descPack, ...descParts] = text.split(" ")

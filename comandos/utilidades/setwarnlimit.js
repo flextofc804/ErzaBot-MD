@@ -35,7 +35,7 @@ if (!isGroup) {
 if (!(await isAdmin())) { await reply("Solo admins pueden usar este comando"); return }
 const newLimit = parseInt(text)
 if (isNaN(newLimit) || newLimit < 1) {
-  await reply("Uso: #setwarnlimit <número>")
+  await reply(panel("¿CUÁL ES EL LÍMITE DE WARNS?", `> Uso de comando: #setwarnlimit <número>`))
   return
 }
 const limitSettings = getGroupSettings(from)

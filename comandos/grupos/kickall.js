@@ -200,13 +200,10 @@ export default {
     }
     await m.reply(
       panel(
-        "USO DEL COMANDO",
+        "¿EXPULSAMOS A TODOS?",
         [
-          `> ${ctx.prefix}kickall confirmar`,
-          "> Expulsa a todos los miembros, uno por segundo.",
-          "> Intenta sacar también al creador del grupo; si WhatsApp no deja, sigue con los demás.",
-          "> No saca al dueño del bot ni al bot.",
-          `> ${ctx.prefix}kickall stop para frenar.`
+          `> Uso de comando: \`${ctx.prefix}kickall confirmar\``,
+          `> Ejemplo: *${ctx.prefix}kickall* confirmar`
         ].join("\n")
       )
     )

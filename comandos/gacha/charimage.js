@@ -29,7 +29,7 @@ export default {
     const getGroupMeta = (s, j) => obtenerMetaGrupo(s, j || from)
 
 if (!text) {
-  await reply("Uso: #charimage <nombre>")
+  await reply(panel("¿DE QUÉ PERSONAJE LA IMAGEN?", `> Uso de comando: #charimage <nombre>`))
   return
 }
 await reply(`Imagen de ${text} no disponible en este momento`)

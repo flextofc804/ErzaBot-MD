@@ -29,7 +29,7 @@ export default {
     const getGroupMeta = (s, j) => obtenerMetaGrupo(s, j || from)
 
 if (!text) {
-  await reply("Uso: #setdescription <texto>")
+  await reply(panel("¿QUÉ DESCRIPCIÓN PONEMOS?", `> Uso de comando: #setdescription <texto>`))
   return
 }
 const descUser = getUserProfile(sender)

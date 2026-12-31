@@ -58,7 +58,7 @@ export default {
     try {
       const buf = await descargarMedia(m, sock)
       if (!buf || buf.length < 1000) {
-        await m.reply(panel("USO DEL COMANDO", `> Respondé a un audio o video con *${ctx.prefix}whatmusic*\n> o mandá un link: *${ctx.prefix}whatmusic https://...*`))
+        await m.reply(panel("¿QUÉ MÚSICA IDENTIFICAMOS?", `> Uso de comando: respondé a un audio/video con \`${ctx.prefix}whatmusic\`\n> Ejemplo: *${ctx.prefix}whatmusic* https://...`))
         return
       }
       archivo = path.join(process.cwd(), `juvia_wm_${Date.now()}.bin`)

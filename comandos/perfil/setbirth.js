@@ -29,7 +29,7 @@ export default {
     const getGroupMeta = (s, j) => obtenerMetaGrupo(s, j || from)
 
 if (!text) {
-  await reply("Uso: #setbirth DD/MM")
+  await reply(panel("¿QUÉ FECHA DE NACIMIENTO?", `> Uso de comando: #setbirth DD/MM`))
   return
 }
 const birthUser = getUserProfile(sender)

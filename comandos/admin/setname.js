@@ -37,7 +37,8 @@ if (!isOwner) {
   return
 }
 if (!text) {
-  await reply("Uso: #setname <nombre>")
+  await reply(panel("¿QUÉ NOMBRE LE PONEMOS?", `> Uso de comando: \`${prefix}setname\` + nombre
+> Ejemplo: *${prefix}setname* JuviaBot`))
   return
 }
 await sock.updateProfileName(text)

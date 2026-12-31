@@ -44,11 +44,11 @@ export default {
       if (!propio) {
         await m.reply(
           panel(
-            "PRENDER SUB-BOT",
+            "¿QUÉ SUB-BOT PRENDEMOS?",
             [
               "> Este comando funciona dentro de un grupo 👥",
-              `> Uso: ${prefix}subon <numero>`,
-              `> Ejemplo: ${prefix}subon 54xxxxxxx`
+              `> Uso de comando: \`${prefix}subon\` + número`,
+              `> Ejemplo: *${prefix}subon* 54xxxxxxx`
             ].join("\n")
           )
         )

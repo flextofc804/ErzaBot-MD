@@ -31,7 +31,7 @@ export default {
 const withUser = getUserEconomy(sender)
 const withAmount = args[0] === "all" ? withUser.bank : parseInt(args[0])
 if (isNaN(withAmount) || withAmount < 1) {
-  await reply("Uso: #withdraw <cantidad|all>")
+  await reply(panel("¿CUÁNTO RETIRAMOS?", `> Uso de comando: #withdraw <cantidad|all>`))
   return
 }
 if (withUser.bank < withAmount) {

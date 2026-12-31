@@ -132,8 +132,8 @@ export default {
     if (!entrada) {
       await m.reply(
         panel(
-          "USO DEL COMANDO",
-          `> Mandame el nombre de la app o su package:\\n> ${ctx.prefix}apk WhatsApp\\n> ${ctx.prefix}apk com.whatsapp\\n> ${ctx.prefix}apk https://play.google.com/store/apps/details?id=com.whatsapp`
+          "¿QUÉ APP BAJAMOS?",
+          `> Uso de comando: \`${ctx.prefix}apk\` + nombre o package\n> Ejemplo: *${ctx.prefix}apk* WhatsApp`
         )
       )
       return

@@ -73,13 +73,8 @@ export function panel(titulo, cuerpo) {
     .map((l) => l.trim())
     .filter((l) => l.length > 0)
     .map((l) => l.replace(/^>\s*/, ""))
-  const salida = ["⋆｡°✩ 𝐉𝐮𝐯𝐢𝐚𝐁𝐨𝐭-𝐌𝐃 ✩°｡⋆", `┌ ʚ ${etiqueta} ɞ`]
-  if (lineasCuerpo.length === 1) {
-    salida.push(`└ > ${lineasCuerpo[0]}`)
-  } else if (lineasCuerpo.length > 1) {
-    for (let i = 0; i < lineasCuerpo.length - 1; i++) salida.push(`│ > ${lineasCuerpo[i]}`)
-    salida.push(`└ > ${lineasCuerpo[lineasCuerpo.length - 1]}`)
-  }
+  const salida = ["⋆｡°✩ 𝐉𝐮𝐯𝐢𝐚𝐁𝐨𝐭-𝐌𝐃 ✩°｡⋆", `ʚ ${etiqueta} ɞ`]
+  for (const linea of lineasCuerpo) salida.push(`> ${linea}`)
   return salida.join("\n")
 }
 
@@ -963,11 +958,7 @@ export async function procesarMensaje(sock, entrante, opciones = {}) {
             .filter((l) => l.length > 0)
             .map((l) => l.replace(/^>\s*/, ""))
           if (!lineas.length) return []
-          if (lineas.length === 1) return [`└ > ${lineas[0]}`]
-          const salida = []
-          for (let i = 0; i < lineas.length - 1; i++) salida.push(`│ > ${lineas[i]}`)
-          salida.push(`└ > ${lineas[lineas.length - 1]}`)
-          return salida
+          return lineas.map((l) => `> ${l}`)
         }
         if (typeof texto === "string" && /^\s*uso:\s*/i.test(texto)) {
           const lineas = texto.trim().split("\n")
@@ -977,7 +968,7 @@ export async function procesarMensaje(sock, entrante, opciones = {}) {
             return limpia
           }).filter((l) => l.length > 0)
           const cuerpo = [primera, ...resto]
-          texto = ["⋆｡°✩ 𝐉𝐮𝐯𝐢𝐚𝐁𝐨𝐭-𝐌𝐃 ✩°｡⋆", "┌ ʚ USO DEL COMANDO ɞ", ...formatearCuerpo(cuerpo.join("\n"))].join("\n")
+          texto = ["⋆｡°✩ 𝐉𝐮𝐯𝐢𝐚𝐁𝐨𝐭-𝐌𝐃 ✩°｡⋆", "ʚ USO DEL COMANDO ɞ", ...formatearCuerpo(cuerpo.join("\n"))].join("\n")
         } else if (typeof texto === "string") {
           const limpio = texto.trim()
           const yaFormateado = /^⋆｡°✩\s*𝐉𝐮𝐯𝐢𝐚𝐁𝐨𝐭-𝐌𝐃\s*✩°｡⋆/iu.test(limpio) || /^┌\s*ʚ\s+.+\s+ɞ\s*$/mu.test(limpio)
@@ -986,7 +977,7 @@ export async function procesarMensaje(sock, entrante, opciones = {}) {
               const l = linea.trim().replace(/^>\s*/, "")
               return l
             }).filter((l) => l.length > 0).join("\n")
-            texto = ["⋆｡°✩ 𝐉𝐮𝐯𝐢𝐚𝐁𝐨𝐭-𝐌𝐃 ✩°｡⋆", "┌ ʚ USO DEL COMANDO ɞ", ...formatearCuerpo(cuerpo)].join("\n")
+            texto = ["⋆｡°✩ 𝐉𝐮𝐯𝐢𝐚𝐁𝐨𝐭-𝐌𝐃 ✩°｡⋆", "ʚ USO DEL COMANDO ɞ", ...formatearCuerpo(cuerpo)].join("\n")
           }
         }
         await sock.sendMessage(from, { text: texto, ...extra }, { quoted: msg })

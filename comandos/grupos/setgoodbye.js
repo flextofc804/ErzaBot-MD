@@ -34,7 +34,7 @@ if (!isGroup) {
 }
 if (!(await isAdmin())) { await reply("Solo admins pueden usar este comando"); return }
 if (!text) {
-  await reply("Uso: #setgoodbye <mensaje>")
+  await reply(panel("¿QUÉ DESPEDIDA PONEMOS?", `> Uso de comando: #setgoodbye <mensaje>`))
   return
 }
 const setGoodbyeSettings = getGroupSettings(from)

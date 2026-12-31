@@ -142,7 +142,7 @@ export default {
   async execute(sock, m, args, ctx) {
     const texto = String(args.join(" ") || "").trim()
     if (!texto) {
-      await m.reply(panel("USO DEL COMANDO", `> Pasame el link del video:\n> ${ctx.prefix}tiktok https://vm.tiktok.com/xxxx`))
+      await m.reply(panel("¿QUÉ VIDEO BAJAMOS?", `> Uso de comando: \`${ctx.prefix}tiktok\` + link\n> Ejemplo: *${ctx.prefix}tiktok* https://vm.tiktok.com/xxxx`))
       return
     }
     const enlace = extraerEnlaceTiktok(texto)

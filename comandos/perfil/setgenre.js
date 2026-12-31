@@ -29,7 +29,7 @@ export default {
     const getGroupMeta = (s, j) => obtenerMetaGrupo(s, j || from)
 
 if (!text) {
-  await reply("Uso: #setgenre <hombre | mujer | otro>")
+  await reply(panel("¿QUÉ GÉNERO PONEMOS?", `> Uso de comando: #setgenre <hombre | mujer | otro>`))
   return
 }
 const genreUser = getUserProfile(sender)

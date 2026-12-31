@@ -44,7 +44,7 @@ if (args[0] === "on") {
   saveDB()
   await reply("🚫 Gacha desactivado en este grupo")
 } else {
-  await reply(`Uso: #gacha on/off\nEstado actual: ${estado}`)
+  await reply(panel("¿ACTIVAMOS EL GACHA?", `> Uso de comando: #gacha on/off\nEstado actual: ${estado}`))
 }
   }
 }

@@ -29,7 +29,7 @@ export default {
     const getGroupMeta = (s, j) => obtenerMetaGrupo(s, j || from)
 
 if (!text) {
-  await reply("Uso: #sell <nombre>")
+  await reply(panel("¿QUÉ PERSONAJE VENDEMOS?", `> Uso de comando: #sell <nombre>`))
   return
 }
 const sellGacha = getUserGacha(sender)

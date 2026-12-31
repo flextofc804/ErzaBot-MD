@@ -30,7 +30,7 @@ export default {
 
 const rtUser = getUserEconomy(sender)
 if (args.length < 2) {
-  await reply("Uso: #roulette [red/black/green] [cantidad]")
+  await reply(panel("¿A QUÉ APOSTAMOS?", `> Uso de comando: #roulette [red/black/green] [cantidad]`))
   return
 }
 let rtChoice = args[0].toLowerCase()

@@ -1,6 +1,6 @@
 // ============================================================
 // JuviaBot - .s2 : STICKER CON SONIDO (sound sticker de WhatsApp)
-// Uso: responde a un video con .s2 -> sticker animado CON el
+// Uso de comando: responde a un video con .s2 -> sticker animado CON el
 // audio de ese video escuchable al tocarlo (funcion liberada por
 // WhatsApp el 24/11/2026).
 //

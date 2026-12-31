@@ -10,7 +10,7 @@ export default async function compress(ctx) {
 
   const info = getMediaInfo(msg);
   if (!info || info.type !== 'videoMessage') {
-    await reply('Uso: responde a un video con *!compress* (o envia el video con el comando en el pie de foto).');
+    await reply(panel("¿QUÉ VIDEO COMPRIMIMOS?", `> Uso de comando: responde a un video con *!compress* (o envia el video con el comando en el pie de foto).`));
     return false;
   }
 

@@ -33,7 +33,7 @@ if (!isOwner) {
   return
 }
 if (!text) {
-  await reply("Uso: #join <link del grupo>")
+  await reply(panel("¿A QUÉ GRUPO UNIMOS?", `> Uso de comando: #join <link del grupo>`))
   return
 }
 const joinCode = text.split("/").pop()

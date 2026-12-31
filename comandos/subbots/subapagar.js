@@ -46,11 +46,11 @@ export default {
       if (!propio) {
         await m.reply(
           panel(
-            "APAGAR SUB-BOT",
+            "¿QUÉ SUB-BOT APAGAMOS?",
             [
               "> Este comando funciona dentro de un grupo 👥",
-              `> Uso: ${prefix}suboff <numero>`,
-              `> Ejemplo: ${prefix}suboff 54xxxxxxx`
+              `> Uso de comando: \`${prefix}suboff\` + número`,
+              `> Ejemplo: *${prefix}suboff* 54xxxxxxx`
             ].join("\n")
           )
         )

@@ -99,7 +99,7 @@ export default {
   async execute(sock, m, args, ctx) {
     const texto = String(args.join(" ") || "").trim()
     if (!texto) {
-      await m.reply(panel("USO DEL COMANDO", `> Mandame el link del post o reel:\n> ${ctx.prefix}instagram https://www.instagram.com/p/...`))
+      await m.reply(panel("¿QUÉ PUBLICACIÓN BAJAMOS?", `> Uso de comando: \`${ctx.prefix}instagram\` + link\n> Ejemplo: *${ctx.prefix}instagram* https://www.instagram.com/p/...`))
       return
     }
     const urls = texto.split(/\s+/).filter((u) => /^https?:\/\//i.test(u))

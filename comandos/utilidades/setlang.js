@@ -33,7 +33,7 @@ if (isGroup) {
   return
 }
 if (!text) {
-  await reply("Uso: #setlang <es|en>")
+  await reply(panel("¿QUÉ IDIOMA PONEMOS?", `> Uso de comando: #setlang <es|en>`))
   return
 }
 await reply(`Idioma cambiado a: ${text}`)

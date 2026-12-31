@@ -29,7 +29,7 @@ export default {
     const getGroupMeta = (s, j) => obtenerMetaGrupo(s, j || from)
 
 if (mentioned.length === 0) {
-  await reply("Uso: #vote @usuario")
+  await reply(panel("¿A QUIÉN VOTAMOS?", `> Uso de comando: #vote @usuario`))
   return
 }
 if (!db.settings.votes) db.settings.votes = {}

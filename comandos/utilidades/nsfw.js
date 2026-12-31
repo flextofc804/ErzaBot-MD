@@ -43,7 +43,7 @@ if (args[0] === "on") {
   saveDB()
   await reply("NSFW desactivado")
 } else {
-  await reply("Uso: #nsfw on/off")
+  await reply(panel("¿ACTIVAMOS NSFW?", `> Uso de comando: #nsfw on/off`))
 }
   }
 }

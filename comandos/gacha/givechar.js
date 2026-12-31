@@ -33,7 +33,7 @@ if (!isOwner) {
   return
 }
 if (mentioned.length === 0 || !text) {
-  await reply("Uso: #givechar @usuario <nombre>")
+  await reply(panel("¿A QUIÉN LE DAMOS EL PERSONAJE?", `> Uso de comando: #givechar @usuario <nombre>`))
   return
 }
 const giveChar = gachaCharacters.find(c => c.name.toLowerCase().includes(text.replace(/@\d+/, "").trim().toLowerCase()))

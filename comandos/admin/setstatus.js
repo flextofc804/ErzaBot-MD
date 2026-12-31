@@ -37,7 +37,7 @@ if (!isOwner) {
   return
 }
 if (!text) {
-  await reply("Uso: #setstatus <estado>")
+  await reply(panel("¿QUÉ ESTADO PONEMOS?", `> Uso de comando: #setstatus <estado>`))
   return
 }
 await sock.sendPresenceUpdate("available")

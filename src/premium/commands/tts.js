@@ -9,7 +9,7 @@ export default async function tts(ctx) {
 
   const text = args.join(' ').trim();
   if (!text) {
-    await reply('Uso: !tts <texto>\nEjemplo: !tts Hola, bienvenidos al grupo');
+    await reply(panel("¿QUÉ TEXTO LEEMOS?", `> Uso de comando: !tts <texto>\nEjemplo: !tts Hola, bienvenidos al grupo`));
     return false;
   }
   if (text.length > TTS_MAX_CHARS) {

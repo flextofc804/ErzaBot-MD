@@ -14,7 +14,7 @@ export default {
   async execute(sock, m, args, ctx) {
     const texto = String(args.join(" ") || "").trim()
     if (!texto) {
-      await m.reply(panel("USO DEL COMANDO", `> Mandame el link:\n> ${ctx.prefix}twitter https://x.com/...`))
+      await m.reply(panel("¿QUÉ PUBLICACIÓN BAJAMOS?", `> Uso de comando: \`${ctx.prefix}twitter\` + link\n> Ejemplo: *${ctx.prefix}twitter* https://x.com/...`))
       return
     }
     const urlOriginal = (texto.match(/https?:\/\/[^\s"'<>]+/i) || [""])[0].replace(/[.,;:)]+$/, "")

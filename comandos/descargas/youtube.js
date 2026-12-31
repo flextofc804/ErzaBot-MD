@@ -251,7 +251,7 @@ export default {
     const prefijo = ctx?.prefix || "."
     if (!consulta) {
       const ayuda = msg.reply
-        ? await msg.reply(panel("USO DEL COMANDO", `> Escribí un nombre o un link:\n> *${prefijo}play nombre de la canción*\n> *${prefijo}video nombre del video*`))
+        ? await msg.reply(panel("¿QUÉ DESCARGAMOS DE YOUTUBE?", `> Uso de comando: \`${prefijo}play\` o \`${prefijo}video\` + nombre o link\n> Ejemplo: *${prefijo}play* una noche en Medellín`))
         : null
       return ayuda
     }

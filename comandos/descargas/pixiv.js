@@ -29,7 +29,7 @@ export default {
     const getGroupMeta = (s, j) => obtenerMetaGrupo(s, j || from)
 
 if (!text) {
-  await reply("Uso: #pixiv <enlace | id>")
+  await reply(panel("¿QUÉ ILUSTRACIÓN BAJAMOS?", `> Uso de comando: #pixiv <enlace | id>`))
   return
 }
 try {

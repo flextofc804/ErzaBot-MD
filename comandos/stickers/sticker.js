@@ -79,7 +79,7 @@ export default {
     const prefix = m.prefix || ctx?.prefix || "."
 
     if (!tipo) {
-      await reply(panel("CÓMO HACER UN STICKER", `> Mandá una imagen o un video con ${prefix}s\n> O respondé a una imagen o video con ${prefix}s`))
+      await reply(panel("¿QUÉ IMAGEN HACEMOS STICKER?", `> Uso de comando: respondé a una imagen o video con \`${prefix}s\`\n> Ejemplo: *${prefix}s* (respondiendo a una foto)`))
       return
     }
     if (tipo === "audio") {

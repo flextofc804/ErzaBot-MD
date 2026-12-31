@@ -10,7 +10,7 @@ export default async function stickerhd(ctx) {
 
   const info = getMediaInfo(msg);
   if (!info || info.type !== 'imageMessage') {
-    await reply('Uso: responde a una imagen con *!stickerhd* (imagenes de hasta 10MB).');
+    await reply(panel("¿QUÉ IMAGEN EN STICKER HD?", `> Uso de comando: responde a una imagen con *!stickerhd* (imagenes de hasta 10MB).`));
     return false;
   }
 

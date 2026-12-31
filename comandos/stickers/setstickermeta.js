@@ -28,6 +28,6 @@ export default {
     const saveDB = ctx.guardarDB
     const getGroupMeta = (s, j) => obtenerMetaGrupo(s, j || from)
 
-await reply("Uso: #setstickermeta <autor> <pack>")
+await reply(panel("¿QUÉ META AL STICKER?", `> Uso de comando: #setstickermeta <autor> <pack>`))
   }
 }

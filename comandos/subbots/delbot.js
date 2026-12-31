@@ -22,11 +22,10 @@ export default {
     if (!/^\d{8,13}$/.test(numero)) {
       await m.reply(
         panel(
-          "USO DEL COMANDO",
+          "¿QUÉ SUB-BOT BORRAMOS?",
           [
-            "> Borra la sesión de un sub-bot:",
-            "> *" + ctx.prefix + "delbot 5491127289595*",
-            "> También podés escribir solo *" + ctx.prefix + "delbot* desde el número del sub-bot"
+            `> Uso de comando: \`${ctx.prefix}delbot\` + número`,
+            `> Ejemplo: *${ctx.prefix}delbot* 5491127289595`
           ].join("\n")
         )
       )

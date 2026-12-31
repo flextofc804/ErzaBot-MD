@@ -29,7 +29,7 @@ export default {
     const getGroupMeta = (s, j) => obtenerMetaGrupo(s, j || from)
 
 if (!text) {
-  await reply("Uso: #charvideo <nombre>")
+  await reply(panel("¿DE QUÉ PERSONAJE EL VIDEO?", `> Uso de comando: #charvideo <nombre>`))
   return
 }
 await reply(`Video de ${text} no disponible en este momento`)

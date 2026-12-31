@@ -31,7 +31,7 @@ export default {
 const depUser = getUserEconomy(sender)
 const depAmount = args[0] === "all" ? depUser.coins : parseInt(args[0])
 if (isNaN(depAmount) || depAmount < 1) {
-  await reply("Uso: #deposit <cantidad|all>")
+  await reply(panel("¿CUÁNTO DEPOSITAMOS?", `> Uso de comando: #deposit <cantidad|all>`))
   return
 }
 if (depUser.coins < depAmount) {

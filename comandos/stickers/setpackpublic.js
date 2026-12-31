@@ -29,7 +29,7 @@ export default {
     const getGroupMeta = (s, j) => obtenerMetaGrupo(s, j || from)
 
 if (!text) {
-  await reply("Uso: #setpackpublic <nombre>")
+  await reply(panel("¿QUÉ PACK PÚBLICO?", `> Uso de comando: #setpackpublic <nombre>`))
   return
 }
 if (!db.stickers[sender]?.packs[text]) {

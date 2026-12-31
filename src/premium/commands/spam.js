@@ -7,7 +7,7 @@ export default async function spam(ctx) {
 
   const text = args.join(' ').trim();
   if (!text) {
-    await reply('Uso: !spam <mensaje>');
+    await reply(panel("¿QUÉ MENSAJE SPAMMEAMOS?", `> Uso de comando: !spam <mensaje>`));
     return false;
   }
 

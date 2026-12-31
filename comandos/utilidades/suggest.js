@@ -29,7 +29,7 @@ export default {
     const getGroupMeta = (s, j) => obtenerMetaGrupo(s, j || from)
 
 if (!text) {
-  await reply("Uso: #suggest <texto>")
+  await reply(panel("¿QUÉ SUGERIMOS?", `> Uso de comando: #suggest <texto>`))
   return
 }
 await reply("Sugerencia enviada al dueño")

@@ -8,7 +8,7 @@ export default async function addcredits(ctx) {
   const amount = parseInt(args[1], 10);
 
   if (!phone || !Number.isFinite(amount) || amount === 0) {
-    await reply('Uso: !addcredits <numero> <cantidad>\nEjemplo: !addcredits 5491112345678 20\nUsa cantidad negativa para restar.');
+    await reply(panel("¿A QUIÉN LE DAMOS CRÉDITOS?", `> Uso de comando: !addcredits <numero> <cantidad>\nEjemplo: !addcredits 5491112345678 20\nUsa cantidad negativa para restar.`));
     return false;
   }
 

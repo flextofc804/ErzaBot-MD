@@ -509,12 +509,12 @@ export default {
   async execute(sock, m, args, ctx) {
     const texto = String(args.join(" ") || "").trim()
     if (!texto) {
-      await sock.sendMessage(m.chat, { text: "❌ Mandame un link de Facebook." }, { quoted: m.mensaje || undefined })
+      await sock.sendMessage(m.chat, { text: `⋆｡°✩ 𝐉𝐮𝐯𝐢𝐚𝐁𝐨𝐭-𝐌𝐃 ✩°｡⋆\nʚ ¿QUÉ VIDEO BAJAMOS? ɞ\n> Uso de comando: \`${ctx.prefix}fb\` + link de Facebook\n> Ejemplo: *${ctx.prefix}fb* https://www.facebook.com/share/r/1TLefsJLfO/` }, { quoted: m.mensaje || undefined })
       return
     }
     const urlOriginal = extraerUrlFacebook(texto)
     if (!urlOriginal) {
-      await sock.sendMessage(m.chat, { text: "❌ No reconocí ese link de Facebook. Acepto facebook.com, fb.watch y fb.com." }, { quoted: m.mensaje || undefined })
+      await sock.sendMessage(m.chat, { text: `⋆｡°✩ 𝐉𝐮𝐯𝐢𝐚𝐁𝐨𝐭-𝐌𝐃 ✩°｡⋆\nʚ ¿QUÉ VIDEO BAJAMOS? ɞ\n> Uso de comando: \`${ctx.prefix}fb\` + link de Facebook\n> Ejemplo: *${ctx.prefix}fb* https://www.facebook.com/share/r/1TLefsJLfO/` }, { quoted: m.mensaje || undefined })
       return
     }
     m.reaccionar(["⏳", "📥"]).catch(() => {})

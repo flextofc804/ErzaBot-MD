@@ -73,8 +73,8 @@ export default {
     if (!participantes.length) {
       await m.reply(
         panel(
-          "USO DEL COMANDO",
-          [`> ${ctx.prefix}kick @usuario`, `> Respondé su mensaje con ${ctx.prefix}kick`].join("\n")
+          "¿A QUIÉN EXPULSAMOS?",
+          [`> Uso de comando: respondé a un usuario con \`${ctx.prefix}kick\``, `> Ejemplo: *${ctx.prefix}kick* @usuario`].join("\n")
         )
       )
       return

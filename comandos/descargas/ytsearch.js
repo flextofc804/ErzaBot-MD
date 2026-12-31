@@ -29,7 +29,7 @@ export default {
     const getGroupMeta = (s, j) => obtenerMetaGrupo(s, j || from)
 
 if (!text) {
-  await reply("Uso: #ytsearch <término>")
+  await reply(panel("¿QUÉ BUSCAMOS EN YOUTUBE?", `> Uso de comando: #ytsearch <término>`))
   return
 }
 try {

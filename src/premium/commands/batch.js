@@ -10,7 +10,7 @@ export default async function batch(ctx) {
 
   const urls = args.map((a) => String(a).trim()).filter((u) => /^https?:\/\//i.test(u));
   if (!urls.length) {
-    await reply(`Uso: !batch <url1> <url2> ...\nAcepta hasta ${BATCH_MAX_URLS} URLs de YouTube, TikTok o Instagram.`);
+    await reply(panel("¿QUÉ VIDEOS PROCESAMOS?", `> Uso de comando: !batch <url1> <url2> ...\nAcepta hasta ${BATCH_MAX_URLS} URLs de YouTube, TikTok o Instagram.`));
     return false;
   }
   if (urls.length > BATCH_MAX_URLS) {

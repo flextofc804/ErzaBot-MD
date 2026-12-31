@@ -82,15 +82,15 @@ export default {
     if (!link) {
       await m.reply(
         panel(
-          "USO DEL COMANDO",
-          `> Mandame el link de MediaFire:\n> ${ctx.prefix}mediafire https://www.mediafire.com/file/...`
+          "¿QUÉ ARCHIVO BAJAMOS?",
+          `> Uso de comando: \`${ctx.prefix}mediafire\` + link\n> Ejemplo: *${ctx.prefix}mediafire* https://www.mediafire.com/file/...`
         )
       )
       return
     }
 
     // El panel se manda directo (sin m.reply) para que salga limpio, sin el
-    // envoltorio de "USO DEL COMANDO".
+    // envoltorio de "¿QUÉ ARCHIVO BAJAMOS?".
     const enviarPanel = async (texto) => {
       await sock.sendMessage(m.chat, { text: texto }, { quoted: m.mensaje || undefined }).catch(() => {})
     }

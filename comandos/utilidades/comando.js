@@ -57,7 +57,7 @@ export default {
     }
 
     if (!objetivo) {
-      await m.reply(panel("FALTA EL COMANDO", `> Decime cuál, por ejemplo:\n> ${ctx.prefix}comando off ${ctx.comandos[0] || "menu"}`))
+      await m.reply(panel("¿QUÉ COMANDO GESTIONAMOS?", `> Uso de comando: \`${ctx.prefix}comando\` off/on + nombre\n> Ejemplo: *${ctx.prefix}comando* off ${ctx.comandos[0] || "menu"}`))
       return
     }
 

@@ -34,7 +34,7 @@ if (!isGroup) {
 }
 if (!(await isAdmin())) { await reply("Solo admins pueden usar este comando"); return }
 if (mentioned.length === 0) {
-  await reply("Uso: #warn @usuario [razón]")
+  await reply(panel("¿A QUIÉN ADVERTIMOS?", `> Uso de comando: #warn @usuario [razón]`))
   return
 }
 const warnTarget = mentioned[0]

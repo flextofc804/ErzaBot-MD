@@ -33,7 +33,7 @@ if (!isOwner) {
   return
 }
 if (mentioned.length === 0 || !text) {
-  await reply("Uso: #deletewaifu @usuario <nombre>")
+  await reply(panel("¿QUÉ WAIFU BORRAMOS?", `> Uso de comando: #deletewaifu @usuario <nombre>`))
   return
 }
 const delTarget = getUserGacha(mentioned[0])

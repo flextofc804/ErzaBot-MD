@@ -73,7 +73,7 @@ if (String(args[0] || "").toLowerCase() === "reject") {
 }
 
 if (mentioned.length === 0) {
-  await reply("Uso: #marry @usuario")
+  await reply(panel("¿CON QUIÉN NOS CASAMOS?", `> Uso de comando: #marry @usuario`))
   return
 }
 const marryTarget = mentioned[0]

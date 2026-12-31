@@ -29,7 +29,7 @@ export default {
     const getGroupMeta = (s, j) => obtenerMetaGrupo(s, j || from)
 
 if (!text) {
-  await reply("Uso: #stickerdel <nombre_pack> <número>")
+  await reply(panel("¿QUÉ STICKER BORRAMOS?", `> Uso de comando: #stickerdel <nombre_pack> <número>`))
   return
 }
 const [packName, stickerNum] = text.split(" ")

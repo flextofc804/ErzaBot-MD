@@ -17,7 +17,10 @@ export default {
     if (!key || !PACKAGES[key]) {
       let txt = 'Paquetes disponibles:\n';
       for (const [k, p] of Object.entries(PACKAGES)) txt += `• ${k}: ${p.nombre} - $${p.monto} (${p.desc})\n`;
-      txt += '\nUso: !comprar <basico|vip|premium>';
+      txt += '
+⋆｡°✩ 𝐉𝐮𝐯𝐢𝐚𝐁𝐨𝐭-𝐌𝐃 ✩°｡⋆
+ʚ ¿QUÉ COMPRAMOS? ɞ
+> Uso de comando: !comprar <basico|vip|premium>'
       return sock.sendMessage(chat, { text: txt }, { quoted: msg });
     }
     const p = PACKAGES[key];

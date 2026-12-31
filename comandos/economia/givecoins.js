@@ -29,7 +29,7 @@ export default {
     const getGroupMeta = (s, j) => obtenerMetaGrupo(s, j || from)
 
 if (mentioned.length === 0 || args.length < 2) {
-  await reply("Uso: #givecoins @usuario <cantidad>")
+  await reply(panel("¿A QUIÉN LE DAMOS COINS?", `> Uso de comando: #givecoins @usuario <cantidad>`))
   return
 }
 const payUser = getUserEconomy(sender)
