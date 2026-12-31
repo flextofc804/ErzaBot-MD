@@ -218,7 +218,7 @@ export default {
       await sock.sendMessage(
         m.chat,
         { text: resultado.codigo, ...(m.isGroup ? { mentions: [m.sender, jidObjetivo] } : {}) },
-        { quoted: m.mensaje }
+        { quoted: m.mensaje, sinGrupo: true }
       )
     } catch {
 

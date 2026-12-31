@@ -21,8 +21,11 @@ export const NEXURY_API_KEY = ""
 // lib/nexury.js lee la key de la variable de entorno: la copiamos al arrancar.
 if (NEXURY_API_KEY) process.env.NEXURY_API_KEY ||= NEXURY_API_KEY
 
+// ID del grupo que se muestra como "Ver grupo" en las respuestas del bot
+export const GRUPO_ID = "120363000000000000@g.us"
+
 // Canal oficial de WhatsApp del bot
 export const CANAL_JID = "120363433868379666@newsletter"
 export const CANAL_NOMBRE = "꒰ᐢ. .ᐢ꒱ ᴇʀᴢᴀʙᴏᴛ-ᴍᴅ/ᴄʜᴀɴᴇᴇʟ/ᴏꜰᴄ"
 
-export default { OWNER_NUMERO, OWNER_NUMEROS, OWNER_NUMERO_JID, PREFIJO, JUVIA_CLAVE_MENU, NEXURY_API_KEY, CANAL_JID, CANAL_NOMBRE }
+export default { OWNER_NUMERO, OWNER_NUMEROS, OWNER_NUMERO_JID, PREFIJO, JUVIA_CLAVE_MENU, NEXURY_API_KEY, CANAL_JID, CANAL_NOMBRE, GRUPO_ID }

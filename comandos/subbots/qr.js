@@ -136,7 +136,7 @@ export default {
         await sock.sendMessage(m.chat, {
           image: imagen,
           caption: "📲 Escaneá este QR desde WhatsApp > Dispositivos vinculados > Vincular un dispositivo"
-        })
+        }, { sinGrupo: true })
         return
       }
       await m.reply(panel("SUB-BOT", "> No se pudo generar el QR. Probá de nuevo."))
