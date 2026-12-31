@@ -263,19 +263,23 @@ async function dejarListoParaWhatsApp(archivo, meta) {
 
 // Comprime un video con ffmpeg a la resolucion y bitrate indicados, para que
 // entre de una sola vez en WhatsApp (sin partirlo). Devuelve el archivo nuevo.
-async function comprimirVideo(archivo, altura, videoKbps, audioKbps) {
-  const salida = `${archivo}.comp.mp4`
-  try { if (fs.existsSync(salida)) fs.rmSync(salida, { force: true }) } catch {}
+async function comprimirVideo(archivo, altura, topeMB, duracionSeg) {
+  const dir = path.join(process.cwd(), "yt-tmp")
+  try { fs.mkdirSync(dir, { recursive: true }) } catch {}
+  const salida = path.join(dir, `juvia_comp_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}.mp4`)
   const extra = []
-  if (altura && altura < 360) extra.push("-vf", `scale=-2:${altura}`)
+  if (altura) extra.push("-vf", `scale=-2:${altura}:flags=lanczos`)
+  const kbps = duracionSeg > 0
+    ? Math.max(180, Math.round(((Number(topeMB) || 55) * 1024 * 1024 * 8) / duracionSeg / 1000 * 0.92) - 128)
+    : 900
   extra.push(
-    "-c:v", "libx264", "-preset", "fast",
-    "-b:v", `${videoKbps}k`, "-maxrate", `${Math.round(videoKbps * 1.2)}k`, "-bufsize", `${videoKbps * 2}k`,
-    "-c:a", "aac", "-b:a", `${audioKbps}k`,
+    "-c:v", "libx264", "-preset", "fast", "-crf", "22", "-maxrate", `${kbps}k`, "-bufsize", `${kbps * 2}k`, "-pix_fmt", "yuv420p",
+    "-c:a", "aac", "-b:a", "128k",
     "-movflags", "+faststart"
   )
   const r = await correrFfmpeg(archivo, salida, extra)
   if (!r.ok || !fs.existsSync(salida) || fs.statSync(salida).size === 0) {
+    try { fs.rmSync(salida, { force: true }) } catch {}
     throw new Error("compresión fallo")
   }
   return salida
@@ -512,126 +516,213 @@ async function chequeoPrevio(consulta, videoId) {
   }
 }
 
-// Info y descarga solo con ZETA-CORE. No hay respaldos ni scraping.
-async function bajarConZetaCore(consulta, alTenerInfo) {
-  const { verificarVideo } = await import("../../lib/media-valida.js")
-  const { xcasperMeta, xcasperDescargar } = await import("../../lib/xcasper.js")
-  const { descargarVideoLocal, metaVistaYoutube } = await import("../../youtube.js")
+// Espera una promesa con tiempo maximo para no quedarse colgado en una fuente.
+function conTimeout(promesa, ms, etiqueta = "fuente") {
+  let reloj
+  const corte = new Promise((_, rechazar) => {
+    reloj = setTimeout(() => rechazar(new Error(`timeout de ${etiqueta} (${Math.round(ms / 1000)}s)`)), ms)
+    if (typeof reloj.unref === "function") reloj.unref()
+  })
+  return Promise.race([promesa, corte]).finally(() => clearTimeout(reloj))
+}
 
-  const m = String(consulta).match(/(?:v=|youtu\.be\/|shorts\/|embed\/|live\/)([A-Za-z0-9_-]{11})/)
-  const videoIdLink = m ? m[1] : /^[A-Za-z0-9_-]{11}$/.test(String(consulta).trim()) ? String(consulta).trim() : ""
+function idDeConsulta(consulta) {
+  const texto = String(consulta || "").trim()
+  const m = texto.match(/(?:v=|youtu\.be\/|shorts\/|embed\/|live\/)([A-Za-z0-9_-]{11})/)
+  if (m) return m[1]
+  return /^[A-Za-z0-9_-]{11}$/.test(texto) ? texto : ""
+}
 
-  const hora = () => new Date().toLocaleTimeString("es-AR", { hour12: false })
-  console.log(`[PLAY2] ${hora()} buscando en YouTube: ${String(consulta).slice(0, 80)}`)
+function metaDeInfo(info, consulta, respaldo) {
+  const id = info?.videoId || respaldo?.videoId || ""
+  return {
+    videoId: id,
+    titulo: info?.titulo || respaldo?.titulo || consulta,
+    link: id ? `https://www.youtube.com/watch?v=${id}` : String(consulta || ""),
+    miniatura: info?.miniatura || respaldo?.miniatura || (id ? `https://i.ytimg.com/vi/${id}/maxresdefault.jpg` : ""),
+    canal: info?.canal || respaldo?.canal || "",
+    likes: info?.likes || "",
+    duracion: Number(info?.duracion) || Number(respaldo?.duracion) || 0,
+    visitas: info?.visitas || respaldo?.visitas || "",
+    publicacion: info?.publicacion || "",
+    descripcion: info?.descripcion || ""
+  }
+}
 
-  const calidadPedida = parsearCalidadPedida(consulta)
+// Deja el video listo para WhatsApp revisando una sola vez con ffmpeg.
+// - Si ya es mp4 normal h264 + aac: no se toca (no se reconvierte).
+// - Si es mp4 fragmentado o sin indice al principio: remux con copia (+faststart).
+// - Si el codec no es compatible: UNA sola pasada a h264/aac con CRF 22.
+async function prepararVideoParaWhatsApp(archivo) {
+  if (!archivo || !fs.existsSync(archivo)) throw new Error("el archivo del video no existe")
+  const tam = fs.statSync(archivo).size
+  if (tam > 1900 * 1024 * 1024) {
+    try { fs.rmSync(archivo, { force: true }) } catch {}
+    throw new Error("el video pesa mas de 2 GB y WhatsApp no acepta documentos tan grandes")
+  }
+  if (tam < 100 * 1024) {
+    try { fs.rmSync(archivo, { force: true }) } catch {}
+    throw new Error("el archivo bajado es demasiado chico para ser un video (no es un video valido)")
+  }
+  const tipo = tipoDeArchivoPorFirma(archivo)
+  if (tipo !== "mp4" && tipo !== "webm") {
+    try { fs.rmSync(archivo, { force: true }) } catch {}
+    throw new Error("el archivo bajado no es un video valido (el proveedor devolvio un error o un archivo cortado)")
+  }
+  let info = await analizarVideo(archivo)
+  if (!info.alto) {
+    try { fs.rmSync(archivo, { force: true }) } catch {}
+    throw new Error("el archivo bajado no tiene video, solo audio: proba con otro video")
+  }
+  if (esCompatibleWhatsApp(info)) return { ok: true, archivo, info, accion: "sin convertir" }
 
-  // 1) Info: xcasper (busqueda). ZETA-CORE ya no existe.
-  let meta = null
-  try {
-    const mx = await xcasperMeta(consulta)
-    if (mx?.videoId) {
-      meta = {
-        videoId: mx.videoId,
-        titulo: mx.titulo || consulta,
-        link: mx.link || `https://www.youtube.com/watch?v=${mx.videoId}`,
-        miniatura: mx.miniatura || `https://i.ytimg.com/vi/${mx.videoId}/hqdefault.jpg`,
-        canal: mx.canal || "",
-        duracion: mx.duracion || 0,
-        visitas: mx.visitas ? String(mx.visitas) : ""
+  if (info.video === "h264" && (!info.audio || info.audio === "aac")) {
+    const salida = `${archivo}.compat.mp4`
+    const r = await correrFfmpeg(archivo, salida, ["-c", "copy", "-movflags", "+faststart", "-map", "0:v:0", "-map", "0:a:0?"])
+    if (r.ok) {
+      const info2 = await analizarVideo(salida)
+      if (esCompatibleWhatsApp(info2)) {
+        try { fs.rmSync(archivo, { force: true }) } catch {}
+        return { ok: true, archivo: salida, info: info2, accion: "remux (copia)" }
       }
     }
-  } catch (e) {
-    console.log(`[PLAY2] ${hora()} xcasper meta fallo: ${String(e?.message || e).slice(0, 120)}`)
+    try { fs.rmSync(salida, { force: true }) } catch {}
   }
-  if (!meta?.videoId && videoIdLink) {
-    meta = {
-      videoId: videoIdLink,
-      titulo: consulta,
-      link: `https://www.youtube.com/watch?v=${videoIdLink}`,
-      miniatura: `https://i.ytimg.com/vi/${videoIdLink}/hqdefault.jpg`,
-      canal: "",
-      duracion: 0,
-      visitas: ""
+
+  // Codec incompatible (vp9, av1, opus, etc.): una sola pasada con buena calidad.
+  const salida = `${archivo}.conv.mp4`
+  const r = await correrFfmpeg(archivo, salida, [
+    "-c:v", "libx264", "-preset", "fast", "-crf", "22", "-pix_fmt", "yuv420p",
+    "-c:a", "aac", "-b:a", "192k",
+    "-movflags", "+faststart", "-map", "0:v:0", "-map", "0:a:0?"
+  ])
+  if (r.ok) {
+    const info2 = await analizarVideo(salida)
+    if (esCompatibleWhatsApp(info2)) {
+      try { fs.rmSync(archivo, { force: true }) } catch {}
+      return { ok: true, archivo: salida, info: info2, accion: "convertido (h264 crf22 + aac 192k)" }
     }
   }
-  if (!meta?.videoId) throw new Error("no encontré ese video")
+  try { fs.rmSync(salida, { force: true }) } catch {}
+  return { ok: false, archivo, info, accion: "sin convertir" }
+}
 
-  // Completar datos que falten (duracion, visitas, canal) consultando YouTube
-  // directo, igual que cuando se busca por texto. Loguea lo que faltó.
-  if (meta.videoId && (!meta.duracion || !meta.visitas || !meta.canal)) {
-    const faltaron = []
-    if (!meta.duracion) faltaron.push("duración")
-    if (!meta.visitas) faltaron.push("visitas")
-    if (!meta.canal) faltaron.push("canal")
-    if (faltaron.length) console.log(`[PLAY2] ${hora()} faltó: ${faltaron.join(", ")}`)
+function tipoDeArchivoPorFirma(archivo) {
+  try {
+    const fd = fs.openSync(archivo, "r")
+    const buf = Buffer.alloc(16)
+    const leidos = fs.readSync(fd, buf, 0, 16, 0)
+    fs.closeSync(fd)
+    if (leidos < 8) return "desconocido"
+    if (buf.toString("latin1", 4, 8) === "ftyp") return "mp4"
+    if (buf[0] === 0x1a && buf[1] === 0x45 && buf[2] === 0xdf && buf[3] === 0xa3) return "webm"
+    const primero = buf.toString("latin1", 0, 1)
+    if (primero === "{" || primero === "[" || primero === "<") return "texto"
+    return "desconocido"
+  } catch {
+    return "desconocido"
+  }
+}
+
+// Info (1 llamada a yt-dlp) + eleccion adaptativa + descarga directa en la
+// calidad elegida + preparacion para WhatsApp. Sin reintentos con esperas.
+async function descargarVideoAdaptativo(consulta, alTenerInfo) {
+  const { verificarVideo } = await import("../../lib/media-valida.js")
+  const { obtenerInfoYoutube, descargarVideoLocal } = await import("../../youtube.js")
+  const { elegirCalidadVideo } = await import("../../lib/calidad-adaptativa.js")
+  const { obtenerCache } = await import("../../lib/cache-descargas.js")
+  const hora = () => new Date().toLocaleTimeString("es-AR", { hour12: false })
+
+  const videoIdLink = idDeConsulta(consulta)
+  console.log(`[PLAY2] ${hora()} buscando en YouTube: ${String(consulta).slice(0, 80)}`)
+  const tInfo0 = Date.now()
+
+  // 1) Info completa con yt-dlp: para link/ID o busqueda (ytsearch1).
+  let info = null
+  try {
+    info = await conTimeout(obtenerInfoYoutube(consulta, { timeoutMs: 25000 }), 28000, "yt-dlp info")
+  } catch (e) {
+    console.log(`[PLAY2] ${hora()} yt-dlp info fallo: ${String(e?.message || e).slice(0, 140)}`)
+  }
+
+  let meta = info?.videoId ? metaDeInfo(info, consulta) : null
+
+  // Respaldo de datos: xcasper (busqueda) si yt-dlp no respondio.
+  if (!meta?.videoId) {
     try {
-      const extra = await metaVistaYoutube(meta.videoId)
-      if (extra) {
-        meta.titulo = meta.titulo || extra.titulo
-        meta.canal = meta.canal || extra.canal
-        meta.visitas = meta.visitas || extra.visitas
-        meta.duracion = meta.duracion || extra.duracion
-        meta.miniatura = meta.miniatura || extra.miniatura
+      const { xcasperMeta } = await import("../../lib/xcasper.js")
+      const mx = await conTimeout(xcasperMeta(consulta), 8000, "xcasper meta")
+      if (mx?.videoId) {
+        meta = {
+          videoId: mx.videoId,
+          titulo: mx.titulo || consulta,
+          link: mx.link || `https://www.youtube.com/watch?v=${mx.videoId}`,
+          miniatura: mx.miniatura || `https://i.ytimg.com/vi/${mx.videoId}/hqdefault.jpg`,
+          canal: mx.canal || "",
+          likes: "",
+          duracion: Number(mx.duracion) || 0,
+          visitas: mx.visitas ? String(mx.visitas) : "",
+          publicacion: "",
+          descripcion: ""
+        }
       }
     } catch (e) {
-      console.log(`[PLAY2] ${hora()} metaVistaYoutube fallo: ${String(e?.message || e).slice(0, 120)}`)
+      console.log(`[PLAY2] ${hora()} xcasper meta fallo: ${String(e?.message || e).slice(0, 120)}`)
+    }
+  }
+  if (!meta?.videoId && videoIdLink) meta = metaDeInfo(null, consulta, { videoId: videoIdLink })
+  const infoMs = Date.now() - tInfo0
+  if (!meta?.videoId) throw new Error("no encontré ese video")
+
+  // Cache por ID (aunque la busqueda haya sido por nombre).
+  const cacheHit = meta.videoId ? obtenerCache(meta.videoId, "video") : null
+  if (cacheHit?.extra?.listo) {
+    const metaCache = cacheHit.meta || meta
+    try { if (alTenerInfo) alTenerInfo(metaCache) } catch {}
+    console.log(`[PLAY2] ${hora()} salió de caché por ID ${meta.videoId}`)
+    return {
+      ok: true,
+      archivo: cacheHit.archivo,
+      meta: metaCache,
+      calidad: cacheHit.extra?.calidad || "cache",
+      accion: "cache",
+      info: cacheHit.extra?.info || null,
+      desdeCache: true,
+      tiempos: { infoMs, descargaMs: 0, conversionMs: 0 }
     }
   }
 
-  // Chequeo previo: si el video tiene DRM/privado/etc, falla en segundos.
-  // Se hace antes de enviar la portada para tener la duracion real (yt-dlp)
-  // y poder avisar si es video largo.
-  const chequeo = await chequeoPrevio(consulta, meta.videoId || videoIdLink)
-  if (chequeo?.duracion) meta.duracion = Number(meta.duracion) || chequeo.duracion
+  // 2) Calidad adaptativa segun duracion, resolucion original y peso estimado.
+  const sel = elegirCalidadVideo({
+    duracionSeg: meta.duracion,
+    formatos: info?.formatos || [],
+    alturaOriginal: info?.alturaMaxima || 0,
+    topeMB: 60
+  })
+  console.log(
+    `[PLAY2] ${hora()} formato elegido: ${sel.altura}p (original ${sel.original || "?"}p), estimado ${sel.estimadoMB || "?"} MB, ${sel.motivo}`
+  )
 
-  if (alTenerInfo) await alTenerInfo(meta)
-
-  console.log(`[PLAY2] ${hora()} video elegido: ${meta.titulo || consulta} (${duracionTexto(meta.duracion) || "duración desconocida"})`)
-
-  const videoId = meta.videoId || videoIdLink
-  const esLargo = (Number(meta?.duracion) || 0) >= 15 * 60
-
-  // Calidad por defecto: 360p para peliculas, mayor para cortos. Tope duro
-  // de 360p para peliculas, salvo calidad pedida explicitamente menor.
-  let calidad = calidadPorDuracion(meta.duracion, calidadPedida)
-  calidad = capearCalidadParaLargo(calidad, esLargo)
-
-  // Estimacion de tamaño: si pasa de 350 MB, se baja un escalon antes de
-  // empezar (no despues de bajar 1 GB).
-  let infoC = INFO_CALIDAD[calidad] || INFO_CALIDAD["360p"]
-  let estimado = estimarTamanoMB(infoC.bitrate, meta.duracion)
-  while (estimado > 50 && calidad !== "360p") {
-    const nueva = bajarEscalon(calidad)
-    if (nueva === calidad) break
-    calidad = capearCalidadParaLargo(nueva, esLargo)
-    infoC = INFO_CALIDAD[calidad] || INFO_CALIDAD["360p"]
-    estimado = estimarTamanoMB(infoC.bitrate, meta.duracion)
+  // 3) La tarjeta arranca ya, en paralelo con la descarga.
+  if (alTenerInfo) {
+    try { alTenerInfo(meta) } catch {}
   }
 
-  // Re-pedir info no aplica sin ZETA-CORE; se mantiene la meta actual.
-
-  infoC = INFO_CALIDAD[calidad] || INFO_CALIDAD["360p"]
-  estimado = estimarTamanoMB(infoC.bitrate, meta.duracion)
-  console.log(`[PLAY2] ${hora()} formato elegido: ${calidad}, ${infoC.resolucion}, h264+aac, bitrate aprox ${infoC.bitrate} kbps, tamaño estimado ${estimado || "?"} MB`)
-
-  // 2) Descarga. Para peliculas largas se intenta primero yt-dlp local (baja
-  // directo de YouTube, sin esperar a que Render prepare el archivo entero).
-  // Para videos cortos se usa xcasper (mas rapido) y zeta-core como respaldo.
   let archivo = null
-  let calidadFinal = calidad
+  let calidadFinal = `${sel.altura}p`
   let ultimoError = null
-  const esPeliculaLarga = (Number(meta?.duracion) || 0) >= 15 * 60
+  const tDesc0 = Date.now()
 
-  // Plan principal: yt-dlp local primero (directo, stream a disco), para cortos y largos.
-  if (!archivo) {
-    try {
-      console.log(`[PLAY2] ${hora()} intentando descarga local (yt-dlp, directo)...`)
-      let ultimoPctL = -1
-      let ultimoLogL = 0
-      const r = await descargarVideoLocal(consulta, {
-        videoId,
-        maxHeight: Number(String(calidad).replace(/p$/i, "")) || 360,
+  // 4) Descarga directa en la calidad elegida (no se baja en alta para achicar despues).
+  try {
+    console.log(`[PLAY2] ${hora()} descarga local (yt-dlp, directo) hasta ${sel.altura}p...`)
+    let ultimoPctL = -1
+    let ultimoLogL = 0
+    const r = await conTimeout(
+      descargarVideoLocal(consulta, {
+        videoId: meta.videoId,
+        maxHeight: sel.altura,
+        formato: sel.selector,
         onProgreso: (pct) => {
           const ahora = Date.now()
           const p = Number(pct) || 0
@@ -641,60 +732,47 @@ async function bajarConZetaCore(consulta, alTenerInfo) {
           ultimoLogL = ahora
           console.log(`[PLAY2] ${hora()} descargando local: ${Math.round(p)}%`)
         }
-      })
-      archivo = r.archivo
-      calidadFinal = "local"
-    } catch (e) {
-      ultimoError = e
-      console.log(`[PLAY2] ${hora()} yt-dlp local fallo: ${String(e?.message || e).slice(0, 140)}`)
-      if (esErrorPermanente(e?.message)) throw e
-    }
+      }),
+      15 * 60 * 1000,
+      "descarga local"
+    )
+    archivo = r.archivo
+    if (!meta.duracion && r.duracion) meta.duracion = Number(r.duracion) || 0
+    if (r.titulo && (!meta.titulo || /^https?:\/\//i.test(meta.titulo))) meta.titulo = r.titulo
+  } catch (e) {
+    ultimoError = e
+    console.log(`[PLAY2] ${hora()} yt-dlp local fallo: ${String(e?.message || e).slice(0, 140)}`)
+    if (esErrorPermanente(e?.message)) throw e
   }
 
-  // Plan A: xcasper (mas rapido, entrega H.264/AAC). Solo para videos cortos:
-  // para peliculas largas la API devuelve HTML en vez del archivo.
-  if (!archivo && !esPeliculaLarga && videoId) {
+  // Respaldo 1: xcasper (videos cortos), respetando la altura elegida.
+  const esPeliculaLarga = (Number(meta?.duracion) || 0) >= 15 * 60
+  if (!archivo && !esPeliculaLarga && meta.videoId) {
     try {
       console.log(`[PLAY2] ${hora()} pidiendo link a la API xcasper...`)
-      const t0 = Date.now()
-      let ultimoPct = -1
-      let ultimoLog = 0
-      const r = await xcasperDescargar(videoId, "video", {
+      const { xcasperDescargar } = await import("../../lib/xcasper.js")
+      const r = await xcasperDescargar(meta.videoId, "video", {
         duracion: meta.duracion,
-        onProgreso: (rec, tot) => {
-          if (tot <= 0) return
-          const pct = Math.round((rec / tot) * 100)
-          const ahora = Date.now()
-          if (pct === ultimoPct) return
-          if (pct < ultimoPct + 10 && ahora - ultimoLog < 30000) return
-          ultimoPct = pct
-          ultimoLog = ahora
-          const vel = Math.max(1, Math.round((ahora - t0) / 1000))
-          const mbps = (rec / 1024 / 1024 / vel).toFixed(1)
-          const faltan = rec > 0 ? Math.round((tot - rec) / (rec / vel)) : 0
-          console.log(`[PLAY2] ${hora()} descargando: ${Math.round(rec / 1024 / 1024)} MB de ${Math.round(tot / 1024 / 1024)} MB (${pct}%) - ${mbps} MB/s - faltan ${faltan}s`)
-        }
+        alturaMaxima: sel.altura,
+        onProgreso: () => {}
       })
       archivo = r.archivo
       calidadFinal = r.calidad ? `${r.calidad}p` : calidadFinal
-      const tam = Math.round((fs.statSync(archivo).size || 0) / 1024 / 1024)
-      console.log(`[PLAY2] ${hora()} API respondió: ${calidadFinal}, ${tam} MB`)
+      console.log(`[PLAY2] ${hora()} API respondió: ${calidadFinal}`)
     } catch (e) {
       ultimoError = e
-      console.log(`[PLAY2] ${hora()} xcasper fallo: ${String(e?.message || e).slice(0, 400)}`)
+      console.log(`[PLAY2] ${hora()} xcasper fallo: ${String(e?.message || e).slice(0, 140)}`)
       if (esErrorPermanente(e?.message)) throw e
     }
   }
 
-  // ZETA-CORE ya no existe: se salta ese plan.
-
-  // Fallback: Nexury (solo .play2), si yt-dlp local y xcasper fallan.
+  // Respaldo 2: Nexury.
   if (!archivo) {
     try {
       const { nexuryListo, nexuryYoutubeInfo, nexuryYoutubeBajar } = await import("../../lib/nexury.js")
       if (nexuryListo()) {
         console.log(`[PLAY2] ${hora()} intentando Nexury (respaldo)...`)
-        const { data: dataNx } = await nexuryYoutubeInfo(consulta, "video", { calidad: calidadPedida || "720p" })
+        const { data: dataNx } = await nexuryYoutubeInfo(consulta, "video", { calidad: `${sel.altura}p` })
         const r = await nexuryYoutubeBajar(dataNx, "video")
         archivo = await verificarVideo(r.archivo)
         calidadFinal = "nexury"
@@ -707,103 +785,133 @@ async function bajarConZetaCore(consulta, alTenerInfo) {
   }
 
   if (!archivo) throw ultimoError || new Error("no se pudo descargar el video")
+  const descargaMs = Date.now() - tDesc0
 
-  return { archivo: await verificarVideo(archivo), meta, calidad: calidadFinal }
+  // 5) Listo para WhatsApp sin reconvertir si ya es compatible.
+  const tConv0 = Date.now()
+  const listo = await prepararVideoParaWhatsApp(archivo)
+  const conversionMs = Date.now() - tConv0
+  console.log(`[PLAY2] ${hora()} preparación: ${listo.accion} (${conversionMs} ms)`)
+  return {
+    ok: listo.ok,
+    archivo: listo.archivo,
+    meta,
+    calidad: calidadFinal,
+    accion: listo.accion,
+    info: listo.info,
+    desdeCache: false,
+    tiempos: { infoMs, descargaMs, conversionMs }
+  }
 }
 
 // Descarga y envia el video. Corre sola: si tarda mas que el corte del
 // manejador, sigue igual y avisa al chat cuando termina (bien o mal).
 async function bajarYEnviar(sock, m, consulta) {
   let archivoLocal = null
+  let archivoComprimido = null
   let portadaEnviada = null
   let ultimaMeta = null
+  let promesaTarjeta = null
+  const tInicio = Date.now()
+  let tTarjeta = 0
   function fichaVideo(meta) {
     return captionFicha(meta, "video")
   }
-  const seg = (ms) => Math.round(ms / 1000)
-  const tInicio = Date.now()
-  let tInfo = 0
+  const horaActual = () => new Date().toLocaleTimeString("es-AR", { hour12: false })
+  const lanzarTarjeta = (meta) => {
+    if (promesaTarjeta || !meta) return promesaTarjeta
+    const ficha = fichaVideo(meta)
+    promesaTarjeta = (async () => {
+      if (meta.videoId || meta.miniatura) {
+        const r = await enviarPortadaCompuesta(sock, m.chat, m.mensaje, meta, "video", ficha)
+        if (r) { tTarjeta = Date.now() - tInicio; return r }
+      }
+      if (ficha) {
+        try {
+          await m.reply(ficha)
+          tTarjeta = Date.now() - tInicio
+          return true
+        } catch (e) {
+          console.log(`[PLAY2] m.reply fallo: ${String(e?.message || e).slice(0, 120)}`)
+        }
+      }
+      return null
+    })()
+    return promesaTarjeta
+  }
   try {
-    let r = null
     const botId = process.env.SUBBOT_NUM ? `subbot ${process.env.SUBBOT_NUM}` : "principal"
-    const vidMatch = String(consulta).match(/(?:v=|youtu\.be\/|shorts\/|embed\/|live\/)([A-Za-z0-9_-]{11})/)
-    const cacheId = vidMatch ? vidMatch[1] : (/^[A-Za-z0-9_-]{11}$/.test(String(consulta).trim()) ? String(consulta).trim() : "")
-    const { obtenerCache, guardarCache } = await import("../../lib/cache-descargas.js")
+    const cacheId = idDeConsulta(consulta)
+    const { obtenerCache, guardarCache, unaSolaVez } = await import("../../lib/cache-descargas.js")
     const { adquirirSlot } = await import("../../lib/cola-descargas.js")
     const cacheHit = cacheId ? obtenerCache(cacheId, "video") : null
 
-    if (cacheHit) {
-      ultimaMeta = cacheHit.meta
-      const ficha = fichaVideo(cacheHit.meta)
-      if (!portadaEnviada && (cacheHit.meta?.videoId || cacheHit.meta?.miniatura)) {
-        portadaEnviada = await enviarPortadaCompuesta(sock, m.chat, m.mensaje, cacheHit.meta, "video", ficha)
+    let r = null
+    if (cacheHit?.extra?.listo) {
+      r = {
+        ok: true,
+        archivo: cacheHit.archivo,
+        meta: cacheHit.meta || {},
+        calidad: cacheHit.extra?.calidad || "cache",
+        accion: "cache (sin convertir)",
+        info: cacheHit.extra?.info || null,
+        desdeCache: true,
+        tiempos: { infoMs: 0, descargaMs: 0, conversionMs: 0 }
       }
-      if (!portadaEnviada && ficha) { try { await m.reply(ficha); portadaEnviada = true } catch (e) { console.log(`[PLAY2] m.reply fallo: ${String(e?.message || e).slice(0, 120)}`) } }
-      const tmp = path.join(process.cwd(), `zenith_video_cache_${Date.now()}.mp4`)
-      fs.copyFileSync(cacheHit.archivo, tmp)
-      r = { archivo: tmp, meta: cacheHit.meta, calidad: "cache" }
-      const hora = new Date().toLocaleTimeString("es-AR", { hour12: false })
-      console.log(`[PLAY2] ${hora} ${botId} salió de caché, tardó 0s`)
+      ultimaMeta = r.meta
+      lanzarTarjeta(r.meta)
+      console.log(`[PLAY2] ${horaActual()} ${botId} salió de caché, tardó 0s`)
     } else {
-      const slot = await adquirirSlot(botId)
-      let ultimoErr = null
-      try {
-        for (let intento = 1; intento <= 3; intento++) {
-          try {
-            const t0 = Date.now()
-            r = await bajarConZetaCore(consulta, async (meta) => {
-              if (!portadaEnviada) ultimaMeta = meta
-              const ficha = fichaVideo(meta)
-              if (!portadaEnviada && (meta.videoId || meta.miniatura)) {
-                portadaEnviada = await enviarPortadaCompuesta(sock, m.chat, m.mensaje, meta, "video", ficha)
-              }
-              if (!portadaEnviada && ficha) { try { await m.reply(ficha); portadaEnviada = true } catch (e) { console.log(`[PLAY2] m.reply fallo: ${String(e?.message || e).slice(0, 120)}`) } }
-              tInfo = Date.now()
-              const hora = new Date().toLocaleTimeString("es-AR", { hour12: false })
-              console.log(`[PLAY2] ${hora} búsqueda: ${seg(tInfo - tInicio)}s`)
-            })
-            const vid = r.meta?.videoId || cacheId
-            if (vid) guardarCache(vid, "video", r.archivo, r.meta)
-            const hora = new Date().toLocaleTimeString("es-AR", { hour12: false })
-            console.log(`[PLAY2] ${hora} ${botId} intento ${intento} ok, tardó ${Math.round((Date.now() - t0) / 1000)}s`)
-            ultimoErr = null
-            break
-          } catch (e) {
-            ultimoErr = e
-            const hora = new Date().toLocaleTimeString("es-AR", { hour12: false })
-            console.log(`[PLAY2] ${hora} ${botId} intento ${intento} falló: ${String(e?.message || e).slice(0, 120)}`)
-            if (intento < 3) await new Promise((res) => setTimeout(res, 2000 * intento))
-          }
+      const clave = `${m.sender || m.chat}|${cacheId || consulta}`
+      r = await unaSolaVez(clave, async () => {
+        const slot = await adquirirSlot(botId)
+        try {
+          return await descargarVideoAdaptativo(consulta, (meta) => {
+            ultimaMeta = meta
+            lanzarTarjeta(meta)
+          })
+        } finally {
+          slot()
         }
-        if (ultimoErr) throw ultimoErr
-      } finally {
-        slot()
+      })
+      ultimaMeta = r.meta || ultimaMeta
+      if (!r.desdeCache) {
+        if (r.ok) {
+          const vid = r.meta?.videoId || cacheId
+          const enCache = vid
+            ? guardarCache(vid, "video", r.archivo, r.meta, { listo: true, calidad: r.calidad, info: r.info, accion: r.accion })
+            : null
+          if (enCache) {
+            if (path.resolve(r.archivo) !== path.resolve(enCache)) { try { fs.rmSync(r.archivo, { force: true }) } catch {} }
+            r.archivo = enCache
+          } else {
+            archivoLocal = r.archivo
+          }
+        } else {
+          archivoLocal = r.archivo
+        }
       }
+      if (!promesaTarjeta) lanzarTarjeta(r.meta)
     }
+
     const meta = r.meta || {}
-    if (!tInfo) tInfo = Date.now()
-    const tDescarga = Date.now()
-    const bajadoMB = Math.round((fs.statSync(r.archivo).size || 0) / 1024 / 1024)
-    const hora = new Date().toLocaleTimeString("es-AR", { hour12: false })
-    console.log(`[PLAY2] ${hora} descarga: ${seg(tDescarga - tInfo)}s (${bajadoMB} MB, ${r.calidad || "?"})`)
-    console.log(`[PLAY2] ${hora} descarga lista, revisando formato con ffprobe...`)
-    archivoLocal = await verificarVideo(r.archivo)
-    const listo = await dejarListoParaWhatsApp(archivoLocal, meta)
-    archivoLocal = listo.archivo
-    const tConversion = Date.now()
-    console.log(`[PLAY2] ${hora} remux/conversión: ${seg(tConversion - tDescarga)}s (${listo.accion || "sin convertir"})`)
-    const infoFinal = listo.info || {}
-    const tamanoListoMB = Math.round((fs.statSync(archivoLocal).size || 0) / 1024 / 1024)
+    const infoFinal = r.info || (await analizarVideo(r.archivo))
+    const tamanoListoMB = Math.round((fs.statSync(r.archivo).size || 0) / 1024 / 1024)
     console.log(
-      `[PLAY2] ${hora} formato final: ${infoFinal.contenedor || "?"}${infoFinal.fragmentado ? " fragmentado" : ""}, ` +
-      `${infoFinal.video || "?"} ${infoFinal.ancho || 0}x${infoFinal.alto || 0}, ` +
-      `${infoFinal.audio || "sin audio"}, ${tamanoListoMB} MB`
+      `[PLAY2] ${horaActual()} formato final: ${infoFinal.contenedor || "?"}${infoFinal.fragmentado ? " fragmentado" : ""}, ` +
+      `${infoFinal.video || "?"} ${infoFinal.ancho || 0}x${infoFinal.alto || 0}, ${infoFinal.audio || "sin audio"}, ${tamanoListoMB} MB`
     )
-    if (!listo.ok) {
-      console.log(`[PLAY2] ${hora} no se envia: formato incompatible con WhatsApp (${infoFinal.contenedor} ${infoFinal.video}/${infoFinal.audio || "sin audio"})`)
+
+    // Esperar la tarjeta (ya se mando en paralelo) antes de mandar el archivo.
+    if (promesaTarjeta) {
+      try { portadaEnviada = await promesaTarjeta } catch (e) { console.log(`[PLAY2] tarjeta fallo: ${String(e?.message || e).slice(0, 120)}`) }
+    }
+
+    if (!r.ok) {
+      console.log(`[PLAY2] ${horaActual()} no se envia: formato incompatible con WhatsApp (${infoFinal.contenedor} ${infoFinal.video}/${infoFinal.audio || "sin audio"})`)
       await sock.sendMessage(m.chat, { text: panelNoCompatible(meta, tamanoListoMB) }, { quoted: m.mensaje || undefined }).catch(() => {})
       m.reaccionar(["📥"]).catch(() => {})
-      try { fs.rmSync(archivoLocal, { force: true }) } catch {}
+      if (archivoLocal) { try { fs.rmSync(archivoLocal, { force: true }) } catch {} }
       return
     }
 
@@ -816,40 +924,25 @@ async function bajarYEnviar(sock, m, consulta) {
     }
 
     const nombreArchivo = nombreDeArchivo(meta, "juviabot_video.mp4")
-    let archivoEnviar = archivoLocal
-    let tamanoMB = Math.round((fs.statSync(archivoLocal).size || 0) / 1024 / 1024)
-
-    const duracionSeg = Number(meta?.duracion) || (await analizarVideo(archivoLocal)).duracion || 0
+    let archivoEnviar = r.archivo
+    let tamanoMB = tamanoListoMB
+    const duracionSeg = Number(meta?.duracion) || infoFinal.duracion || 0
 
     const TOPE_VIDEO_MB = 55
     const TOPE_DOC_MB = 95
-    const UMBRAL_360P_KBPS = 250
-    let modo = tamanoMB <= TOPE_VIDEO_MB ? "video" : (tamanoMB <= TOPE_DOC_MB ? "documento" : null)
+    let modo = tamanoMB <= TOPE_VIDEO_MB ? "video" : tamanoMB <= TOPE_DOC_MB ? "documento" : null
 
-    // Si pesa mas de 95 MB, comprimir con ffmpeg a un bitrate calculado segun
-    // la duracion, para que entre de una sola vez (sin partir el video).
+    // Respaldo si igual quedo muy pesado: comprimir en una pasada (CRF 22).
     if (modo === null && duracionSeg > 0) {
-      const bwA = Math.round((TOPE_VIDEO_MB * 1024 * 1024 * 8) / duracionSeg / 1000) - 64
-      let elegido = null
-      if (bwA >= UMBRAL_360P_KBPS) {
-        elegido = { altura: 360, tope: TOPE_VIDEO_MB, videoKbps: bwA, modo: "video" }
-      } else {
-        const bwB = Math.round((TOPE_DOC_MB * 1024 * 1024 * 8) / duracionSeg / 1000) - 64
-        if (bwB >= UMBRAL_360P_KBPS) {
-          elegido = { altura: 360, tope: TOPE_DOC_MB, videoKbps: bwB, modo: "documento" }
-        } else {
-          elegido = { altura: 240, tope: TOPE_DOC_MB, videoKbps: bwB, modo: "documento" }
-        }
-      }
-      console.log(`[PLAY2] comprimiendo a ${elegido.tope} MB... ${elegido.altura}p, ~${elegido.videoKbps} kbps video + 64 kbps audio`)
+      const altura = (infoFinal.alto || 0) > 360 ? 360 : 0
+      console.log(`[PLAY2] comprimiendo respaldo a ${altura || infoFinal.alto || "?"}p CRF 22 para entrar en 95 MB...`)
       try {
-        const comp = await comprimirVideo(archivoLocal, elegido.altura, elegido.videoKbps, 64)
-        try { fs.rmSync(archivoLocal, { force: true }) } catch {}
-        archivoLocal = comp
+        const comp = await comprimirVideo(r.archivo, altura, TOPE_DOC_MB, duracionSeg)
+        archivoComprimido = comp
         archivoEnviar = comp
         tamanoMB = Math.round((fs.statSync(archivoEnviar).size || 0) / 1024 / 1024)
-        modo = elegido.modo
-        console.log(`[PLAY2] comprimiendo a ${elegido.tope} MB... quedó en ${tamanoMB} MB`)
+        modo = tamanoMB <= TOPE_VIDEO_MB ? "video" : "documento"
+        console.log(`[PLAY2] respaldo comprimido: ${tamanoMB} MB`)
       } catch (e) {
         console.log(`[VIDEO] compresión fallo: ${String(e?.message || e).slice(0, 140)}`)
         modo = "documento"
@@ -861,8 +954,6 @@ async function bajarYEnviar(sock, m, consulta) {
     let errorSubida = null
     const tEnvio = Date.now()
     try {
-      console.log(`[PLAY2] ${hora} subiendo a WhatsApp: ${archivoEnviar}`)
-      console.log(`[PLAY2] ${hora} subiendo a WhatsApp...`)
       if (modo === "video") {
         errorSubida = await mandarVideo(sock, m, media)
         if (errorSubida) {
@@ -870,31 +961,26 @@ async function bajarYEnviar(sock, m, consulta) {
           errorSubida = await mandarDocumento(sock, m, media, nombreArchivo, () => fs.existsSync(archivoEnviar))
         }
       } else {
-        console.log(`[VIDEO] documento (${tamanoMB} MB)`)
         errorSubida = await mandarDocumento(sock, m, media, nombreArchivo, () => fs.existsSync(archivoEnviar))
       }
     } finally {
-      console.log(`[PLAY2] ${hora} envío a WhatsApp: ${seg(Date.now() - tEnvio)}s (${modo})`)
-      if (archivoLocal) {
-        try { fs.rmSync(archivoLocal, { force: true }) } catch {}
+      const tFinEnvio = Date.now()
+      if (errorSubida) {
+        const e = new Error(`la subida a WhatsApp fallo (${tamanoMB} MB): ${errorSubida?.message || errorSubida}`)
+        e.subidaFallida = true
+        throw e
       }
-      if (archivoEnviar && archivoEnviar !== archivoLocal) {
-        try { fs.rmSync(archivoEnviar, { force: true }) } catch {}
-      }
+      const tFin = Date.now()
+      console.log(
+        `[PLAY2] ${horaActual()} tiempos(ms): busqueda ${r.tiempos?.infoMs || 0}, tarjeta ${tTarjeta || 0}, descarga ${r.tiempos?.descargaMs || 0}, conversion ${r.tiempos?.conversionMs || 0} (${r.accion || "?"}), envio ${tFinEnvio - tEnvio}, total ${tFin - tInicio}${r.desdeCache ? " (cache)" : ""}`
+      )
+      m.reaccionar(["✅"]).catch(() => {})
+      // El archivo en cache se conserva; solo se borran temporales.
+      if (archivoComprimido) { try { fs.rmSync(archivoComprimido, { force: true }) } catch {} }
+      if (archivoLocal) { try { fs.rmSync(archivoLocal, { force: true }) } catch {} }
     }
-    if (errorSubida) {
-      const e = new Error(`la subida a WhatsApp fallo (${tamanoMB} MB): ${errorSubida?.message || errorSubida}`)
-      e.subidaFallida = true
-      throw e
-    }
-    const tFin = Date.now()
-    const hora2 = new Date().toLocaleTimeString("es-AR", { hour12: false })
-    console.log(`[PLAY2] ${hora2} tiempos: búsqueda ${seg(tInfo - tInicio)}s, descarga ${seg(tDescarga - tInfo)}s, remux ${seg(tConversion - tDescarga)}s, subida a WhatsApp ${seg(tFin - tEnvio)}s, total ${seg(tFin - tInicio)}s`)
-    console.log(`[PLAY2] subiendo de una sola vez... ok`)
-    console.log(`[PLAY2] ${hora2} enviado ok`)
-    m.reaccionar(["✅"]).catch(() => {})
   } catch (error) {
-    const hora = new Date().toLocaleTimeString("es-AR", { hour12: false })
+    const hora = horaActual()
     console.log(`[PLAY2] ${hora} fallo: ${String(error?.message || error).slice(0, 400)}`)
     if (ultimaMeta && /pesa mas de 2 GB/i.test(String(error?.message || error))) {
       await sock.sendMessage(m.chat, { text: panelPesado(ultimaMeta) }, { quoted: m.mensaje || undefined }).catch(() => {})
@@ -903,6 +989,9 @@ async function bajarYEnviar(sock, m, consulta) {
     }
     const msgErr = "❌ No se pudo descargar ese video. Probá de nuevo en unos minutos"
     try { await sock.sendMessage(m.chat, { text: msgErr }, { quoted: m.mensaje || undefined }) } catch (e) { console.log(`[PLAY2] entrega de error fallo: ${String(e?.message || e).slice(0, 120)}`) }
+  } finally {
+    if (archivoComprimido) { try { fs.rmSync(archivoComprimido, { force: true }) } catch {} }
+    if (archivoLocal) { try { fs.rmSync(archivoLocal, { force: true }) } catch {} }
   }
 }
 

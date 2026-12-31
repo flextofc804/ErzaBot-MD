@@ -6,25 +6,15 @@ import { enviarPortadaCompuesta } from "../../lib/portada-play.js"
 import { seguirHasta } from "../../lib/tarea-larga.js"
 
 const LIMITE_MEDIA = 20 * 1024 * 1024
+const TIMEOUT_FUENTE_MS = 90000
 
-function explicarError(mensaje) {
-  const texto = String(mensaje || "")
-  if (/IP_BLOQUEADA/i.test(texto)) {
-    return "⚠️ YouTube bloqueó la IP del servidor un momento.\n> Probá de nuevo en 1 o 2 minutos"
-  }
-  if (/anti-bot|verificaci[oó]n|no se pudo obtener|bloque|403|inicia sesi[oó]n/i.test(texto)) {
-    return "⚠️ YouTube bloqueó la descarga en este momento.\n> Probá de nuevo en unos minutos"
-  }
-  if (/enotfound|econnrefused|network|fetch failed|timeout|aborted/i.test(texto)) {
-    return "🌐 La API no respondió. Probá de nuevo en unos minutos"
-  }
-  if (/no encontré|no encontre|sin resultados/i.test(texto)) {
-    return "🔎 No encontré esa canción. Probá con otro nombre"
-  }
-  if (/no es audio|no es un archivo valido|vino vacio|no es valido|texto en lugar/i.test(texto)) {
-    return "⚠️ La API devolvió un archivo que no es audio.\n> Probá de nuevo o con otra canción"
-  }
-  return "❌ No se pudo descargar ese audio. Probá de nuevo en unos minutos"
+function conTimeout(promesa, ms, etiqueta = "fuente") {
+  let reloj
+  const corte = new Promise((_, rechazar) => {
+    reloj = setTimeout(() => rechazar(new Error(`timeout de ${etiqueta} (${Math.round(ms / 1000)}s)`)), ms)
+    if (typeof reloj.unref === "function") reloj.unref()
+  })
+  return Promise.race([promesa, corte]).finally(() => clearTimeout(reloj))
 }
 
 function mimetypeDe(archivo) {
@@ -35,62 +25,44 @@ function mimetypeDe(archivo) {
   return "audio/mp4"
 }
 
-async function dejarAudio(archivo) {
-  const { dejarSoloAudio } = await import("../../lib/tipo-media.js")
-  return await dejarSoloAudio(archivo).catch(() => archivo)
-}
-
-async function porZetaCore(consulta) {
-  const { xcasperMeta } = await import("../../lib/xcasper.js")
+// Descarga el audio: primero yt-dlp local (baja solo la mejor pista de audio,
+// nunca el video completo); si falla, xcasper como respaldo.
+async function porZetaCore(consulta, videoIdQuery) {
   let ultimo = null
-  let videoId = null
 
-  let metaXc = null
-  try {
-    metaXc = await xcasperMeta(consulta)
-    if (metaXc?.videoId) videoId = metaXc.videoId
-  } catch (e) {
-    ultimo = e
-  }
-  if (!videoId) {
-    const m = String(consulta).match(/(?:v=|youtu\.be\/|shorts\/|embed\/|live\/)([A-Za-z0-9_-]{11})/)
-    if (m) videoId = m[1]
-  }
-
-  // Plan principal: yt-dlp local.
   try {
     const { descargarYoutubeLocal } = await import("../../youtube.js")
-    const r = await descargarYoutubeLocal(consulta, "audio")
-    const meta = {
-      videoId: videoId || "",
-      titulo: r.titulo || metaXc?.titulo || consulta,
-      link: videoId ? `https://www.youtube.com/watch?v=${videoId}` : "",
-      miniatura: videoId ? `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg` : "",
-      canal: metaXc?.canal || "",
-      duracion: metaXc?.duracion || "",
-      visitas: metaXc?.visitas ? String(metaXc.visitas) : ""
-    }
-    return { archivo: r.archivo, meta }
+    const r = await conTimeout(
+      descargarYoutubeLocal(consulta, "audio", {
+        videoId: videoIdQuery || undefined,
+        formato: "ba/b",
+        timeoutMs: TIMEOUT_FUENTE_MS
+      }),
+      TIMEOUT_FUENTE_MS + 5000,
+      "yt-dlp"
+    )
+    return { archivo: r.archivo, titulo: r.titulo || "", duracion: r.duracion || 0, fuente: "yt-dlp" }
   } catch (e) {
     ultimo = e
     console.log(`[PLAY] yt-dlp local fallo: ${String(e?.message || e).slice(0, 120)}`)
   }
 
-  // Respaldo: xcasper.
+  let videoId = videoIdQuery || ""
+  if (!videoId) {
+    try {
+      const { xcasperMeta } = await import("../../lib/xcasper.js")
+      const mx = await conTimeout(xcasperMeta(consulta), 8000, "xcasper meta")
+      videoId = mx?.videoId || ""
+    } catch (e) {
+      ultimo = e
+    }
+  }
+
   if (videoId) {
     try {
       const { xcasperDescargar } = await import("../../lib/xcasper.js")
       const r = await xcasperDescargar(videoId, "audio")
-      const meta = {
-        videoId,
-        titulo: r.titulo || metaXc?.titulo || consulta,
-        link: `https://www.youtube.com/watch?v=${videoId}`,
-        miniatura: `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`,
-        canal: metaXc?.canal || "",
-        duracion: metaXc?.duracion || 0,
-        visitas: metaXc?.visitas ? String(metaXc.visitas) : ""
-      }
-      return { archivo: r.archivo, meta }
+      return { archivo: r.archivo, titulo: r.titulo || "", duracion: 0, fuente: "xcasper" }
     } catch (e) {
       ultimo = e
       console.log(`[PLAY] xcasper fallo: ${String(e?.message || e).slice(0, 120)}`)
@@ -101,18 +73,29 @@ async function porZetaCore(consulta) {
 }
 
 async function bajarYEnviar(sock, m, consulta) {
-  let archivoLocal = null
   let archivoCrudo = null
+  let archivoTemporal = null
+  let archivoCache = null
   let portadaEnviada = null
   let metaPrev = null
+  const tInicio = Date.now()
+  let tDatos = 0
+  let tTarjeta = 0
+  let tDescarga = 0
+  let tConversion = 0
+  let descargaMs = 0
+  let conversionMs = 0
+  let accionConversion = "cache"
+  let desdeCache = false
   try {
+    const botId = process.env.SUBBOT_NUM ? `subbot ${process.env.SUBBOT_NUM}` : "principal"
 
-    // Extraer videoId del query para poder enviar la portada aunque xcasper falle.
+    // 1) Datos: para link/ID no hay red (xcasperMeta local); para nombre busca.
     const mId = String(consulta).match(/(?:v=|youtu\.be\/|shorts\/|embed\/|live\/)([A-Za-z0-9_-]{11})/)
     const videoIdQuery = mId ? mId[1] : (/^[A-Za-z0-9_-]{11}$/.test(String(consulta).trim()) ? String(consulta).trim() : "")
     try {
       const { xcasperMeta } = await import("../../lib/xcasper.js")
-      const mx = await xcasperMeta(consulta)
+      const mx = await conTimeout(xcasperMeta(consulta), 8000, "xcasper meta")
       if (mx?.videoId) {
         metaPrev = {
           videoId: mx.videoId,
@@ -127,7 +110,6 @@ async function bajarYEnviar(sock, m, consulta) {
     } catch (e) {
       console.log(`[PLAY] xcasperMeta fallo: ${String(e?.message || e).slice(0, 120)}`)
     }
-    // Si xcasper no dio metadata pero tenemos videoId, armar meta minima.
     if (!metaPrev && videoIdQuery) {
       metaPrev = {
         videoId: videoIdQuery,
@@ -139,97 +121,133 @@ async function bajarYEnviar(sock, m, consulta) {
         visitas: ""
       }
     }
-    if (metaPrev) {
-      const fichaPrev = captionFicha(metaPrev, "audio")
-      portadaEnviada = await enviarPortadaCompuesta(sock, m.chat, m.mensaje, metaPrev, "audio", fichaPrev)
-      if (!portadaEnviada && fichaPrev) {
-        try { await m.reply(fichaPrev); portadaEnviada = true } catch (e) { console.log(`[PLAY] m.reply fallo: ${String(e?.message || e).slice(0, 120)}`) }
-      }
-    }
+    tDatos = Date.now()
 
     const { verificarAudio } = await import("../../lib/media-valida.js")
-    const { obtenerCache, guardarCache } = await import("../../lib/cache-descargas.js")
-    const { adquirirSlot } = await import("../../lib/cola-descargas.js")
+    const { obtenerCache, guardarCache, unaSolaVez } = await import("../../lib/cache-descargas.js")
+    const { prepararAudio } = await import("../../lib/audio-adaptativo.js")
 
-    const botId = process.env.SUBBOT_NUM ? `subbot ${process.env.SUBBOT_NUM}` : "principal"
     const cacheId = metaPrev?.videoId || videoIdQuery || ""
-
-    let elegido = null
-    let bajado = null
-    let desdeCache = false
     const cacheHit = cacheId ? obtenerCache(cacheId, "audio") : null
-    if (cacheHit) {
+
+    // 2) Tarjeta y descarga en paralelo: la tarjeta sale apenas esta lista.
+    const ficha = captionFicha(metaPrev || { videoId: cacheId, titulo: consulta, link: "", miniatura: "" }, "audio")
+    const tareaTarjeta = (async () => {
+      if (metaPrev && (metaPrev.videoId || metaPrev.miniatura)) {
+        const r = await enviarPortadaCompuesta(sock, m.chat, m.mensaje, metaPrev, "audio", ficha)
+        if (r) { tTarjeta = Date.now() - tInicio; return r }
+      }
+      if (ficha) {
+        try {
+          await m.reply(ficha)
+          tTarjeta = Date.now() - tInicio
+          return true
+        } catch (e) {
+          console.log(`[PLAY] m.reply fallo: ${String(e?.message || e).slice(0, 120)}`)
+        }
+      }
+      return null
+    })()
+
+    if (cacheHit?.extra?.listo) {
       desdeCache = true
-      const tmp = path.join(process.cwd(), `zenith_audio_cache_${Date.now()}.mp3`)
-      fs.copyFileSync(cacheHit.archivo, tmp)
-      archivoCrudo = tmp
-      elegido = { archivo: tmp, meta: cacheHit.meta }
-      bajado = { videoId: cacheHit.meta?.videoId || cacheId, titulo: cacheHit.meta?.titulo || consulta, meta: cacheHit.meta }
+      archivoCache = cacheHit.archivo
+      metaPrev = cacheHit.meta || metaPrev
       console.log(`[PLAY] ${botId} salió de caché, tardó 0s`)
     } else {
-      const slot = await adquirirSlot(botId)
-      let ultimoErr = null
-      try {
-        for (let intento = 1; intento <= 3; intento++) {
-          try {
-            const t0 = Date.now()
-            elegido = await porZetaCore(consulta)
-            archivoCrudo = elegido.archivo
-            bajado = { videoId: elegido.meta?.videoId || "", titulo: elegido.meta?.titulo || consulta, meta: elegido.meta }
-            const vid = elegido.meta?.videoId || cacheId
-            if (vid) guardarCache(vid, "audio", archivoCrudo, elegido.meta)
-            console.log(`[PLAY] ${botId} intento ${intento} ok, tardó ${Math.round((Date.now() - t0) / 1000)}s`)
-            ultimoErr = null
-            break
-          } catch (e) {
-            ultimoErr = e
-            console.log(`[PLAY] ${botId} intento ${intento} falló: ${String(e?.message || e).slice(0, 120)}`)
-            if (intento < 3) await new Promise((r) => setTimeout(r, 2000 * intento))
-          }
+      const clave = `${m.sender || m.chat}|${cacheId || consulta}`
+      const res = await unaSolaVez(clave, async () => {
+        const { adquirirSlot } = await import("../../lib/cola-descargas.js")
+        const slot = await adquirirSlot(botId)
+        const tD = Date.now()
+        let bajado
+        try {
+          bajado = await porZetaCore(consulta, cacheId || videoIdQuery)
+          archivoCrudo = bajado.archivo
+        } finally {
+          slot()
         }
-        if (ultimoErr) throw ultimoErr
-      } finally {
-        slot()
-      }
-    }
-    archivoLocal = await verificarAudio(await dejarAudio(archivoCrudo))
+        const finDescarga = Date.now()
 
-    let meta = bajado.meta || metaPrev || {
-      videoId: bajado.videoId || "",
-      titulo: bajado.titulo || consulta,
-      link: bajado.videoId ? `https://www.youtube.com/watch?v=${bajado.videoId}` : "",
-      miniatura: bajado.videoId ? `https://i.ytimg.com/vi/${bajado.videoId}/hqdefault.jpg` : ""
-    }
+        const metaNueva = {
+          ...(metaPrev || {}),
+          videoId: metaPrev?.videoId || bajado.videoId || cacheId || "",
+          titulo: (metaPrev?.titulo && metaPrev.titulo !== consulta ? metaPrev.titulo : "") || bajado.titulo || metaPrev?.titulo || consulta,
+          duracion: Number(metaPrev?.duracion) || bajado.duracion || 0,
+          link: metaPrev?.link || (cacheId ? `https://www.youtube.com/watch?v=${cacheId}` : ""),
+          miniatura: metaPrev?.miniatura || (cacheId ? `https://i.ytimg.com/vi/${cacheId}/hqdefault.jpg` : "")
+        }
 
+        // Solo se convierte si el codec/contenedor no sirve para WhatsApp.
+        const listo = await prepararAudio(archivoCrudo, metaNueva.duracion)
+        if (listo.archivo !== archivoCrudo) {
+          removeFile(archivoCrudo)
+        }
+        archivoCrudo = null
+        const verificado = await verificarAudio(listo.archivo)
+        const finConv = Date.now()
+
+        const vid = metaNueva.videoId || cacheId
+        const enCache = vid ? guardarCache(vid, "audio", verificado, metaNueva, { listo: true, accion: listo.accion }) : null
+        if (enCache) removeFile(verificado)
+        else archivoTemporal = verificado
+        return {
+          archivo: enCache || verificado,
+          meta: metaNueva,
+          accion: listo.accion,
+          descargaMs: finDescarga - tD,
+          conversionMs: finConv - finDescarga
+        }
+      })
+      archivoCache = res.archivo
+      metaPrev = res.meta || metaPrev
+      descargaMs = res.descargaMs
+      conversionMs = res.conversionMs
+      accionConversion = res.accion
+      console.log(`[PLAY] ${botId} descarga ok (${accionConversion})`)
+    }
+    // 3) Esperar la tarjeta (sale primero) y mandar el audio.
+    try {
+      portadaEnviada = await tareaTarjeta
+    } catch (e) {
+      console.log(`[PLAY] tarjeta fallo: ${String(e?.message || e).slice(0, 120)}`)
+    }
+    tConversion = Date.now()
+
+    const meta = metaPrev || { videoId: cacheId, titulo: consulta }
     if (!portadaEnviada) {
-      const ficha = captionFicha(meta, "audio")
+      const ficha2 = captionFicha(meta, "audio")
       if (meta.videoId || meta.miniatura) {
-        portadaEnviada = await enviarPortadaCompuesta(sock, m.chat, m.mensaje, meta, "audio", ficha)
+        portadaEnviada = await enviarPortadaCompuesta(sock, m.chat, m.mensaje, meta, "audio", ficha2)
       }
-      if (!portadaEnviada && ficha) await m.reply(ficha)
+      if (!portadaEnviada && ficha2) await m.reply(ficha2)
     }
 
-    const mimetype = mimetypeDe(archivoLocal)
-    if (fs.statSync(archivoLocal).size > LIMITE_MEDIA) {
+    const mimetype = mimetypeDe(archivoCache)
+    if (fs.statSync(archivoCache).size > LIMITE_MEDIA) {
       await sock.sendMessage(
         m.chat,
-        { document: { url: archivoLocal }, mimetype, fileName: `juviabot_audio${path.extname(archivoLocal) || ".mp3"}` },
+        { document: { url: archivoCache }, mimetype, fileName: `juviabot_audio${path.extname(archivoCache) || ".m4a"}` },
         { quoted: m.mensaje || undefined }
       )
     } else {
       await sock.sendMessage(
         m.chat,
-        { audio: fs.readFileSync(archivoLocal), mimetype, ptt: false },
+        { audio: fs.readFileSync(archivoCache), mimetype, ptt: false },
         { quoted: m.mensaje || undefined }
       )
     }
+    const tFin = Date.now()
+    console.log(
+      `[PLAY] tiempos(ms): datos ${tDatos - tInicio}, tarjeta ${tTarjeta || 0}, descarga ${descargaMs}, conversion ${conversionMs} (${accionConversion}), envio ${tFin - tConversion}, total ${tFin - tInicio}${desdeCache ? " (cache)" : ""}`
+    )
     m.reaccionar(["✅", "🎶"]).catch(() => {})
   } catch (error) {
     console.log(`[PLAY] fallo: ${String(error?.message || error).slice(0, 160)}`)
     await m.reply("> ⋆｡°✩ 𝐉𝐮𝐯𝐢𝐚𝐁𝐨𝐭-𝐌𝐃 ✩°｡⋆ 💙\n> ╭─「 ❌ 𝐄𝐑𝐑𝐎𝐑 𝐄𝐍 𝐋𝐀 𝐃𝐄𝐒𝐂𝐀𝐑𝐆𝐀 」\n\n> No se pudo descargar 🩵\n> Probá de nuevo en un rato ✨")
   } finally {
-    if (archivoLocal) removeFile(archivoLocal)
-    if (archivoCrudo && archivoCrudo !== archivoLocal) removeFile(archivoCrudo)
+    if (archivoCrudo && archivoCrudo !== archivoCache) removeFile(archivoCrudo)
+    if (archivoTemporal && archivoTemporal !== archivoCache) removeFile(archivoTemporal)
   }
 }
 

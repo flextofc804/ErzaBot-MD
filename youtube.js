@@ -3,7 +3,7 @@ import { pedirJson, descargarArchivo, abrirRespuesta } from "./lib/zeta-download
 import os from "os"
 import path from "path"
 import https from "https"
-import { exec, spawn } from "child_process"
+import { exec, execFile, spawn } from "child_process"
 import { promisify } from "util"
 import { fileURLToPath } from "url"
 import { Readable } from "stream"
@@ -11,6 +11,7 @@ import axios from "axios"
 import { pipeline } from "stream/promises"
 
 const execAsync = promisify(exec)
+const ejecutar = promisify(execFile)
 const root = path.dirname(fileURLToPath(import.meta.url))
 const binDir = path.join(root, "bin")
 const realBinaryName = process.platform === "win32" ? "yt-dlp-bin.exe" : "yt-dlp-bin"
@@ -909,10 +910,8 @@ function limpiarYtTmp(prefijo) {
   try {
     if (!fs.existsSync(YT_TMP_DIR)) return
     for (const nombre of fs.readdirSync(YT_TMP_DIR)) {
-      const esBasura = nombre.endsWith(".part") || nombre.endsWith(".ytdl")
-      if (prefijo ? nombre.startsWith(prefijo) || esBasura : esBasura) {
-        removeFile(path.join(YT_TMP_DIR, nombre))
-      }
+      if (!prefijo) continue
+      if (nombre.startsWith(prefijo)) removeFile(path.join(YT_TMP_DIR, nombre))
     }
   } catch {}
 }
@@ -936,13 +935,15 @@ function urlLocalDe(consulta, videoId) {
 }
 
 async function intentoLocal(binary, url, destino, extras) {
-  const altura = ALTURA_MAXIMA_LOCAL
+  const altura = Math.min(ALTURA_MAXIMA_LOCAL, Number(extras?.alturaMaxima) || ALTURA_MAXIMA_LOCAL)
+  const selector = String(extras?.formato || "").trim() ||
+    `bv*[height<=${altura}][vcodec^=avc1][ext=mp4]+ba[ext=m4a]/bv*[height<=${altura}][vcodec^=avc1]+ba[ext=m4a]/bv*[height<=${altura}][vcodec^=avc1]+ba/bv*[height<=${altura}]+ba/b[height<=${altura}]/b`
   const args = [
-    "-f", `bv*[height<=${altura}][vcodec^=avc1]+ba[ext=m4a]/bv*[height<=${altura}]+ba/b[height<=${altura}]/b`,
+    "-f", selector,
     "--merge-output-format", "mp4",
     "--max-filesize", TAMANO_MAXIMO_LOCAL,
     "--no-playlist", "--no-warnings", "--geo-bypass", "--no-mtime", "--no-simulate", "--user-agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
-    "--retries", "5", "--fragment-retries", "5", "--socket-timeout", "20",
+    "--retries", "2", "--fragment-retries", "2", "--socket-timeout", "15",
     "--concurrent-fragments", "4",
     "--newline", "--progress",
     "--print", "after_move:filepath",
@@ -1073,14 +1074,7 @@ function espacioLibreYtTmp() {
 }
 
 export async function descargarVideoLocal(consulta, opciones = {}) {
-  const tope = Date.now() + 5 * 60 * 1000
-  while (descargaLocalActiva && Date.now() < tope) await new Promise((r) => setTimeout(r, 1000))
-  descargaLocalActiva = true
-  try {
-    return await descargarVideoLocalInterno(consulta, opciones)
-  } finally {
-    descargaLocalActiva = false
-  }
+  return await descargarVideoLocalInterno(consulta, opciones)
 }
 
 async function descargarVideoLocalInterno(consulta, opciones = {}) {
@@ -1100,7 +1094,9 @@ async function descargarVideoLocalInterno(consulta, opciones = {}) {
   const cookiesPath = path.join(root, "cookies.txt")
   const extras = {
     cookies: fs.existsSync(cookiesPath) ? cookiesPath : "",
-    onProgreso: typeof opciones?.onProgreso === "function" ? opciones.onProgreso : null
+    onProgreso: typeof opciones?.onProgreso === "function" ? opciones.onProgreso : null,
+    alturaMaxima: Number(opciones?.maxHeight || opciones?.alturaMaxima) || 0,
+    formato: String(opciones?.formato || "").trim()
   }
   let ultimoError = null
 
@@ -2646,10 +2642,70 @@ export async function zetaCorePlayDl(meta, kind) {
   }
 }
 
+// Info completa de un video (o del primer resultado de una busqueda) con una
+// sola llamada a yt-dlp: titulo, duracion, miniatura y formatos con bitrate y
+// peso. Sirve para elegir la calidad adaptativa sin descargar nada.
+export async function obtenerInfoYoutube(consulta, opciones = {}) {
+  const texto = String(consulta || "").trim()
+  if (!texto) throw new Error("no encontré ese video en YouTube")
+  const binary = await ensureYtDlp()
+  if (!binary) throw new Error("yt-dlp no esta disponible en el servidor")
+  const idDirecto = extractVideoId(texto)
+  const entrada = idDirecto
+    ? `https://www.youtube.com/watch?v=${idDirecto}`
+    : /^https?:\/\//i.test(texto)
+      ? texto
+      : `ytsearch1:${texto}`
+  const cookiesPath = path.join(root, "cookies.txt")
+  const args = ["--dump-json", "--no-download", "--no-playlist", "--no-warnings", "--geo-bypass", "--skip-download"]
+  if (fs.existsSync(cookiesPath)) args.push("--cookies", cookiesPath)
+  const base = path.basename(String(process.execPath || "")).toLowerCase()
+  if (base.includes("node")) args.push("--js-runtimes", `node:${process.execPath}`)
+  args.push(entrada)
+  const { stdout } = await ejecutar(binary, args, {
+    timeout: Number(opciones?.timeoutMs) > 0 ? Number(opciones.timeoutMs) : 25000,
+    maxBuffer: 64 * 1024 * 1024,
+    windowsHide: true,
+    cwd: root
+  })
+  const linea = String(stdout || "").split(/\r?\n/).map((l) => l.trim()).find((l) => l.startsWith("{"))
+  if (!linea) throw new Error("yt-dlp no devolvio informacion del video")
+  const j = JSON.parse(linea)
+  const id = extractVideoId(String(j.id || "")) || idDirecto || ""
+  const formatos = (Array.isArray(j.formats) ? j.formats : []).map((f) => ({
+    format_id: f.format_id,
+    ext: f.ext,
+    vcodec: f.vcodec,
+    acodec: f.acodec,
+    height: Number(f.height) || 0,
+    width: Number(f.width) || 0,
+    fps: Number(f.fps) || 0,
+    tbr: Number(f.tbr) || 0,
+    abr: Number(f.abr) || 0,
+    filesize: Number(f.filesize) || 0,
+    filesize_approx: Number(f.filesize_approx) || 0,
+    protocol: f.protocol || ""
+  }))
+  return {
+    videoId: id,
+    titulo: String(j.title || ""),
+    canal: String(j.channel || j.uploader || ""),
+    visitas: Number(j.view_count) || 0,
+    likes: Number(j.like_count) || 0,
+    duracion: Number(j.duration) || 0,
+    miniatura: String(j.thumbnail || (id ? `https://i.ytimg.com/vi/${id}/hqdefault.jpg` : "")),
+    publicacion: String(j.upload_date || ""),
+    descripcion: String(j.description || "").slice(0, 140),
+    alturaMaxima: Math.max(0, ...formatos.map((f) => f.height || 0)),
+    fps: Number(j.fps) || 0,
+    formatos
+  }
+}
+
 export async function descargarYoutubeLocal(consulta, tipo = "video", opciones = {}) {
   const texto = String(consulta || "").trim()
   if (!texto) throw new Error("no encontré ese video en YouTube")
-  const videoId = extractVideoId(texto) || (await resolveVideo(texto))
+  const videoId = extractVideoId(texto) || opciones?.videoId || (await resolveVideo(texto))
   if (!videoId) throw new Error("no encontré ese video en YouTube")
   const binary = await ensureYtDlp()
   if (!binary) throw new Error("yt-dlp no esta disponible en el servidor")
@@ -2658,15 +2714,14 @@ export async function descargarYoutubeLocal(consulta, tipo = "video", opciones =
   limpiarViejosYtTmp()
   const prefijo = `juvia_rapido_${tipo}_${Date.now().toString(36)}`
   const salida = path.join(YT_TMP_DIR, `${prefijo}.%(ext)s`)
-  const formatos = esAudio
-    ? ["ba[abr<=128][ext=m4a]/ba[ext=m4a]/ba/b", "ba[ext=m4a]/ba/b"]
-    : [
-        "bv*[height<=480][vcodec^=avc1]+ba[ext=m4a]/b[height<=480][ext=mp4]/b[height<=480]/b",
-        "bestvideo[height<=480][ext=mp4]+bestaudio[ext=m4a]/best[ext=mp4]/best"
-      ]
+  const alturaMax = Math.max(144, Number(opciones?.maxHeight || opciones?.alturaMaxima) || 720)
+  const selectorVideo = String(opciones?.formato || "").trim() ||
+    `bv*[height<=${alturaMax}][vcodec^=avc1][ext=mp4]+ba[ext=m4a]/bv*[height<=${alturaMax}][vcodec^=avc1]+ba[ext=m4a]/bv*[height<=${alturaMax}][vcodec^=avc1]+ba/bv*[height<=${alturaMax}]+ba/b[height<=${alturaMax}]/b`
+  // Audio: la mejor pista que tenga el video (sin tope de bitrate).
+  const formatos = esAudio ? ["ba/b", "bestaudio/best"] : [selectorVideo, selectorVideo]
   const cookiesPath = path.join(root, "cookies.txt")
   const ffmpeg = await ensureFfmpeg()
-  const timeoutMs = Number(opciones?.timeoutMs) > 0 ? Number(opciones.timeoutMs) : esAudio ? 300000 : 600000
+  const timeoutMs = Number(opciones?.timeoutMs) > 0 ? Number(opciones.timeoutMs) : esAudio ? 180000 : 600000
   const intentar = async (formato, cliente) => {
     const args = [
       "-f", formato,
@@ -2674,7 +2729,8 @@ export async function descargarYoutubeLocal(consulta, tipo = "video", opciones =
       "--retries", "2", "--fragment-retries", "2", "--socket-timeout", "15",
       "--no-simulate",
       "--print", "after_move:filepath",
-      "--print", "after_move:title"
+      "--print", "after_move:title",
+      "--print", "after_move:%(duration)s"
     ]
     if (!esAudio) args.push("--merge-output-format", "mp4")
     const base = path.basename(String(process.execPath || "")).toLowerCase()
@@ -2687,7 +2743,9 @@ export async function descargarYoutubeLocal(consulta, tipo = "video", opciones =
     const { stdout } = await execAsync(lineaComando, { timeout: timeoutMs, maxBuffer: 1024 * 1024 * 16 })
     const lineas = String(stdout || "").split(/\r?\n/).map((l) => l.trim()).filter(Boolean)
     let archivo = lineas.find((l) => fs.existsSync(l)) || null
-    const titulo = lineas.find((l) => l !== archivo && !fs.existsSync(l)) || ""
+    const resto = lineas.filter((l) => l !== archivo)
+    const duracion = Number(resto.find((l) => /^\d+(\.\d+)?$/.test(l)) || 0) || 0
+    const titulo = resto.find((l) => !/^\d+(\.\d+)?$/.test(l)) || ""
     if (!archivo) {
       const candidatos = fs
         .readdirSync(YT_TMP_DIR)
@@ -2697,7 +2755,7 @@ export async function descargarYoutubeLocal(consulta, tipo = "video", opciones =
       archivo = candidatos[0] || null
     }
     if (!archivo || !fs.existsSync(archivo)) throw new Error("yt-dlp no dejo el archivo en disco")
-    return { archivo, titulo }
+    return { archivo, titulo, duracion }
   }
   let ultimoError = null
   const intentos = esAudio
@@ -2707,7 +2765,7 @@ export async function descargarYoutubeLocal(consulta, tipo = "video", opciones =
     try {
       const r = await intentar(formato, cliente)
       log(`descarga rapida OK (${tipo}, cliente ${cliente || "automatico"})`)
-      return { archivo: r.archivo, titulo: r.titulo, tipo: esAudio ? "audio" : "video", videoId }
+      return { archivo: r.archivo, titulo: r.titulo, duracion: r.duracion, tipo: esAudio ? "audio" : "video", videoId }
     } catch (e) {
       ultimoError = e
       limpiarYtTmp(prefijo)
