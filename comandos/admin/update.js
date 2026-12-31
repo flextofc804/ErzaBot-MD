@@ -35,7 +35,7 @@ export default {
     const getGroupMeta = (s, j) => obtenerMetaGrupo(s, j || from)
 
     if (!isOwner || !numerosOwner().has(String(senderNumber || "").replace(/\D/g, ""))) {
-      await reply(panel("SOLO EL DUEÑO", "> Este comando es exclusivo del dueño del bot 🔒"))
+      await reply("🔒 Este comando es exclusivo del dueño del bot.")
       return
     }
     if (command === "git" && text.trim().toLowerCase() !== "pull") {
@@ -43,7 +43,7 @@ export default {
       return
     }
 
-    await reply("🔄 *Conectando con GitHub (`JuviaBot-MD`) y descargando actualizaciones...*")
+    await reply("🔄 Conectando con GitHub y descargando actualizaciones...")
 
     try {
       const token = process.env.ACCESS_TOKEN || ""
@@ -60,7 +60,8 @@ export default {
 
       const cwdBot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..")
       const { stdout } = await execAsync(comandoGit, { cwd: cwdBot, timeout: 120000 })
-      await reply(`✅ *¡Actualización descargada con éxito!*\n\n📌 *Último cambio:*\n\`\`\`${stdout.trim()}\`\`\`\n\n⚡ *Reiniciando bot para aplicar cambios...*`)
+      const version = stdout.trim().split(/\s+/)[0] || "actualizada"
+      await reply(`✅ *Actualización descargada con éxito*\n\n📌 *Versión:* ${version}\n\n⚡ Reiniciando bot para aplicar cambios...`)
 
       setTimeout(() => {
         process.exit(0)
@@ -69,7 +70,7 @@ export default {
       const detalle = String(err?.stderr || err?.message || err)
         .replace(/ghp_[a-zA-Z0-9]+/g, "***TOKEN***")
         .replace(/github_pat_[a-zA-Z0-9_]+/g, "***TOKEN***")
-      await reply(`❌ *Error al actualizar desde GitHub:*\n\`\`\`${detalle}\`\`\``)
+      await reply(`❌ *Error al actualizar desde GitHub*\n\n${detalle.slice(0, 300)}`)
     }
   }
 }
