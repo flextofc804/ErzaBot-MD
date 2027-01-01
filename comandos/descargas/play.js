@@ -20,10 +20,30 @@ function mensajeDescarga(meta) {
       if (!texto || /^(undefined|null|NaN|0)$/i.test(texto)) return
       lineas.push(`*꒰ ${emoji} ꒱ ${etiqueta}:* ${texto}`)
     }
-    agregar("💧", "𝐓𝐢𝐭𝐮𝐥𝐨", d.titulo || d.title)
-    agregar("🦢", "𝐂𝐚𝐧𝐚𝐥", d.canal || d.channel || d.creador || d.author)
-    if (d.duracion || d.duration) agregar("⏳", "𝐃𝐮𝐫𝐚𝐜𝐢𝐨𝐧", fmtMinutos(d.duracion || d.duration))
-    if (d.visitas || d.views) agregar("🌊", "𝐕𝐢𝐬𝐢𝐭𝐚𝐬", fmtVisitas(d.visitas || d.views))
+    console.log(`[PLAY] meta keys: ${Object.keys(d).join(", ")}`)
+    console.log(`[PLAY] meta completo: ${JSON.stringify(d)}`)
+    const canal = d.canal || d.channel || d.creador || d.author?.name || d.author || d.uploader || d.channelName || d.autor || ""
+    const durRaw = d.duracion ?? d.duration_seconds ?? d.duration ?? d.seconds ?? d.timestamp ?? ""
+    const durSeg = (() => {
+      if (durRaw === "" || durRaw === null || durRaw === undefined) return 0
+      if (typeof durRaw === "number") return durRaw
+      const txt = String(durRaw).trim()
+      if (/^\d+(\.\d+)?$/.test(txt)) return Number(txt)
+      const partes = txt.split(":").map(Number)
+      if (partes.every((n) => Number.isFinite(n))) return partes.reduce((a, n) => a * 60 + n, 0)
+      return 0
+    })()
+    const visRaw = d.visitas ?? d.views ?? d.viewCount ?? d.view_count ?? d.views_count ?? ""
+    const visNum = (() => {
+      if (visRaw === "" || visRaw === null || visRaw === undefined) return 0
+      if (typeof visRaw === "number") return visRaw
+      const n = Number(String(visRaw).replace(/[^\d]/g, ""))
+      return Number.isFinite(n) ? n : 0
+    })()
+    agregar("💧", "𝐓𝐢𝐭𝐮𝐥𝐨", d.titulo || d.title || d.name)
+    agregar("🦢", "𝐂𝐚𝐧𝐚𝐥", canal)
+    if (durSeg) agregar("⏳", "𝐃𝐮𝐫𝐚𝐜𝐢𝐨𝐧", fmtMinutos(durSeg))
+    if (visNum) agregar("🌊", "𝐕𝐢𝐬𝐢𝐭𝐚𝐬", fmtVisitas(visNum))
     agregar("🔗", "𝐋𝐢𝐧𝐤", id ? `https://www.youtube.com/watch?v=${id}` : (d.link || d.url))
     if (!lineas.length) return ""
     return [`🫧 *𝐌𝐏𝟑 𝐃𝐨𝐰𝐧𝐥𝐨𝐚𝐝* 🫧`, "", ...lineas, "", "*— ⋆｡°✩ 𝐉𝐮𝐯𝐢𝐚𝐁𝐨𝐭-𝐌𝐃 💙*"].join("\n")
@@ -138,6 +158,8 @@ async function bajarYEnviar(sock, m, consulta) {
     try {
       const { xcasperMeta } = await import("../../lib/xcasper.js")
       const mx = await xcasperMeta(consulta)
+      console.log(`[PLAY] busqueda xcasper keys: ${Object.keys(mx || {}).join(", ")}`)
+      console.log(`[PLAY] busqueda xcasper completa: ${JSON.stringify(mx)}`)
       if (mx?.videoId) {
         metaPrev = {
           videoId: mx.videoId,
