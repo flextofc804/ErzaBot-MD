@@ -22,7 +22,85 @@ const YT_UA =
 const MOBILE_UA =
   "Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36"
 
-let ytBlockUntil = 0
+let ytDlpBlockedUntil = 0
+
+const YT_BLOCK_STATE_FILE = path.join(root, "yt-block-state.json")
+
+// Contadores de fallo por capa: si una capa falla 5 veces seguidas,
+// se saltea por 1 hora para no perder tiempo.
+const estadoCapa = {}
+function capaSaltada(nombre) {
+  if (nombre === "capa1" || nombre === "capa2" || nombre === "capa3") {
+    if (ytDlpBlockedUntil && ytDlpBlockedUntil > Date.now()) return true
+  }
+  const e = estadoCapa[nombre]
+  return !!(e && e.skipUntil && e.skipUntil > Date.now())
+}
+function guardarEstadoBloqueo() {
+  try {
+    fs.writeFileSync(YT_BLOCK_STATE_FILE, JSON.stringify({ ytDlpBlockedUntil, estadoCapa }, null, 2))
+  } catch (e) {}
+}
+function cargarEstadoBloqueo() {
+  try {
+    if (!fs.existsSync(YT_BLOCK_STATE_FILE)) return
+    const data = JSON.parse(fs.readFileSync(YT_BLOCK_STATE_FILE, "utf8"))
+    if (data?.ytDlpBlockedUntil) ytDlpBlockedUntil = Number(data.ytDlpBlockedUntil) || 0
+    if (data?.estadoCapa && typeof data.estadoCapa === "object") {
+      for (const k of Object.keys(data.estadoCapa)) estadoCapa[k] = data.estadoCapa[k]
+    }
+  } catch (e) {}
+}
+function marcarYtDlpBloqueado() {
+  const until = Date.now() + 6 * 60 * 60 * 1000
+  ytDlpBlockedUntil = until
+  for (const c of ["capa1", "capa2", "capa3"]) {
+    estadoCapa[c] = { fallos: 0, skipUntil: until }
+  }
+  guardarEstadoBloqueo()
+  console.log(`[CAPAS] yt-dlp bloqueado por IP: capas 1-3 muertas hasta ${new Date(until).toISOString()}`)
+}
+function registrarFalloCapa(nombre) {
+  const e = estadoCapa[nombre] || { fallos: 0, skipUntil: 0 }
+  e.fallos = (e.fallos || 0) + 1
+  if (e.fallos >= 5) {
+    e.skipUntil = Date.now() + 60 * 60 * 1000
+    e.fallos = 0
+    console.log(`[CAPAS] capa ${nombre} saltada por 1 hora tras 5 fallos seguidos`)
+  }
+  estadoCapa[nombre] = e
+  guardarEstadoBloqueo()
+}
+function registrarExitoCapa(nombre) {
+  if (estadoCapa[nombre]) estadoCapa[nombre].fallos = 0
+  guardarEstadoBloqueo()
+}
+
+cargarEstadoBloqueo()
+
+// Actualizacion automatica de yt-dlp una vez por dia, sin reiniciar el bot.
+let ultimaActualizacionYtDlp = 0
+async function actualizarYtDlpDiario() {
+  const ahora = Date.now()
+  if (ahora - ultimaActualizacionYtDlp < 24 * 60 * 60 * 1000) return
+  ultimaActualizacionYtDlp = ahora
+  const binary = await ensureYtDlp()
+  if (!binary) return
+  try {
+    await execAsync(`"${binary}" -U`, { timeout: 120000, maxBuffer: 1024 * 1024 * 4 })
+    console.log("[YT] yt-dlp actualizado (self-update)")
+  } catch (e) {
+    try {
+      await execAsync("pip install -U yt-dlp", { timeout: 300000, maxBuffer: 1024 * 1024 * 8 })
+      console.log("[YT] yt-dlp actualizado (pip)")
+    } catch (e2) {}
+  }
+}
+setInterval(() => { actualizarYtDlpDiario().catch(() => {}) }, 60 * 60 * 1000)
+setTimeout(() => { actualizarYtDlpDiario().catch(() => {}) }, 5 * 60 * 1000)
+// Levantar el servidor PO token automaticamente si el build esta disponible.
+setTimeout(() => { setupPotProvider().catch(() => {}) }, 3000)
+
 
 const NEXURY_API_BASE = "https://api.nexurywa.xyz"
 function nexuryKey() {
@@ -776,10 +854,28 @@ async function setupPotProvider() {
         return true
       }
 
-      const buildMain = path.join(root, "pot_provider", "build", "main.js")
+      const serverDir = path.join(root, "pot_provider", "server")
+      let buildMain = path.join(root, "pot_provider", "build", "main.js")
+      if (!fs.existsSync(buildMain)) buildMain = path.join(serverDir, "build", "main.js")
+      let potCwd = path.join(root, "pot_provider")
+      if (fs.existsSync(buildMain) && buildMain.includes(path.join("pot_provider", "server"))) potCwd = serverDir
       if (!fs.existsSync(buildMain)) {
-        log("pot_provider/build no encontrado; capa PO Token omitida")
-        return false
+        const srcMain = path.join(serverDir, "src", "main.ts")
+        if (!fs.existsSync(srcMain)) {
+          log("pot_provider server no encontrado en el repo; capa PO Token omitida")
+          return false
+        }
+        log("compilando servidor PO Token (primera vez)...")
+        if (!fs.existsSync(path.join(serverDir, "node_modules", "express"))) {
+          await execAsync("npm install --include=dev --no-audit --no-fund", { cwd: serverDir, timeout: 900000, maxBuffer: 1024 * 1024 * 8 })
+        }
+        await execAsync("npx tsc", { cwd: serverDir, timeout: 600000, maxBuffer: 1024 * 1024 * 8 })
+        buildMain = path.join(serverDir, "build", "main.js")
+        potCwd = serverDir
+        if (!fs.existsSync(buildMain)) {
+          log("no se pudo compilar el servidor PO Token; capa omitida")
+          return false
+        }
       }
 
       const pluginsDir = ytDlpPluginsDir()
@@ -793,14 +889,13 @@ async function setupPotProvider() {
         )
       }
 
-      const potDir = path.join(root, "pot_provider")
-      if (!fs.existsSync(path.join(potDir, "node_modules", "express"))) {
+      if (!fs.existsSync(path.join(potCwd, "node_modules", "express"))) {
         log("instalando dependencias del servidor PO Token (solo la primera vez)...")
-        await execAsync("npm install --no-save --no-audit --no-fund", { cwd: potDir, timeout: 600000, maxBuffer: 1024 * 1024 * 8 })
+        await execAsync("npm install --include=dev --no-audit --no-fund", { cwd: potCwd, timeout: 600000, maxBuffer: 1024 * 1024 * 8 })
       }
 
       const child = spawn(process.execPath, [buildMain, "--port", String(POT_PORT)], {
-        cwd: potDir,
+        cwd: potCwd,
         detached: true,
         stdio: "ignore"
       })
@@ -1080,64 +1175,547 @@ function espacioLibreYtTmp() {
 }
 
 export async function descargarVideoLocal(consulta, opciones = {}) {
-  return await descargarVideoLocalInterno(consulta, opciones)
+  const tope = Date.now() + 5 * 60 * 1000
+  while (descargaLocalActiva && Date.now() < tope) await new Promise((r) => setTimeout(r, 1000))
+  descargaLocalActiva = true
+  try {
+    return await descargarVideoLocalInterno(consulta, opciones)
+  } finally {
+    descargaLocalActiva = false
+  }
 }
 
 async function descargarVideoLocalInterno(consulta, opciones = {}) {
-  const binary = await ensureYtDlp()
-  if (!binary) throw new Error("yt-dlp no esta disponible en el servidor")
   fs.mkdirSync(YT_TMP_DIR, { recursive: true })
-  const videoId = extractVideoId(String(consulta || "")) || opciones?.videoId || null
-  const url = urlLocalDe(consulta, videoId)
-  const prefijo = `juvia_${Date.now().toString(36)}_`
-  const destino = path.join(YT_TMP_DIR, `${prefijo}.%(ext)s`)
   limpiarViejosYtTmp()
-  limpiarYtTmp(null)
   const libre = espacioLibreYtTmp()
   if (libre !== null && libre < 3 * 1024 * 1024 * 1024) {
     throw new Error(`no hay espacio en disco para descargar (libres ${(libre / 1024 / 1024 / 1024).toFixed(1)} GB)`)
   }
-  const cookiesPath = path.join(root, "cookies.txt")
-  const extras = {
-    cookies: fs.existsSync(cookiesPath) ? cookiesPath : "",
-    onProgreso: typeof opciones?.onProgreso === "function" ? opciones.onProgreso : null,
-    alturaMaxima: Number(opciones?.maxHeight || opciones?.alturaMaxima) || 0,
-    formato: String(opciones?.formato || "").trim()
-  }
-  let ultimoError = null
+  const r = await descargarConCapas(consulta, "video", opciones)
+  const tamano = fs.statSync(r.archivo).size
+  return { archivo: r.archivo, tamano, titulo: r.titulo || "" }
+}
 
-  for (const cliente of ["tv_embedded", null]) {
+const INVIDIOUS_INSTANCES = [
+  "https://yt.chocolatemoo53.com",
+  "https://invidious.tiekoetter.com"
+]
+const PIPED_INSTANCES = [
+  "https://pipedapi.kavin.rocks",
+  "https://pipedapi.leptons.xyz",
+  "https://pipedapi.r4fo.com"
+]
+
+async function descargarUrlAArchivo(url, destino, timeoutMs = 120000) {
+  let res
+  try {
+    res = await fetch(url, { headers: { "User-Agent": YT_UA }, signal: AbortSignal.timeout(timeoutMs) })
+  } catch (e) {
+    throw new Error(/timeout|aborted/i.test(String(e?.name || e?.message || e)) ? `descarga timeout ${Math.round(timeoutMs / 1000)}s` : `descarga red: ${String(e?.message || e).slice(0, 150)}`)
+  }
+  if (!res.ok) {
+    const body = await res.text().catch(() => "")
+    const err = new Error(`descarga HTTP ${res.status}${body ? `: ${body.replace(/\s+/g, " ").slice(0, 160)}` : ""}`)
+    err.status = res.status
+    throw err
+  }
+  const writer = fs.createWriteStream(destino)
+  await pipeline(Readable.fromWeb(res.body), writer)
+  if (!fs.existsSync(destino) || fs.statSync(destino).size < 1024) { removeFile(destino); throw new Error("archivo vacio") }
+  return destino
+}
+
+async function descargarViaGifted(videoId, tipo, prefijo) {
+  const esAudio = tipo === "audio"
+  const quality = esAudio ? "360" : "360"
+  const apiUrl = `https://yt.gifted.co.ke/api/dl?url=${encodeURIComponent("https://www.youtube.com/watch?v=" + videoId)}&quality=${quality}`
+  let res
+  try {
+    res = await fetch(apiUrl, { headers: { "User-Agent": YT_UA, Accept: "application/json" }, signal: AbortSignal.timeout(12000) })
+  } catch (e) {
+    const err = new Error(e?.name === "TimeoutError" || /aborted|timeout/i.test(String(e?.message || e)) ? "timeout 12s sin respuesta" : `red: ${String(e?.message || e)}`)
+    throw err
+  }
+  if (!res.ok) {
+    const body = await res.text().catch(() => "")
+    const err = new Error(`HTTP ${res.status}${body ? `: ${body.replace(/\s+/g, " ").slice(0, 220)}` : ""}`)
+    err.status = res.status
+    throw err
+  }
+  const json = await res.json().catch((e) => { throw new Error(`respuesta no JSON: ${String(e?.message || e).slice(0, 120)}`) })
+  const r = json?.results
+  if (!r) throw new Error(`sin resultados: ${JSON.stringify(json).slice(0, 200)}`)
+  const titulo = r?.title || ""
+  if (esAudio) {
+    const url = r?.download?.audioUrl || r?.streaming?.audioUrl
+    if (!url) throw new Error("sin audio url")
+    const dest = path.join(YT_TMP_DIR, `${prefijo}_gifted.m4a`)
+    removeFile(dest)
+    await descargarUrlAArchivo(url, dest, 25000)
+    if (!esMediaReal(dest, "audio")) { removeFile(dest); throw new Error("no es audio real") }
+    console.log(`[CAPAS] layer4 OK via gifted (audio)`)
+    return { archivo: dest, titulo, httpStatus: res.status }
+  }
+  const vUrl = r?.download?.videoUrl || r?.streaming?.videoUrl
+  const aUrl = r?.download?.audioUrl || r?.streaming?.audioUrl
+  if (!vUrl || !aUrl) throw new Error("sin urls de video/audio")
+  const vFile = path.join(YT_TMP_DIR, `${prefijo}_gifted_v.mp4`)
+  const aFile = path.join(YT_TMP_DIR, `${prefijo}_gifted_a.m4a`)
+  const out = path.join(YT_TMP_DIR, `${prefijo}_gifted.mp4`)
+  removeFile(vFile); removeFile(aFile); removeFile(out)
+  await descargarUrlAArchivo(vUrl, vFile, 25000)
+  await descargarUrlAArchivo(aUrl, aFile, 25000)
+  if (!esMediaReal(vFile, "video")) { removeFile(vFile); removeFile(aFile); throw new Error("video invalido") }
+  const ffmpeg = await ensureFfmpeg()
+  if (!ffmpeg) {
+    console.log(`[CAPAS] layer4 OK via gifted (video-only, sin ffmpeg)`)
+    return { archivo: vFile, titulo, httpStatus: res.status }
+  }
+  const bin = ffmpeg === "ffmpeg" ? "ffmpeg" : `"${ffmpeg}"`
+  await execAsync(`${bin} -y -i "${vFile}" -i "${aFile}" -c copy -movflags +faststart "${out}"`, { timeout: 180000, maxBuffer: 1024 * 1024 * 8 })
+  removeFile(vFile); removeFile(aFile)
+  if (!fs.existsSync(out)) throw new Error("merge fallo")
+  console.log(`[CAPAS] layer4 OK via gifted (video)`)
+  return { archivo: out, titulo, httpStatus: res.status }
+}
+
+const TIOO_BACKENDS = [
+  "https://backend3.tioo.eu.org",
+  "https://backend4.tioo.eu.org",
+  "https://backend2.tioo.eu.org",
+  "https://backend1.tioo.eu.org"
+]
+
+// Cooldown en memoria por proveedor: si devuelve 429 o 503, se saltea 120s.
+const COOLDOWN_PROVEEDOR_MS = 120 * 1000
+const cooldownProveedores = new Map()
+function proveedorEnCooldown(nombre) {
+  const hasta = cooldownProveedores.get(nombre)
+  if (!hasta) return 0
+  if (hasta <= Date.now()) {
+    cooldownProveedores.delete(nombre)
+    return 0
+  }
+  return hasta
+}
+function marcarCooldownProveedor(nombre, status) {
+  if (status === 429 || status === 503) {
+    const hasta = Date.now() + COOLDOWN_PROVEEDOR_MS
+    cooldownProveedores.set(nombre, hasta)
+    console.log(`[CAPAS] ${nombre} en cooldown 120s por HTTP ${status}`)
+    return true
+  }
+  return false
+}
+function nombreTioo(base) {
+  return (base.match(/backend\d+/) || [base])[0]
+}
+
+async function descargarViaTioo(videoId, tipo, prefijo, backendBase) {
+  const esAudio = tipo === "audio"
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), 25000)
+  try {
+    let res
     try {
-      const r = await intentoLocal(binary, url, destino, { ...extras, cliente, noCheckFormats: true })
-      const fin = resolverArchivoLocal(r.ruta, prefijo)
+      res = await fetch(`${backendBase}/api/downloader/youtube?url=${encodeURIComponent("https://www.youtube.com/watch?v=" + videoId)}`, { headers: { "User-Agent": YT_UA, Accept: "application/json" }, signal: controller.signal })
+    } catch (e) {
+      const err = new Error(/abort/i.test(String(e?.name || e?.message || "")) ? "timeout 25s sin respuesta" : `red: ${String(e?.message || e).slice(0, 150)}`)
+      throw err
+    }
+    if (!res.ok) {
+      const body = await res.text().catch(() => "")
+      const err = new Error(`HTTP ${res.status}${body ? `: ${body.replace(/\s+/g, " ").slice(0, 220)}` : ""}`)
+      err.status = res.status
+      throw err
+    }
+    const json = await res.json().catch((e) => { throw new Error(`respuesta no JSON: ${String(e?.message || e).slice(0, 120)}`) })
+    if (!json?.status) throw new Error(json?.message || `sin status: ${JSON.stringify(json).slice(0, 200)}`)
+    const url = esAudio ? json?.mp3 : json?.mp4
+    if (!url) throw new Error("sin url")
+    const idx = (backendBase.match(/backend(\d+)/) || [])[1] || "x"
+    const dest = path.join(YT_TMP_DIR, `${prefijo}_tioo${idx}.${esAudio ? "mp3" : "mp4"}`)
+    removeFile(dest)
+    await descargarUrlAArchivo(url, dest, 25000)
+    if (!esMediaReal(dest, esAudio ? "audio" : "video")) { removeFile(dest); throw new Error("no es media real") }
+    console.log(`[CAPAS] layer4 OK via tioo ${backendBase}`)
+    return { archivo: dest, titulo: json?.title || "", httpStatus: res.status }
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+async function descargarViaApiExterna(videoId, tipo, prefijo, maxHeight) {
+  if (!videoId) throw new Error("sin videoId")
+  const esAudio = tipo === "audio"
+  const errores = []
+  // Primero los backends tioo, de mas rapido a mas lento (timeout 25s cada uno).
+  for (const base of TIOO_BACKENDS) {
+    const nombre = nombreTioo(base)
+    if (proveedorEnCooldown(nombre)) {
+      errores.push(`tioo ${nombre}: en cooldown`)
+      continue
+    }
+    try {
+      const r = await descargarViaTioo(videoId, tipo, prefijo, base)
+      return { ...r, proveedor: `tioo ${base}` }
+    } catch (e) {
+      marcarCooldownProveedor(nombre, e?.status)
+      errores.push(`tioo ${nombre}: ${String(e?.message || e).slice(0, 200)}`)
+    }
+  }
+  // Ultimo intento externo: API gifted (timeout 12s).
+  if (proveedorEnCooldown("gifted")) {
+    errores.push("gifted: en cooldown")
+  } else {
+    try {
+      const r = await descargarViaGifted(videoId, tipo, prefijo)
+      return { ...r, proveedor: "gifted" }
+    } catch (e) {
+      marcarCooldownProveedor("gifted", e?.status)
+      errores.push(`gifted: ${String(e?.message || e).slice(0, 200)}`)
+    }
+  }
+  // Invidious
+  for (let i = 0; i < INVIDIOUS_INSTANCES.length; i++) {
+    const instance = INVIDIOUS_INSTANCES[i]
+    try {
+      const res = await fetch(`${instance}/api/v1/videos/${videoId}`, { headers: { "User-Agent": YT_UA }, signal: AbortSignal.timeout(20000) })
+      if (!res.ok) throw new Error(`HTTP ${res.status}`)
+      const json = await res.json()
+      const streams = Array.isArray(json?.formatStreams) ? json.formatStreams : []
+      let chosen = streams.find((s) => /mp4/i.test(String(s?.container || s?.type || "")) && /720|480|360/i.test(String(s?.quality || s?.qualityLabel || "")))
+      if (!chosen) chosen = streams.find((s) => /mp4/i.test(String(s?.container || s?.type || "")))
+      if (!chosen?.url) throw new Error("sin stream combinado")
+      const dest = path.join(YT_TMP_DIR, `${prefijo}_inv${i}.${esAudio ? "m4a" : "mp4"}`)
+      removeFile(dest)
+      await descargarUrlAArchivo(chosen.url, dest, 20000)
+      if (!esMediaReal(dest, esAudio ? "audio" : "video")) throw new Error("no es media real")
+      console.log(`[CAPAS] layer4 OK via Invidious ${instance}`)
+      return { archivo: dest, titulo: json?.title || "", httpStatus: res.status, proveedor: `invidious ${instance}` }
+    } catch (e) {
+      errores.push(`invidious ${instance}: ${String(e?.message || e).slice(0, 80)}`)
+    }
+  }
+  // Piped
+  for (let i = 0; i < PIPED_INSTANCES.length; i++) {
+    const instance = PIPED_INSTANCES[i]
+    try {
+      const res = await fetch(`${instance}/streams/${videoId}`, { headers: { "User-Agent": YT_UA }, signal: AbortSignal.timeout(20000) })
+      if (!res.ok) throw new Error(`HTTP ${res.status}`)
+      const json = await res.json()
+      const videoStreams = Array.isArray(json?.videoStreams) ? json.videoStreams : []
+      const combined = videoStreams.filter((s) => s?.videoOnly === false)
+      let chosen = combined.find((s) => /mp4/i.test(String(s?.mimeType || s?.format || "")))
+      if (!chosen && combined.length) chosen = combined[0]
+      if (!chosen?.url) throw new Error("sin stream combinado")
+      const dest = path.join(YT_TMP_DIR, `${prefijo}_piped${i}.mp4`)
+      removeFile(dest)
+      await descargarUrlAArchivo(chosen.url, dest, 20000)
+      if (!esMediaReal(dest, "video")) throw new Error("no es media real")
+      console.log(`[CAPAS] layer4 OK via Piped ${instance}`)
+      return { archivo: dest, titulo: json?.title || "", httpStatus: res.status, proveedor: `piped ${instance}` }
+    } catch (e) {
+      errores.push(`piped ${instance}: ${String(e?.message || e).slice(0, 80)}`)
+    }
+  }
+  // Respaldo final: scraping directo (InnerTube) sin yt-dlp.
+  try {
+    const archivo = await scraperDownload(videoId, tipo, prefijo)
+    if (archivo && fs.existsSync(archivo)) {
+      console.log(`[CAPAS] layer4 OK via scraper directo`)
+      return { archivo, titulo: "", proveedor: "scraper" }
+    }
+  } catch (e) {
+    errores.push(`scraper: ${String(e?.message || e).slice(0, 80)}`)
+  }
+  throw new Error(errores.join(" | ").slice(0, 1200) || "APIs externas fallaron")
+}
+
+async function ejecutarYtDlpCapa({ binary, url, destino, prefijo, formato, cliente, useCookies, usePot, timeoutMs, tipo }) {
+  const args = [
+    "-f", formato,
+    "--no-playlist", "--no-progress", "--no-warnings", "--geo-bypass", "--no-mtime",
+    "--retries", "2", "--fragment-retries", "2", "--socket-timeout", "15",
+    "--no-simulate",
+    "--print", "after_move:filepath",
+    "--print", "after_move:title"
+  ]
+  if (tipo !== "audio") args.push("--merge-output-format", "mp4")
+  const base = path.basename(String(process.execPath || "")).toLowerCase()
+  if (base.includes("node")) args.push("--js-runtimes", `node:${process.execPath}`)
+  // Impersonación de navegador (curl_cffi) para evitar detección de bot.
+  args.push("--impersonate", "chrome")
+  if (cliente) args.push("--extractor-args", `youtube:player_client=${cliente}`)
+  if (useCookies) {
+    const cp = path.join(root, "cookies.txt")
+    if (fs.existsSync(cp)) args.push("--cookies", cp)
+  }
+  if (usePot) {
+    await setupPotProvider()
+    args.push("--extractor-args", `youtubepot-bgutilhttp:base_url=http://127.0.0.1:${POT_PORT}`)
+  }
+  const ffmpeg = await ensureFfmpeg()
+  if (ffmpeg && ffmpeg !== "ffmpeg") args.push("--ffmpeg-location", ffmpeg)
+  args.push("-o", destino, url)
+  const cmd = [`"${binary}"`, ...args.map((a) => `"${String(a).replace(/"/g, '\\"')}"`)].join(" ")
+  let stdout = ""
+  let stderr = ""
+  try {
+    const r = await execAsync(cmd, { timeout: timeoutMs, maxBuffer: 1024 * 1024 * 16 })
+    stdout = String(r?.stdout || "")
+    stderr = String(r?.stderr || "")
+  } catch (e) {
+    stdout = String(e?.stdout || "")
+    stderr = String(e?.stderr || e?.message || e)
+    if (!String(stderr || "").trim() && (e?.killed || e?.signal)) stderr = `timeout ${timeoutMs}ms (proceso terminado)`
+    const err = new Error(stderr || e?.message || "yt-dlp fallo")
+    err.stderr = stderr
+    const msg = String(stderr || e?.message || e)
+    if (/Sign in to confirm you.{0,5}re not a bot|LOGIN_REQUIRED/i.test(msg)) {
+      marcarYtDlpBloqueado()
+    }
+    throw err
+  }
+  const lineas = stdout.split(/\r?\n/).map((l) => l.trim()).filter(Boolean)
+  let archivo = lineas.find((l) => fs.existsSync(l)) || null
+  const titulo = lineas.find((l) => l !== archivo && !fs.existsSync(l)) || ""
+  if (!archivo) {
+    const candidatos = fs
+      .readdirSync(YT_TMP_DIR)
+      .filter((n) => n.startsWith(prefijo) && !n.endsWith(".part") && !n.endsWith(".ytdl"))
+      .map((n) => path.join(YT_TMP_DIR, n))
+      .sort((a, b) => fs.statSync(b).mtimeMs - fs.statSync(a).mtimeMs)
+    archivo = candidatos[0] || null
+  }
+  if (!archivo || !fs.existsSync(archivo)) {
+    const err = new Error(stderr || "yt-dlp no dejo el archivo en disco")
+    err.stderr = stderr
+    if (/Sign in to confirm you.{0,5}re not a bot|LOGIN_REQUIRED/i.test(String(stderr))) marcarYtDlpBloqueado()
+    throw err
+  }
+  return { archivo, titulo, stderr }
+}
+
+async function descargarConCapas(consulta, tipo, opciones = {}) {
+  const forceFail = !!(opciones?.forceYtdlpFail || process.env.FORCE_YTDLP_FAIL === "1")
+  const trace = Array.isArray(opciones?.trace) ? opciones.trace : null
+  const ignorarBloqueo = !!opciones?.ignorarBloqueo
+  const saltada = (n) => !ignorarBloqueo && capaSaltada(n)
+  const traza = (entrada) => { if (trace) trace.push(entrada) }
+  const esAudio = tipo === "audio"
+  const videoId = extractVideoId(String(consulta || "")) || opciones?.videoId || (await resolveVideo(consulta))
+  const url = videoId ? `https://www.youtube.com/watch?v=${videoId}` : (String(consulta || "").match(/^https?:\/\//i) ? String(consulta) : `ytsearch1:${consulta}`)
+  const maxHeight = Number(opciones?.maxHeight) > 0 ? Number(opciones.maxHeight) : (esAudio ? 0 : 720)
+  const prefijo = `juvia_capas_${Date.now().toString(36)}_`
+  const destino = path.join(YT_TMP_DIR, `${prefijo}.%(ext)s`)
+  fs.mkdirSync(YT_TMP_DIR, { recursive: true })
+  limpiarViejosYtTmp()
+  const libre = espacioLibreYtTmp()
+  if (libre !== null && libre < 2 * 1024 * 1024 * 1024) {
+    // no bloquear por espacio; solo log
+    console.log(`[CAPAS] espacio libre bajo: ${Math.round(libre/1024/1024/1024)} GB`)
+  }
+
+  const binary = await ensureYtDlp()
+  if (!binary && !forceFail) throw new Error("yt-dlp no esta disponible en el servidor")
+
+  const maxH = maxHeight || 720
+  const selectorVideo = `bv*[height<=${maxH}][vcodec^=avc1]+ba[ext=m4a]/bv*[height<=${maxH}]+ba/b[height<=${maxH}]/b`
+  const selectorAudio = "ba[ext=m4a]/ba/b"
+
+  const intentarCadena = async () => {
+    let ultimoError = null
+    // Capa 1: formato progresivo simple.
+    if (forceFail) {
+      traza({ capa: "capa1", ok: false, ms: 0, error: "forzado a fallar" })
+    } else if (saltada("capa1")) {
+      traza({ capa: "capa1", ok: false, ms: 0, omitida: true, error: `omitida por bloqueo hasta ${new Date(ytDlpBlockedUntil || estadoCapa?.capa1?.skipUntil || 0).toISOString()}` })
+    } else {
+      const formatos = esAudio ? [selectorAudio] : (maxH >= 720 ? ["22", "18", selectorVideo] : ["18", selectorVideo])
+      for (const fmt of formatos) {
+        const inicio = Date.now()
+        try {
+          const r = await ejecutarYtDlpCapa({ binary, url, destino, prefijo, formato: fmt, cliente: null, useCookies: false, usePot: false, timeoutMs: 90000, tipo })
+          registrarExitoCapa("capa1")
+          traza({ capa: "capa1", intento: `formato ${String(fmt).slice(0, 24)}`, ok: true, ms: Date.now() - inicio })
+          console.log(`[CAPAS] capa1 OK (formato ${fmt})`)
+          return r
+        } catch (e) {
+          ultimoError = e
+          const msg = String(e?.stderr || e?.message || e)
+          traza({ capa: "capa1", intento: `formato ${String(fmt).slice(0, 24)}`, ok: false, ms: Date.now() - inicio, error: msg.slice(0, 500) })
+          console.log(`[CAPAS] capa1 fallo formato ${fmt}: ${msg.slice(0, 120)}`)
+          if (ytDlpBlockedUntil > Date.now()) {
+            traza({ capa: "capa1", ok: false, ms: 0, omitida: true, error: "bloqueo detectado; se corta la capa" })
+            break
+          }
+        }
+      }
+      registrarFalloCapa("capa1")
+    }
+    // Capa 2: rotar clientes.
+    if (forceFail) {
+      traza({ capa: "capa2", ok: false, ms: 0, error: "forzado a fallar" })
+    } else if (saltada("capa2")) {
+      traza({ capa: "capa2", ok: false, ms: 0, omitida: true, error: `omitida por bloqueo hasta ${new Date(ytDlpBlockedUntil || estadoCapa?.capa2?.skipUntil || 0).toISOString()}` })
+    } else {
+      const clientes = ["tv_embedded", "auto", "android_vr", "ios", "mweb", "web_safari"]
+      const fmt = esAudio ? selectorAudio : selectorVideo
+      for (const c of clientes) {
+        const cliente = c === "auto" ? null : c
+        const inicio = Date.now()
+        try {
+          const r = await ejecutarYtDlpCapa({ binary, url, destino, prefijo, formato: fmt, cliente, useCookies: false, usePot: false, timeoutMs: 20000, tipo })
+          registrarExitoCapa("capa2")
+          traza({ capa: "capa2", intento: `cliente ${c}`, ok: true, ms: Date.now() - inicio })
+          console.log(`[CAPAS] capa2 OK (cliente ${c})`)
+          return r
+        } catch (e) {
+          ultimoError = e
+          const msg = String(e?.stderr || e?.message || e)
+          traza({ capa: "capa2", intento: `cliente ${c}`, ok: false, ms: Date.now() - inicio, error: msg.slice(0, 500) })
+          console.log(`[CAPAS] capa2 fallo cliente ${c}: ${msg.slice(0, 120)}`)
+          if (ytDlpBlockedUntil > Date.now()) {
+            traza({ capa: "capa2", ok: false, ms: 0, omitida: true, error: "bloqueo detectado; se corta la capa" })
+            break
+          }
+        }
+      }
+      registrarFalloCapa("capa2")
+    }
+    // Capa 3: cookies + PO token.
+    if (forceFail) {
+      traza({ capa: "capa3", ok: false, ms: 0, error: "forzado a fallar" })
+    } else if (saltada("capa3")) {
+      traza({ capa: "capa3", ok: false, ms: 0, omitida: true, error: `omitida por bloqueo hasta ${new Date(ytDlpBlockedUntil || estadoCapa?.capa3?.skipUntil || 0).toISOString()}` })
+    } else {
+      const fmt = esAudio ? selectorAudio : selectorVideo
+      const inicio = Date.now()
       try {
-        const listado = fs.readdirSync(YT_TMP_DIR).map((n) => {
-          try { return `${n} (${Math.round(fs.statSync(path.join(YT_TMP_DIR, n)).size / 1024)} KB)` } catch { return n }
-        }).join(", ")
-        console.log(`[PLAY2] archivos en yt-tmp: ${listado}`)
-      } catch {}
-      console.log(`[PLAY2] archivo final: ${fin.archivo}, existe ${fs.existsSync(fin.archivo) ? "sí" : "no"}, ${Math.round(fin.tamano / 1024 / 1024)} MB`)
-      // Limpiar solo restos .part/.ytdl, NO el archivo final recien descargado.
-      limpiarYtTmp(null)
-      return { ...fin, titulo: r.titulo || "" }
-    } catch (e) {
-      ultimoError = e
-      limpiarYtTmp(prefijo)
+        const r = await ejecutarYtDlpCapa({ binary, url, destino, prefijo, formato: fmt, cliente: null, useCookies: true, usePot: true, timeoutMs: 60000, tipo })
+        registrarExitoCapa("capa3")
+        traza({ capa: "capa3", intento: "cookies + PO token", ok: true, ms: Date.now() - inicio })
+        console.log(`[CAPAS] capa3 OK (cookies/pot)`)
+        return r
+      } catch (e) {
+        ultimoError = e
+        const msg = String(e?.stderr || e?.message || e)
+        traza({ capa: "capa3", intento: "cookies + PO token", ok: false, ms: Date.now() - inicio, error: msg.slice(0, 500) })
+        console.log(`[CAPAS] capa3 fallo: ${msg.slice(0, 120)}`)
+        registrarFalloCapa("capa3")
+      }
     }
+    // Capa 4: APIs externas.
+    if (saltada("capa4")) {
+      traza({ capa: "capa4", ok: false, ms: 0, omitida: true, error: "omitida por fallos repetidos" })
+    } else {
+      const inicio = Date.now()
+      try {
+        const r = await descargarViaApiExterna(videoId, tipo, prefijo, maxH)
+        registrarExitoCapa("capa4")
+        traza({ capa: "capa4", intento: r?.proveedor || "api externa", ok: true, ms: Date.now() - inicio, status: r?.httpStatus || 0 })
+        console.log(`[CAPAS] capa4 OK`)
+        return r
+      } catch (e) {
+        ultimoError = e
+        const msg = String(e?.message || e)
+        traza({ capa: "capa4", intento: "proveedores", ok: false, ms: Date.now() - inicio, status: e?.status || 0, error: msg.slice(0, 1200) })
+        console.log(`[CAPAS] capa4 fallo: ${msg.slice(0, 120)}`)
+        registrarFalloCapa("capa4")
+      }
+    }
+    throw ultimoError || new Error("no se pudo descargar")
   }
-  // Reintentos sin --no-check-formats, probando ambos clientes.
-  for (const cliente of ["tv_embedded", null]) {
+
+  try {
+    return await intentarCadena()
+  } catch (e) {
+    if (opciones?.sinReintento) throw e
+    console.log("[CAPAS] reintento completo en 5s")
+    await sleepMs(5000)
+    return await intentarCadena()
+  }
+}
+
+// Prueba cada proveedor de la capa 4 por separado, sin cortar en el primero que anda.
+// Devuelve status HTTP, tiempo y error exacto de cada uno.
+export async function probarProveedoresCapa4(videoId, tipo = "video") {
+  if (!videoId) return []
+  fs.mkdirSync(YT_TMP_DIR, { recursive: true })
+  const prefijo = `juvia_prov_${Date.now().toString(36)}_`
+  const resultados = []
+  const correr = async (nombre, fn) => {
+    const inicio = Date.now()
     try {
-      const r = await intentoLocal(binary, url, destino, { ...extras, cliente, noCheckFormats: false })
-      const fin = resolverArchivoLocal(r.ruta, prefijo)
-      limpiarYtTmp(null)
-      return { ...fin, titulo: r.titulo || "" }
+      const r = await fn()
+      const ms = Date.now() - inicio
+      let bytes = 0
+      try { if (r?.archivo && fs.existsSync(r.archivo)) bytes = fs.statSync(r.archivo).size } catch {}
+      resultados.push({ proveedor: nombre, ok: true, status: Number(r?.httpStatus) || 200, ms, bytes, error: "" })
+      if (r?.archivo) removeFile(r.archivo)
     } catch (e) {
-      ultimoError = e
-      limpiarYtTmp(prefijo)
+      marcarCooldownProveedor(nombre, e?.status)
+      resultados.push({
+        proveedor: nombre,
+        ok: false,
+        status: Number(e?.status) || 0,
+        ms: Date.now() - inicio,
+        bytes: 0,
+        error: String(e?.message || e).slice(0, 400)
+      })
     }
   }
-  throw ultimoError || new Error("no se pudo descargar el video en el servidor")
+  for (const base of TIOO_BACKENDS) {
+    const nombre = nombreTioo(base)
+    await correr(nombre, () => descargarViaTioo(videoId, tipo, prefijo, base))
+  }
+  await correr("gifted", () => descargarViaGifted(videoId, tipo, prefijo))
+  try {
+    for (const n of fs.readdirSync(YT_TMP_DIR)) {
+      if (n.startsWith(prefijo)) removeFile(path.join(YT_TMP_DIR, n))
+    }
+  } catch {}
+  return resultados
+}
+
+// Diagnóstico completo: corre la cadena real (descargarConCapas) con traza por capa
+// y además prueba todos los proveedores de la capa 4 por separado.
+export async function diagnosticarCadena(consulta, tipo = "video") {
+  const inicio = Date.now()
+  const esAudio = tipo === "audio"
+  const videoId = extractVideoId(String(consulta || "")) || (await resolveVideo(consulta)) || ""
+  const traza = []
+  let resultado = null
+  let errorFinal = ""
+  try {
+    const inicioCadena = Date.now()
+    const r = await descargarConCapas(videoId ? `https://www.youtube.com/watch?v=${videoId}` : consulta, esAudio ? "audio" : "video", {
+      trace: traza,
+      ignorarBloqueo: true,
+      sinReintento: true,
+      videoId
+    })
+    let bytes = 0
+    try { bytes = fs.statSync(r.archivo).size } catch {}
+    resultado = { ok: true, proveedor: r.proveedor || "", titulo: r.titulo || "", bytes, ms: Date.now() - inicioCadena, archivo: r.archivo }
+    if (r.archivo) removeFile(r.archivo)
+  } catch (e) {
+    errorFinal = String(e?.message || e).slice(0, 1200)
+  }
+  const proveedores = videoId ? await probarProveedoresCapa4(videoId, esAudio ? "audio" : "video") : []
+  return {
+    videoId,
+    tipo: esAudio ? "audio" : "video",
+    bloqueoYtDlpHasta: ytDlpBlockedUntil,
+    estadoCapa: JSON.parse(JSON.stringify(estadoCapa || {})),
+    traza,
+    resultado,
+    errorFinal,
+    proveedores,
+    msTotal: Date.now() - inicio
+  }
 }
 
 function extensionFromType(type, kind) {
@@ -2733,96 +3311,11 @@ export async function obtenerInfoYoutube(consulta, opciones = {}) {
 export async function descargarYoutubeLocal(consulta, tipo = "video", opciones = {}) {
   const texto = String(consulta || "").trim()
   if (!texto) throw new Error("no encontré ese video en YouTube")
-  const videoId = extractVideoId(texto) || opciones?.videoId || (await resolveVideo(texto))
+  const videoId = extractVideoId(texto) || (await resolveVideo(texto))
   if (!videoId) throw new Error("no encontré ese video en YouTube")
-  const binary = await ensureYtDlp()
-  if (!binary) throw new Error("yt-dlp no esta disponible en el servidor")
   const esAudio = tipo === "audio"
-  fs.mkdirSync(YT_TMP_DIR, { recursive: true })
-  limpiarViejosYtTmp()
-  const prefijo = `juvia_rapido_${tipo}_${Date.now().toString(36)}`
-  const salida = path.join(YT_TMP_DIR, `${prefijo}.%(ext)s`)
-  const alturaMax = Math.max(144, Number(opciones?.maxHeight || opciones?.alturaMaxima) || 720)
-  const selectorVideo = String(opciones?.formato || "").trim() ||
-    `bv*[height<=${alturaMax}][vcodec^=avc1][ext=mp4]+ba[ext=m4a]/bv*[height<=${alturaMax}][vcodec^=avc1]+ba[ext=m4a]/bv*[height<=${alturaMax}][vcodec^=avc1]+ba/bv*[height<=${alturaMax}]+ba/b[height<=${alturaMax}]/b`
-  // Audio: la mejor pista que tenga el video (sin tope de bitrate).
-  const formatos = esAudio ? ["ba/b", "bestaudio/best"] : [selectorVideo, selectorVideo]
-  const cookiesPath = path.join(root, "cookies.txt")
-  const ffmpeg = await ensureFfmpeg()
-  const timeoutMs = Number(opciones?.timeoutMs) > 0 ? Number(opciones.timeoutMs) : esAudio ? 180000 : 600000
-  const intentar = async (formato, cliente) => {
-    const args = [
-      "-f", formato,
-      "--no-playlist", "--no-progress", "--no-warnings", "--geo-bypass", "--no-mtime",
-      "--retries", "1", "--fragment-retries", "1", "--socket-timeout", "10", "--no-check-formats",
-      "--no-simulate",
-      "--print", "after_move:filepath",
-      "--print", "after_move:title",
-      "--print", "after_move:%(duration)s"
-    ]
-    if (!esAudio) args.push("--merge-output-format", "mp4")
-    const base = path.basename(String(process.execPath || "")).toLowerCase()
-    if (base.includes("node")) args.push("--js-runtimes", `node:${process.execPath}`)
-    if (cliente) args.push("--extractor-args", `youtube:player_client=${cliente}`)
-    if (fs.existsSync(cookiesPath)) args.push("--cookies", cookiesPath)
-    if (ffmpeg && ffmpeg !== "ffmpeg") args.push("--ffmpeg-location", ffmpeg)
-    args.push("-o", salida, `https://www.youtube.com/watch?v=${videoId}`)
-    if (opciones?.noCheckFormats === false) {
-      const idx = args.indexOf("--no-check-formats")
-      if (idx !== -1) args.splice(idx, 1)
-    }
-    const lineaComando = [`"${binary}"`, ...args.map((a) => `"${String(a).replace(/"/g, '\\"')}"`)].join(" ")
-    const { stdout, stderr } = await execAsync(lineaComando, { timeout: timeoutMs, maxBuffer: 1024 * 1024 * 16 })
-    if (stderr) console.log(`[PLAY] yt-dlp stderr: ${String(stderr).slice(-2000)}`)
-    const lineas = String(stdout || "").split(/\r?\n/).map((l) => l.trim()).filter(Boolean)
-    let archivo = lineas.find((l) => fs.existsSync(l)) || null
-    const resto = lineas.filter((l) => l !== archivo)
-    const duracion = Number(resto.find((l) => /^\d+(\.\d+)?$/.test(l)) || 0) || 0
-    const titulo = resto.find((l) => !/^\d+(\.\d+)?$/.test(l)) || ""
-    if (!archivo) {
-      const candidatos = fs
-        .readdirSync(YT_TMP_DIR)
-        .filter((n) => n.startsWith(prefijo) && !n.endsWith(".part") && !n.endsWith(".ytdl"))
-        .map((n) => path.join(YT_TMP_DIR, n))
-        .sort((a, b) => fs.statSync(b).mtimeMs - fs.statSync(a).mtimeMs)
-      archivo = candidatos[0] || null
-    }
-    if (!archivo || !fs.existsSync(archivo)) throw new Error("yt-dlp no dejo el archivo en disco")
-    return { archivo, titulo, duracion }
-  }
-  let ultimoError = null
-  const intentos = esAudio
-    ? [[formatos[0], null]]
-    : [[formatos[0], "tv_embedded"], [formatos[0], null]]
-  for (const [formato, cliente] of intentos) {
-    try {
-      const r = await intentar(formato, cliente)
-      log(`descarga rapida OK (${tipo}, cliente ${cliente || "automatico"})`)
-      return { archivo: r.archivo, titulo: r.titulo, duracion: r.duracion, tipo: esAudio ? "audio" : "video", videoId }
-    } catch (e) {
-      ultimoError = e
-      limpiarYtTmp(prefijo)
-    }
-  }
-  // Reintentos sin --no-check-formats, probando ambos clientes (video).
-  opciones.noCheckFormats = false
-  const clientesReintento = esAudio ? [null] : ["tv_embedded", null]
-  for (const cliente of clientesReintento) {
-    try {
-      const r = await intentar(formatos[0], cliente)
-      log(`descarga rapida OK (${tipo}, reintento sin check-formats, cliente ${cliente || "automatico"})`)
-      return { archivo: r.archivo, titulo: r.titulo, duracion: r.duracion, tipo: esAudio ? "audio" : "video", videoId }
-    } catch (e) {
-      ultimoError = e
-      limpiarYtTmp(prefijo)
-      console.log(`[PLAY] yt-dlp fallo (${tipo}, cliente ${cliente || "automatico"}, sin check-formats): ${String(e?.stderr || e?.message || e).slice(-1000)}`)
-    }
-  }
-  const detalle = String(ultimoError?.stderr || ultimoError?.message || ultimoError)
-    .split(/\r?\n/)
-    .filter((l) => /error/i.test(l))
-    .slice(-1)[0] || String(ultimoError?.message || ultimoError)
-  throw new Error(`YouTube bloqueó la descarga (${String(detalle).slice(0, 140)})`)
+  const r = await descargarConCapas(consulta, esAudio ? "audio" : "video", { ...opciones, videoId })
+  return { archivo: r.archivo, titulo: r.titulo || "", tipo: esAudio ? "audio" : "video", videoId }
 }
 
 export {

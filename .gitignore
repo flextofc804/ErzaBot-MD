@@ -57,3 +57,4 @@ github-token.txt
 yt-tmp/
 yt-cache/
 yt-queue/
+yt-block-state.json
