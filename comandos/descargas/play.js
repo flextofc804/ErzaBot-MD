@@ -1,11 +1,36 @@
 import fs from "fs"
 import path from "path"
 import { panel } from "../../lib/handler.js"
-import { captionFicha, removeFile } from "../../lib/legacy-bridge.js"
+import { fmtMinutos, fmtVisitas, removeFile } from "../../lib/legacy-bridge.js"
 import { enviarPortadaCompuesta } from "../../lib/portada-play.js"
 import { seguirHasta } from "../../lib/tarea-larga.js"
 
 const LIMITE_MEDIA = 20 * 1024 * 1024
+
+function mensajeDescarga(meta) {
+  try {
+    const d = meta || {}
+    const id =
+      String(d.videoId || "").trim() ||
+      (String(d.link || d.url || "").match(/(?:v=|youtu\.be\/|shorts\/|embed\/|live\/)([A-Za-z0-9_-]{11})/) || [])[1] ||
+      ""
+    const lineas = []
+    const agregar = (emoji, etiqueta, valor) => {
+      const texto = String(valor ?? "").replace(/\s+/g, " ").trim()
+      if (!texto || /^(undefined|null|NaN|0)$/i.test(texto)) return
+      lineas.push(`*꒰ ${emoji} ꒱ ${etiqueta}:* ${texto}`)
+    }
+    agregar("💧", "𝐓𝐢𝐭𝐮𝐥𝐨", d.titulo || d.title)
+    agregar("🦢", "𝐂𝐚𝐧𝐚𝐥", d.canal || d.channel || d.creador || d.author)
+    if (d.duracion || d.duration) agregar("⏳", "𝐃𝐮𝐫𝐚𝐜𝐢𝐨𝐧", fmtMinutos(d.duracion || d.duration))
+    if (d.visitas || d.views) agregar("🌊", "𝐕𝐢𝐬𝐢𝐭𝐚𝐬", fmtVisitas(d.visitas || d.views))
+    agregar("🔗", "𝐋𝐢𝐧𝐤", id ? `https://www.youtube.com/watch?v=${id}` : (d.link || d.url))
+    if (!lineas.length) return ""
+    return [`🫧 *𝐌𝐏𝟑 𝐃𝐨𝐰𝐧𝐥𝐨𝐚𝐝* 🫧`, "", ...lineas, "", "*— ⋆｡°✩ 𝐉𝐮𝐯𝐢𝐚𝐁𝐨𝐭-𝐌𝐃 💙*"].join("\n")
+  } catch {
+    return ""
+  }
+}
 
 function explicarError(mensaje) {
   const texto = String(mensaje || "")
@@ -40,23 +65,6 @@ async function dejarAudio(archivo) {
   return await dejarSoloAudio(archivo).catch(() => archivo)
 }
 
-async function completarMeta(meta) {
-  if (!meta || !meta.videoId) return meta
-  if (meta.canal && meta.visitas && meta.duracion) return meta
-  try {
-    const { metaVistaYoutube } = await import("../../youtube.js")
-    const extra = await metaVistaYoutube(meta.videoId)
-    if (extra) {
-      meta.titulo = meta.titulo && !/^https?:\/\//i.test(meta.titulo) ? meta.titulo : (extra.titulo || meta.titulo || "")
-      meta.canal = meta.canal || extra.canal || ""
-      meta.visitas = meta.visitas || extra.visitas || ""
-      meta.duracion = meta.duracion || extra.duracion || 0
-      meta.miniatura = meta.miniatura || extra.miniatura || ""
-    }
-  } catch (e) {}
-  return meta
-}
-
 async function porZetaCore(consulta) {
   const { xcasperMeta } = await import("../../lib/xcasper.js")
   let ultimo = null
@@ -72,13 +80,6 @@ async function porZetaCore(consulta) {
   if (!videoId) {
     const m = String(consulta).match(/(?:v=|youtu\.be\/|shorts\/|embed\/|live\/)([A-Za-z0-9_-]{11})/)
     if (m) videoId = m[1]
-  }
-  if (videoId && !metaXc?.titulo) {
-    try {
-      const { metaVistaYoutube } = await import("../../youtube.js")
-      const extra = await metaVistaYoutube(videoId)
-      if (extra) metaXc = { ...(metaXc || {}), ...extra }
-    } catch (e) {}
   }
 
   // Plan principal: yt-dlp local.
@@ -163,9 +164,8 @@ async function bajarYEnviar(sock, m, consulta) {
         visitas: ""
       }
     }
-    if (metaPrev) await completarMeta(metaPrev)
     if (metaPrev) {
-      const fichaPrev = captionFicha(metaPrev, "audio")
+      const fichaPrev = mensajeDescarga(metaPrev)
       portadaEnviada = await enviarPortadaCompuesta(sock, m.chat, m.mensaje, metaPrev, "audio", fichaPrev)
       if (!portadaEnviada && fichaPrev) {
         try { await m.reply(fichaPrev); portadaEnviada = true } catch (e) { console.log(`[PLAY] m.reply fallo: ${String(e?.message || e).slice(0, 120)}`) }
@@ -227,7 +227,7 @@ async function bajarYEnviar(sock, m, consulta) {
     }
 
     if (!portadaEnviada) {
-      const ficha = captionFicha(meta, "audio")
+      const ficha = mensajeDescarga(meta)
       if (meta.videoId || meta.miniatura) {
         portadaEnviada = await enviarPortadaCompuesta(sock, m.chat, m.mensaje, meta, "audio", ficha)
       }

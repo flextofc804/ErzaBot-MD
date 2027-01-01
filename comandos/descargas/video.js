@@ -5,7 +5,7 @@ import { promisify } from "util"
 import ffmpegPath from "ffmpeg-static"
 import { panel } from "../../lib/handler.js"
 import { verificarVideo } from "../../lib/media-valida.js"
-import { captionFicha, searchHistory } from "../../lib/legacy-bridge.js"
+import { fmtMinutos, fmtVisitas, searchHistory } from "../../lib/legacy-bridge.js"
 import { enviarPortadaCompuesta } from "../../lib/portada-play.js"
 import { seguirHasta } from "../../lib/tarea-larga.js"
 
@@ -718,7 +718,28 @@ async function bajarYEnviar(sock, m, consulta) {
   let portadaEnviada = null
   let ultimaMeta = null
   function fichaVideo(meta) {
-    return captionFicha(meta, "video")
+    try {
+      const d = meta || {}
+      const id =
+        String(d.videoId || "").trim() ||
+        (String(d.link || d.url || "").match(/(?:v=|youtu\.be\/|shorts\/|embed\/|live\/)([A-Za-z0-9_-]{11})/) || [])[1] ||
+        ""
+      const lineas = []
+      const agregar = (emoji, etiqueta, valor) => {
+        const texto = String(valor ?? "").replace(/\s+/g, " ").trim()
+        if (!texto || /^(undefined|null|NaN|0)$/i.test(texto)) return
+        lineas.push(`*꒰ ${emoji} ꒱ ${etiqueta}:* ${texto}`)
+      }
+      agregar("💧", "𝐓𝐢𝐭𝐮𝐥𝐨", d.titulo || d.title)
+      agregar("🦢", "𝐂𝐚𝐧𝐚𝐥", d.canal || d.channel || d.creador || d.author)
+      if (d.duracion || d.duration) agregar("⏳", "𝐃𝐮𝐫𝐚𝐜𝐢𝐨𝐧", fmtMinutos(d.duracion || d.duration))
+      if (d.visitas || d.views) agregar("🌊", "𝐕𝐢𝐬𝐢𝐭𝐚𝐬", fmtVisitas(d.visitas || d.views))
+      agregar("🔗", "𝐋𝐢𝐧𝐤", id ? `https://www.youtube.com/watch?v=${id}` : (d.link || d.url))
+      if (!lineas.length) return ""
+      return [`🫧 *𝐌𝐏𝟒 𝐃𝐨𝐰𝐧𝐥𝐨𝐚𝐝* 🫧`, "", ...lineas, "", "*— ⋆｡°✩ 𝐉𝐮𝐯𝐢𝐚𝐁𝐨𝐭-𝐌𝐃 💙*"].join("\n")
+    } catch {
+      return ""
+    }
   }
   const seg = (ms) => Math.round(ms / 1000)
   const tInicio = Date.now()
