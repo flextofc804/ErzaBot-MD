@@ -12,7 +12,7 @@ session/
 plugins/gacha/tiradas.json
 
 # dueños autorizados del menú secreto (se genera en el host)
-plugins/secreto/erzabot-owners.json
+plugins/secreto/juviabot-owners.json
 
 # backups automaticos de la db (generados en el host)
 backups/
@@ -20,19 +20,39 @@ backups/
 # imágenes de menú subidas por cada bot (se generan en el host)
 /assets/menus/
 
+# imágenes de menú dibujadas con Canvas (caché que se genera sola)
+/assets/menu-auto/
+
 # CREDENCIALES: nunca subir sesiones de WhatsApp ni claves de API
 .env
 .env.local
 access_token.txt
 /subbots/
 /sessions/
+/Sessions/
+/panel-data/
+sessions/
+panel-access.json
+panel-accounts.json
+panel-main.json
+panel-web.json
+panel-api.json
+github-token.txt
 /zeta-core.txt
+/nexury.txt
 /database.json.tmp
 /database.json.corrupto-*
 /tmp_*
+/tmp/
 
 # fotos/videos de "una sola vez" descargados (se borran solos a los 30 min)
 /temp_viewonce/
 /reels-procesados.json
 /reels-procesados.json.tmp
 /reels-procesados.json.lock
+
+# contador de visitas de la página (se genera solo)
+/visitas.json
+/visitas.json.tmp
+yt-tmp/
+yt-block-state.json

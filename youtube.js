@@ -1,4 +1,5 @@
 import fs from "fs"
+import { pedirJson, descargarArchivo, abrirRespuesta } from "./lib/zeta-download.js"
 import os from "os"
 import path from "path"
 import https from "https"
@@ -20,8 +21,105 @@ const YT_UA =
 const MOBILE_UA =
   "Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36"
 
+let ytDlpBlockedUntil = 0
 
-let ytBlockUntil = 0
+const YT_BLOCK_STATE_FILE = path.join(root, "yt-block-state.json")
+
+// Contadores de fallo por capa: si una capa falla 5 veces seguidas,
+// se saltea por 1 hora para no perder tiempo.
+const estadoCapa = {}
+function capaSaltada(nombre) {
+  if (nombre === "capa1" || nombre === "capa2" || nombre === "capa3") {
+    if (ytDlpBlockedUntil && ytDlpBlockedUntil > Date.now()) return true
+  }
+  const e = estadoCapa[nombre]
+  return !!(e && e.skipUntil && e.skipUntil > Date.now())
+}
+function guardarEstadoBloqueo() {
+  try {
+    fs.writeFileSync(YT_BLOCK_STATE_FILE, JSON.stringify({ ytDlpBlockedUntil, estadoCapa }, null, 2))
+  } catch (e) {}
+}
+function cargarEstadoBloqueo() {
+  try {
+    if (!fs.existsSync(YT_BLOCK_STATE_FILE)) return
+    const data = JSON.parse(fs.readFileSync(YT_BLOCK_STATE_FILE, "utf8"))
+    if (data?.ytDlpBlockedUntil) ytDlpBlockedUntil = Number(data.ytDlpBlockedUntil) || 0
+    if (data?.estadoCapa && typeof data.estadoCapa === "object") {
+      for (const k of Object.keys(data.estadoCapa)) estadoCapa[k] = data.estadoCapa[k]
+    }
+  } catch (e) {}
+}
+function marcarYtDlpBloqueado() {
+  const until = Date.now() + 6 * 60 * 60 * 1000
+  ytDlpBlockedUntil = until
+  for (const c of ["capa1", "capa2", "capa3"]) {
+    estadoCapa[c] = { fallos: 0, skipUntil: until }
+  }
+  guardarEstadoBloqueo()
+  console.log(`[CAPAS] yt-dlp bloqueado por IP: capas 1-3 muertas hasta ${new Date(until).toISOString()}`)
+}
+function registrarFalloCapa(nombre) {
+  const e = estadoCapa[nombre] || { fallos: 0, skipUntil: 0 }
+  e.fallos = (e.fallos || 0) + 1
+  if (e.fallos >= 5) {
+    e.skipUntil = Date.now() + 60 * 60 * 1000
+    e.fallos = 0
+    console.log(`[CAPAS] capa ${nombre} saltada por 1 hora tras 5 fallos seguidos`)
+  }
+  estadoCapa[nombre] = e
+  guardarEstadoBloqueo()
+}
+function registrarExitoCapa(nombre) {
+  if (estadoCapa[nombre]) estadoCapa[nombre].fallos = 0
+  guardarEstadoBloqueo()
+}
+
+cargarEstadoBloqueo()
+
+// Actualizacion automatica de yt-dlp una vez por dia, sin reiniciar el bot.
+let ultimaActualizacionYtDlp = 0
+async function actualizarYtDlpDiario() {
+  const ahora = Date.now()
+  if (ahora - ultimaActualizacionYtDlp < 24 * 60 * 60 * 1000) return
+  ultimaActualizacionYtDlp = ahora
+  const binary = await ensureYtDlp()
+  if (!binary) return
+  try {
+    await execAsync(`"${binary}" -U`, { timeout: 120000, maxBuffer: 1024 * 1024 * 4 })
+    console.log("[YT] yt-dlp actualizado (self-update)")
+  } catch (e) {
+    try {
+      await execAsync("pip install -U yt-dlp", { timeout: 300000, maxBuffer: 1024 * 1024 * 8 })
+      console.log("[YT] yt-dlp actualizado (pip)")
+    } catch (e2) {}
+  }
+}
+setInterval(() => { actualizarYtDlpDiario().catch(() => {}) }, 60 * 60 * 1000)
+setTimeout(() => { actualizarYtDlpDiario().catch(() => {}) }, 5 * 60 * 1000)
+// Levantar el servidor PO token automaticamente si el build esta disponible.
+setTimeout(() => { setupPotProvider().catch(() => {}) }, 3000)
+
+const NEXURY_API_BASE = "https://api.nexurywa.xyz"
+function nexuryKey() {
+  return process.env.NEXURY_API_KEY || process.env.NEXURY_KEY || ""
+}
+async function nexuryGet(endpoint) {
+  const key = nexuryKey()
+  if (!key) throw new Error("Falta NEXURY_API_KEY")
+  const res = await fetch(`${NEXURY_API_BASE}${endpoint}`, { headers: { "X-API-Key": key } })
+  if (!res.ok) throw new Error(`NEXURY HTTP ${res.status}`)
+  const json = await res.json()
+  if (!json?.status) throw new Error(json?.message || "NEXURY devolvio error")
+  return json.data
+}
+function nexuryDuracionSegundos(texto) {
+  const partes = String(texto || "").trim().split(":").map((n) => Number(n))
+  if (partes.some((n) => Number.isNaN(n)) || !partes.length) return 0
+  if (partes.length === 3) return partes[0] * 3600 + partes[1] * 60 + partes[2]
+  if (partes.length === 2) return partes[0] * 60 + partes[1]
+  return partes[0] || 0
+}
 
 function customApiInfo() {
   try {
@@ -183,7 +281,7 @@ function ensureFfmpeg() {
       const mod = await import("ffmpeg-static")
       const candidate = mod.default || mod
       if (candidate && fs.existsSync(candidate)) {
-        await execAsync(`"${candidate}" -version`, { timeout: 30000 })
+        await execAsync(`"${candidate}" -version`, { timeout: 60000 })
         addToPath(path.dirname(candidate))
         log("ffmpeg OK (ffmpeg-static)")
         return candidate
@@ -263,14 +361,14 @@ function request(url, { method = "GET", headers = {}, body = null, redirects = 0
           ...headers,
           ...(payload ? { "Content-Length": Buffer.byteLength(payload) } : {})
         },
-        timeout: 30000
+        timeout: 60000
       },
       (res) => {
         const status = res.statusCode || 0
-        if (status >= 300 && status < 400 && response.headers.location) {
-          response.resume()
+        if (status >= 300 && status < 400 && res.headers.location) {
+          res.resume()
           resolve(
-            request(new URL(response.headers.location, url).toString(), { method, headers, body, redirects: redirects + 1 })
+            request(new URL(res.headers.location, url).toString(), { method, headers, body, redirects: redirects + 1 })
           )
           return
         }
@@ -493,7 +591,7 @@ async function fetchPlayerData(videoId) {
 
   const { apiKey, visitorData } = await getClientConfig()
   const attempts = []
-  
+
   for (const client of PLAYER_CLIENTS) {
     try {
       const json = await playerFromInnerTube(videoId, apiKey, client, visitorData)
@@ -644,7 +742,7 @@ async function mergeWithAudio(videoPath, audioPath, outputPath) {
   return outputPath
 }
 
-async function scraperDownload(videoId, kind, prefix) {
+export async function scraperDownload(videoId, kind, prefix) {
   const player = await fetchPlayerData(videoId)
   const formats = pickFormats(player, kind)
   if (formats.length === 0) throw new Error("scraping sin formato utilizable")
@@ -711,7 +809,9 @@ async function scraperDownload(videoId, kind, prefix) {
 }
 
 function formatFor(kind) {
-  return kind === "audio" ? '-f "ba[ext=m4a]/ba/b"' : '-f "18/b[height<=480][ext=mp4]/b"'
+  return kind === "audio"
+    ? '-f "ba[ext=m4a]/ba/b"'
+    : '-f "bv*[height<=480][vcodec^=avc1]+ba[ext=m4a]/b[height<=480][ext=mp4]/b[height<=480]/b"'
 }
 
 function cookiesFlag() {
@@ -752,10 +852,28 @@ async function setupPotProvider() {
         return true
       }
 
-      const buildMain = path.join(root, "pot_provider", "build", "main.js")
+      const serverDir = path.join(root, "pot_provider", "server")
+      let buildMain = path.join(root, "pot_provider", "build", "main.js")
+      if (!fs.existsSync(buildMain)) buildMain = path.join(serverDir, "build", "main.js")
+      let potCwd = path.join(root, "pot_provider")
+      if (fs.existsSync(buildMain) && buildMain.includes(path.join("pot_provider", "server"))) potCwd = serverDir
       if (!fs.existsSync(buildMain)) {
-        log("pot_provider/build no encontrado; capa PO Token omitida")
-        return false
+        const srcMain = path.join(serverDir, "src", "main.ts")
+        if (!fs.existsSync(srcMain)) {
+          log("pot_provider server no encontrado en el repo; capa PO Token omitida")
+          return false
+        }
+        log("compilando servidor PO Token (primera vez)...")
+        if (!fs.existsSync(path.join(serverDir, "node_modules", "express"))) {
+          await execAsync("npm install --include=dev --no-audit --no-fund", { cwd: serverDir, timeout: 900000, maxBuffer: 1024 * 1024 * 8 })
+        }
+        await execAsync("npx tsc", { cwd: serverDir, timeout: 600000, maxBuffer: 1024 * 1024 * 8 })
+        buildMain = path.join(serverDir, "build", "main.js")
+        potCwd = serverDir
+        if (!fs.existsSync(buildMain)) {
+          log("no se pudo compilar el servidor PO Token; capa omitida")
+          return false
+        }
       }
 
       const pluginsDir = ytDlpPluginsDir()
@@ -769,14 +887,13 @@ async function setupPotProvider() {
         )
       }
 
-      const potDir = path.join(root, "pot_provider")
-      if (!fs.existsSync(path.join(potDir, "node_modules", "express"))) {
+      if (!fs.existsSync(path.join(potCwd, "node_modules", "express"))) {
         log("instalando dependencias del servidor PO Token (solo la primera vez)...")
-        await execAsync("npm install --no-save --no-audit --no-fund", { cwd: potDir, timeout: 600000, maxBuffer: 1024 * 1024 * 8 })
+        await execAsync("npm install --include=dev --no-audit --no-fund", { cwd: potCwd, timeout: 600000, maxBuffer: 1024 * 1024 * 8 })
       }
 
       const child = spawn(process.execPath, [buildMain, "--port", String(POT_PORT)], {
-        cwd: potDir,
+        cwd: potCwd,
         detached: true,
         stdio: "ignore"
       })
@@ -803,9 +920,12 @@ let jsRuntimeFlagPromise = null
 function jsRuntimeFlag(binary) {
   if (!jsRuntimeFlagPromise) {
     jsRuntimeFlagPromise = (async () => {
+
+      const base = path.basename(String(process.execPath || "")).toLowerCase()
+      if (!base.includes("node")) return ""
       const flag = `--js-runtimes "node:${process.execPath}"`
       try {
-        await execAsync(`"${binary}" ${flag} --version`, { timeout: 30000 })
+        await execAsync(`"${binary}" ${flag} --version`, { timeout: 60000 })
         return flag
       } catch {
         return ""
@@ -815,19 +935,28 @@ function jsRuntimeFlag(binary) {
   return jsRuntimeFlagPromise
 }
 
-async function ytDlpAttempt(binary, kind, videoId, filePrefix, output, cookies, ffmpegFlag, client) {
+async function ytDlpAttempt(binary, kind, videoId, filePrefix, output, cookies, ffmpegFlag, client, timeoutMs = 120000) {
   const parts = [`"${binary}"`, formatFor(kind)]
+  if (kind !== "audio") parts.push("--merge-output-format mp4")
   const jsFlag = await jsRuntimeFlag(binary)
   if (jsFlag) parts.push(jsFlag)
   if (client) parts.push(`--extractor-args "youtube:player_client=${client}"`)
   if (cookies) parts.push(cookies)
   if (ffmpegFlag) parts.push(ffmpegFlag)
-  parts.push("--no-playlist --no-progress --no-warnings --geo-bypass --no-mtime --retries 2 --fragment-retries 2 --socket-timeout 20 --concurrent-fragments 4")
+  parts.push("--no-playlist --no-progress --no-warnings --geo-bypass --no-mtime --retries 2 --fragment-retries 2 --socket-timeout 15 --concurrent-fragments 4")
   parts.push(`-o "${output}" "https://www.youtube.com/watch?v=${videoId}"`)
-  await execAsync(parts.join(" "), { timeout: 300000, maxBuffer: 1024 * 1024 * 16 })
+  try {
+    await execAsync(parts.join(" "), { timeout: timeoutMs, maxBuffer: 1024 * 1024 * 16 })
+  } catch (e) {
+
+    const hay = fs.existsSync(root)
+      ? fs.readdirSync(root).some((name) => name.startsWith(`${filePrefix}.`) && !name.endsWith(".part") && !name.endsWith(".ytdl"))
+      : false
+    if (!hay) throw e
+  }
   const nameMatch = fs
     .readdirSync(root)
-    .filter((name) => name.startsWith(`${filePrefix}.`))
+    .filter((name) => name.startsWith(`${filePrefix}.`) && !name.endsWith(".part") && !name.endsWith(".ytdl"))
     .sort((a, b) => fs.statSync(path.join(root, b)).mtimeMs - fs.statSync(path.join(root, a)).mtimeMs)
   if (nameMatch.length > 0) return path.join(root, nameMatch[0])
   return null
@@ -840,27 +969,20 @@ async function ytDlpDownload(videoId, kind, prefix) {
   const cookies = cookiesFlag()
   const ffmpeg = await ensureFfmpeg()
   const ffmpegFlag = ffmpeg && ffmpeg !== "ffmpeg" ? `--ffmpeg-location "${ffmpeg}"` : ""
-  const clients = ["android_vr", "ios", "tv"]
-  for (const client of clients) {
-    try {
-      const found = await ytDlpAttempt(binary, kind, videoId, prefix, output, cookies, ffmpegFlag, client)
-      if (found) return found
-    } catch {
-    }
-  }
 
-  const potReady = await setupPotProvider()
-  if (potReady) {
-    for (const client of ["web", "mweb"]) {
-      try {
-        const found = await ytDlpAttempt(binary, kind, videoId, prefix, output, cookies, ffmpegFlag, client)
-        if (found) {
-          log(`descarga OK con PO Token (cliente ${client})`)
-          return found
-        }
-      } catch {
+  const intentos = [
+    { client: null, timeoutMs: 90000 },
+    { client: "android_vr", timeoutMs: 45000 },
+    { client: "tv", timeoutMs: 45000 }
+  ]
+  for (const intento of intentos) {
+    try {
+      const found = await ytDlpAttempt(binary, kind, videoId, prefix, output, cookies, ffmpegFlag, intento.client, intento.timeoutMs)
+      if (found) {
+        log(`descarga OK con yt-dlp (cliente ${intento.client || "automatico"})`)
+        return found
       }
-    }
+    } catch (e) {}
   }
 
   throw new Error("yt-dlp no pudo descargar (YouTube pidió verificación)")
@@ -869,6 +991,722 @@ async function ytDlpDownload(videoId, kind, prefix) {
 function cleanPrefix(prefix) {
   for (const name of fs.readdirSync(root)) {
     if (name.startsWith(prefix)) removeFile(path.join(root, name))
+  }
+}
+
+const YT_TMP_DIR = path.join(root, "yt-tmp")
+const ALTURA_MAXIMA_LOCAL = 1080
+const TAMANO_MAXIMO_LOCAL = "1900M"
+const TIMEOUT_DESCARGA_LOCAL = 35 * 60 * 1000
+
+function limpiarYtTmp(prefijo) {
+  try {
+    if (!fs.existsSync(YT_TMP_DIR)) return
+    for (const nombre of fs.readdirSync(YT_TMP_DIR)) {
+      const esBasura = nombre.endsWith(".part") || nombre.endsWith(".ytdl")
+      if (prefijo ? nombre.startsWith(prefijo) || esBasura : esBasura) {
+        removeFile(path.join(YT_TMP_DIR, nombre))
+      }
+    }
+  } catch {}
+}
+
+let jsRuntimeLocalOk = null
+async function soportaJsRuntimeLocal(binary) {
+  if (jsRuntimeLocalOk !== null) return jsRuntimeLocalOk
+  try {
+    await execAsync(`"${binary}" --js-runtimes "node:${process.execPath}" --version`, { timeout: 60000 })
+    jsRuntimeLocalOk = true
+  } catch {
+    jsRuntimeLocalOk = false
+  }
+  return jsRuntimeLocalOk
+}
+
+function urlLocalDe(consulta, videoId) {
+  if (videoId) return `https://www.youtube.com/watch?v=${videoId}`
+  const texto = String(consulta || "").trim()
+  return /^https?:\/\//i.test(texto) ? texto : `ytsearch1:${texto}`
+}
+
+async function intentoLocal(binary, url, destino, extras) {
+  const altura = ALTURA_MAXIMA_LOCAL
+  const args = [
+    "-f", `bv*[height<=${altura}][vcodec^=avc1]+ba[ext=m4a]/bv*[height<=${altura}]+ba/b[height<=${altura}]/b`,
+    "--merge-output-format", "mp4",
+    "--max-filesize", TAMANO_MAXIMO_LOCAL,
+    "--no-playlist", "--no-warnings", "--geo-bypass", "--no-mtime", "--no-simulate", "--user-agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+    "--retries", "5", "--fragment-retries", "5", "--socket-timeout", "20",
+    "--concurrent-fragments", "4",
+    "--newline", "--progress",
+    "--print", "after_move:filepath",
+    "--print", "json",
+    "-o", destino,
+    url
+  ]
+  if (await soportaJsRuntimeLocal(binary)) args.splice(args.length - 1, 0, "--js-runtimes", `node:${process.execPath}`)
+  if (extras?.cliente) args.splice(args.length - 1, 0, "--extractor-args", `youtube:player_client=${extras.cliente}`)
+  if (extras?.cookies) args.splice(args.length - 1, 0, "--cookies", extras.cookies)
+  const ffmpeg = await ensureFfmpeg()
+  if (ffmpeg && ffmpeg !== "ffmpeg") args.splice(args.length - 1, 0, "--ffmpeg-location", ffmpeg)
+
+  return await new Promise((resolve, reject) => {
+    const child = spawn(binary, args, { cwd: root, stdio: ["ignore", "pipe", "pipe"] })
+    let restante = ""
+    let stderrTodo = ""
+    let titulo = null
+    let rutaImpresa = null
+    let excedeTamano = false
+    const timer = setTimeout(() => {
+      try { child.kill("SIGKILL") } catch {}
+    }, TIMEOUT_DESCARGA_LOCAL)
+    const tratarLinea = (linea) => {
+      const l = linea.trim()
+      if (!l) return
+      if (l.startsWith("{")) {
+        try {
+          const j = JSON.parse(l)
+          titulo = j?.title || titulo
+        } catch {}
+        return
+      }
+      if (l.includes("larger than max-filesize") || l.includes("File is larger than")) {
+        excedeTamano = true
+        return
+      }
+      if (/^\[download\]\s+[\d.]+%/.test(l)) {
+        const mPct = l.match(/^\[download\]\s+([\d.]+)%/)
+        if (mPct && extras?.onProgreso) {
+          try { extras.onProgreso(Number(mPct[1])) } catch {}
+        }
+        return
+      }
+      if (!l.startsWith("[")) {
+
+        rutaImpresa = l
+      }
+    }
+    child.stdout.on("data", (d) => {
+      restante += d.toString()
+      let idx
+      while ((idx = restante.indexOf("\n")) >= 0) {
+        const linea = restante.slice(0, idx)
+        restante = restante.slice(idx + 1)
+        tratarLinea(linea)
+      }
+    })
+    child.stderr.on("data", (d) => {
+      stderrTodo = (stderrTodo + d.toString()).slice(-4000)
+    })
+    child.on("error", (e) => {
+      clearTimeout(timer)
+      reject(e)
+    })
+    child.on("exit", (code) => {
+      clearTimeout(timer)
+      if (restante.trim()) tratarLinea(restante)
+      console.log(`[PLAY2] yt-dlp terminó con código ${code}, stderr: ${String(stderrTodo || "").slice(-500).replace(/\n/g, " | ")}`)
+      if (code === 0 && !excedeTamano) {
+        resolve({ ruta: rutaImpresa, titulo })
+        return
+      }
+      const cola = stderrTodo.split("\n").filter((l) => l.trim() && !l.startsWith("WARNING")).slice(-2).join(" ").trim()
+      if (excedeTamano) reject(new Error("el video pesa mas de 1.9 GB y WhatsApp no acepta archivos tan grandes"))
+      else reject(new Error(cola || `yt-dlp salio con codigo ${code}`))
+    })
+  })
+}
+
+function resolverArchivoLocal(rutaImpresa, prefijo) {
+  let ruta = rutaImpresa
+  try {
+    if (!ruta || !fs.existsSync(ruta)) {
+      const candidatos = fs
+        .readdirSync(YT_TMP_DIR)
+        .filter((n) => n.startsWith(prefijo) && !n.endsWith(".part") && !n.endsWith(".ytdl"))
+        .map((n) => path.join(YT_TMP_DIR, n))
+        .sort((a, b) => fs.statSync(b).mtimeMs - fs.statSync(a).mtimeMs)
+      ruta = candidatos[0] || null
+    }
+  } catch {
+    ruta = null
+  }
+  if (!ruta || !fs.existsSync(ruta)) throw new Error("yt-dlp termino pero no dejo el archivo en disco")
+  const tamano = fs.statSync(ruta).size
+  if (tamano < 1024) throw new Error("el archivo bajado es demasiado chico para ser un video")
+  if (tamano > 1900 * 1024 * 1024) {
+    removeFile(ruta)
+    throw new Error("el video pesa mas de 1.9 GB y WhatsApp no acepta archivos tan grandes")
+  }
+  return { archivo: ruta, tamano }
+}
+
+let descargaLocalActiva = false
+
+function limpiarViejosYtTmp() {
+  try {
+    if (!fs.existsSync(YT_TMP_DIR)) return
+    const corte = Date.now() - 60 * 60 * 1000
+    for (const nombre of fs.readdirSync(YT_TMP_DIR)) {
+      try {
+        const ruta = path.join(YT_TMP_DIR, nombre)
+        if (fs.statSync(ruta).mtimeMs < corte) removeFile(ruta)
+      } catch {}
+    }
+  } catch {}
+}
+
+function espacioLibreYtTmp() {
+  try {
+    if (typeof fs.statfsSync !== "function") return null
+    const st = fs.statfsSync(YT_TMP_DIR)
+    return Number(st.bavail) * Number(st.bsize)
+  } catch {
+    return null
+  }
+}
+
+export async function descargarVideoLocal(consulta, opciones = {}) {
+  const tope = Date.now() + 5 * 60 * 1000
+  while (descargaLocalActiva && Date.now() < tope) await new Promise((r) => setTimeout(r, 1000))
+  descargaLocalActiva = true
+  try {
+    return await descargarVideoLocalInterno(consulta, opciones)
+  } finally {
+    descargaLocalActiva = false
+  }
+}
+
+async function descargarVideoLocalInterno(consulta, opciones = {}) {
+  fs.mkdirSync(YT_TMP_DIR, { recursive: true })
+  limpiarViejosYtTmp()
+  const libre = espacioLibreYtTmp()
+  if (libre !== null && libre < 3 * 1024 * 1024 * 1024) {
+    throw new Error(`no hay espacio en disco para descargar (libres ${(libre / 1024 / 1024 / 1024).toFixed(1)} GB)`)
+  }
+  const r = await descargarConCapas(consulta, "video", opciones)
+  const tamano = fs.statSync(r.archivo).size
+  return { archivo: r.archivo, tamano, titulo: r.titulo || "" }
+}
+
+const INVIDIOUS_INSTANCES = [
+  "https://yt.chocolatemoo53.com",
+  "https://invidious.tiekoetter.com"
+]
+const PIPED_INSTANCES = [
+  "https://pipedapi.kavin.rocks",
+  "https://pipedapi.leptons.xyz",
+  "https://pipedapi.r4fo.com"
+]
+
+async function descargarUrlAArchivo(url, destino, timeoutMs = 120000) {
+  let res
+  try {
+    res = await fetch(url, { headers: { "User-Agent": YT_UA }, signal: AbortSignal.timeout(timeoutMs) })
+  } catch (e) {
+    throw new Error(/timeout|aborted/i.test(String(e?.name || e?.message || e)) ? `descarga timeout ${Math.round(timeoutMs / 1000)}s` : `descarga red: ${String(e?.message || e).slice(0, 150)}`)
+  }
+  if (!res.ok) {
+    const body = await res.text().catch(() => "")
+    const err = new Error(`descarga HTTP ${res.status}${body ? `: ${body.replace(/\s+/g, " ").slice(0, 160)}` : ""}`)
+    err.status = res.status
+    throw err
+  }
+  const writer = fs.createWriteStream(destino)
+  await pipeline(Readable.fromWeb(res.body), writer)
+  if (!fs.existsSync(destino) || fs.statSync(destino).size < 1024) { removeFile(destino); throw new Error("archivo vacio") }
+  return destino
+}
+
+async function descargarViaGifted(videoId, tipo, prefijo) {
+  const esAudio = tipo === "audio"
+  const quality = esAudio ? "360" : "360"
+  const apiUrl = `https://yt.gifted.co.ke/api/dl?url=${encodeURIComponent("https://www.youtube.com/watch?v=" + videoId)}&quality=${quality}`
+  let res
+  try {
+    res = await fetch(apiUrl, { headers: { "User-Agent": YT_UA, Accept: "application/json" }, signal: AbortSignal.timeout(12000) })
+  } catch (e) {
+    const err = new Error(e?.name === "TimeoutError" || /aborted|timeout/i.test(String(e?.message || e)) ? "timeout 12s sin respuesta" : `red: ${String(e?.message || e)}`)
+    throw err
+  }
+  if (!res.ok) {
+    const body = await res.text().catch(() => "")
+    const err = new Error(`HTTP ${res.status}${body ? `: ${body.replace(/\s+/g, " ").slice(0, 220)}` : ""}`)
+    err.status = res.status
+    throw err
+  }
+  const json = await res.json().catch((e) => { throw new Error(`respuesta no JSON: ${String(e?.message || e).slice(0, 120)}`) })
+  const r = json?.results
+  if (!r) throw new Error(`sin resultados: ${JSON.stringify(json).slice(0, 200)}`)
+  const titulo = r?.title || ""
+  if (esAudio) {
+    const url = r?.download?.audioUrl || r?.streaming?.audioUrl
+    if (!url) throw new Error("sin audio url")
+    const dest = path.join(YT_TMP_DIR, `${prefijo}_gifted.m4a`)
+    removeFile(dest)
+    await descargarUrlAArchivo(url, dest, 25000)
+    if (!esMediaReal(dest, "audio")) { removeFile(dest); throw new Error("no es audio real") }
+    console.log(`[CAPAS] layer4 OK via gifted (audio)`)
+    return { archivo: dest, titulo, httpStatus: res.status }
+  }
+  const vUrl = r?.download?.videoUrl || r?.streaming?.videoUrl
+  const aUrl = r?.download?.audioUrl || r?.streaming?.audioUrl
+  if (!vUrl || !aUrl) throw new Error("sin urls de video/audio")
+  const vFile = path.join(YT_TMP_DIR, `${prefijo}_gifted_v.mp4`)
+  const aFile = path.join(YT_TMP_DIR, `${prefijo}_gifted_a.m4a`)
+  const out = path.join(YT_TMP_DIR, `${prefijo}_gifted.mp4`)
+  removeFile(vFile); removeFile(aFile); removeFile(out)
+  await descargarUrlAArchivo(vUrl, vFile, 25000)
+  await descargarUrlAArchivo(aUrl, aFile, 25000)
+  if (!esMediaReal(vFile, "video")) { removeFile(vFile); removeFile(aFile); throw new Error("video invalido") }
+  const ffmpeg = await ensureFfmpeg()
+  if (!ffmpeg) {
+    console.log(`[CAPAS] layer4 OK via gifted (video-only, sin ffmpeg)`)
+    return { archivo: vFile, titulo, httpStatus: res.status }
+  }
+  const bin = ffmpeg === "ffmpeg" ? "ffmpeg" : `"${ffmpeg}"`
+  await execAsync(`${bin} -y -i "${vFile}" -i "${aFile}" -c copy -movflags +faststart "${out}"`, { timeout: 180000, maxBuffer: 1024 * 1024 * 8 })
+  removeFile(vFile); removeFile(aFile)
+  if (!fs.existsSync(out)) throw new Error("merge fallo")
+  console.log(`[CAPAS] layer4 OK via gifted (video)`)
+  return { archivo: out, titulo, httpStatus: res.status }
+}
+
+const TIOO_BACKENDS = [
+  "https://backend3.tioo.eu.org",
+  "https://backend4.tioo.eu.org",
+  "https://backend2.tioo.eu.org",
+  "https://backend1.tioo.eu.org"
+]
+
+// Cooldown en memoria por proveedor: si devuelve 429 o 503, se saltea 120s.
+const COOLDOWN_PROVEEDOR_MS = 120 * 1000
+const cooldownProveedores = new Map()
+function proveedorEnCooldown(nombre) {
+  const hasta = cooldownProveedores.get(nombre)
+  if (!hasta) return 0
+  if (hasta <= Date.now()) {
+    cooldownProveedores.delete(nombre)
+    return 0
+  }
+  return hasta
+}
+function marcarCooldownProveedor(nombre, status) {
+  if (status === 429 || status === 503) {
+    const hasta = Date.now() + COOLDOWN_PROVEEDOR_MS
+    cooldownProveedores.set(nombre, hasta)
+    console.log(`[CAPAS] ${nombre} en cooldown 120s por HTTP ${status}`)
+    return true
+  }
+  return false
+}
+function nombreTioo(base) {
+  return (base.match(/backend\d+/) || [base])[0]
+}
+
+async function descargarViaTioo(videoId, tipo, prefijo, backendBase) {
+  const esAudio = tipo === "audio"
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), 25000)
+  try {
+    let res
+    try {
+      res = await fetch(`${backendBase}/api/downloader/youtube?url=${encodeURIComponent("https://www.youtube.com/watch?v=" + videoId)}`, { headers: { "User-Agent": YT_UA, Accept: "application/json" }, signal: controller.signal })
+    } catch (e) {
+      const err = new Error(/abort/i.test(String(e?.name || e?.message || "")) ? "timeout 25s sin respuesta" : `red: ${String(e?.message || e).slice(0, 150)}`)
+      throw err
+    }
+    if (!res.ok) {
+      const body = await res.text().catch(() => "")
+      const err = new Error(`HTTP ${res.status}${body ? `: ${body.replace(/\s+/g, " ").slice(0, 220)}` : ""}`)
+      err.status = res.status
+      throw err
+    }
+    const json = await res.json().catch((e) => { throw new Error(`respuesta no JSON: ${String(e?.message || e).slice(0, 120)}`) })
+    if (!json?.status) throw new Error(json?.message || `sin status: ${JSON.stringify(json).slice(0, 200)}`)
+    const url = esAudio ? json?.mp3 : json?.mp4
+    if (!url) throw new Error("sin url")
+    const idx = (backendBase.match(/backend(\d+)/) || [])[1] || "x"
+    const dest = path.join(YT_TMP_DIR, `${prefijo}_tioo${idx}.${esAudio ? "mp3" : "mp4"}`)
+    removeFile(dest)
+    await descargarUrlAArchivo(url, dest, 25000)
+    if (!esMediaReal(dest, esAudio ? "audio" : "video")) { removeFile(dest); throw new Error("no es media real") }
+    console.log(`[CAPAS] layer4 OK via tioo ${backendBase}`)
+    return { archivo: dest, titulo: json?.title || "", httpStatus: res.status }
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+async function descargarViaApiExterna(videoId, tipo, prefijo, maxHeight) {
+  if (!videoId) throw new Error("sin videoId")
+  const esAudio = tipo === "audio"
+  const errores = []
+  // Primero los backends tioo, de mas rapido a mas lento (timeout 25s cada uno).
+  for (const base of TIOO_BACKENDS) {
+    const nombre = nombreTioo(base)
+    if (proveedorEnCooldown(nombre)) {
+      errores.push(`tioo ${nombre}: en cooldown`)
+      continue
+    }
+    try {
+      const r = await descargarViaTioo(videoId, tipo, prefijo, base)
+      return { ...r, proveedor: `tioo ${base}` }
+    } catch (e) {
+      marcarCooldownProveedor(nombre, e?.status)
+      errores.push(`tioo ${nombre}: ${String(e?.message || e).slice(0, 200)}`)
+    }
+  }
+  // Ultimo intento externo: API gifted (timeout 12s).
+  if (proveedorEnCooldown("gifted")) {
+    errores.push("gifted: en cooldown")
+  } else {
+    try {
+      const r = await descargarViaGifted(videoId, tipo, prefijo)
+      return { ...r, proveedor: "gifted" }
+    } catch (e) {
+      marcarCooldownProveedor("gifted", e?.status)
+      errores.push(`gifted: ${String(e?.message || e).slice(0, 200)}`)
+    }
+  }
+  // Invidious
+  for (let i = 0; i < INVIDIOUS_INSTANCES.length; i++) {
+    const instance = INVIDIOUS_INSTANCES[i]
+    try {
+      const res = await fetch(`${instance}/api/v1/videos/${videoId}`, { headers: { "User-Agent": YT_UA }, signal: AbortSignal.timeout(20000) })
+      if (!res.ok) throw new Error(`HTTP ${res.status}`)
+      const json = await res.json()
+      const streams = Array.isArray(json?.formatStreams) ? json.formatStreams : []
+      let chosen = streams.find((s) => /mp4/i.test(String(s?.container || s?.type || "")) && /720|480|360/i.test(String(s?.quality || s?.qualityLabel || "")))
+      if (!chosen) chosen = streams.find((s) => /mp4/i.test(String(s?.container || s?.type || "")))
+      if (!chosen?.url) throw new Error("sin stream combinado")
+      const dest = path.join(YT_TMP_DIR, `${prefijo}_inv${i}.${esAudio ? "m4a" : "mp4"}`)
+      removeFile(dest)
+      await descargarUrlAArchivo(chosen.url, dest, 20000)
+      if (!esMediaReal(dest, esAudio ? "audio" : "video")) throw new Error("no es media real")
+      console.log(`[CAPAS] layer4 OK via Invidious ${instance}`)
+      return { archivo: dest, titulo: json?.title || "", httpStatus: res.status, proveedor: `invidious ${instance}` }
+    } catch (e) {
+      errores.push(`invidious ${instance}: ${String(e?.message || e).slice(0, 80)}`)
+    }
+  }
+  // Piped
+  for (let i = 0; i < PIPED_INSTANCES.length; i++) {
+    const instance = PIPED_INSTANCES[i]
+    try {
+      const res = await fetch(`${instance}/streams/${videoId}`, { headers: { "User-Agent": YT_UA }, signal: AbortSignal.timeout(20000) })
+      if (!res.ok) throw new Error(`HTTP ${res.status}`)
+      const json = await res.json()
+      const videoStreams = Array.isArray(json?.videoStreams) ? json.videoStreams : []
+      const combined = videoStreams.filter((s) => s?.videoOnly === false)
+      let chosen = combined.find((s) => /mp4/i.test(String(s?.mimeType || s?.format || "")))
+      if (!chosen && combined.length) chosen = combined[0]
+      if (!chosen?.url) throw new Error("sin stream combinado")
+      const dest = path.join(YT_TMP_DIR, `${prefijo}_piped${i}.mp4`)
+      removeFile(dest)
+      await descargarUrlAArchivo(chosen.url, dest, 20000)
+      if (!esMediaReal(dest, "video")) throw new Error("no es media real")
+      console.log(`[CAPAS] layer4 OK via Piped ${instance}`)
+      return { archivo: dest, titulo: json?.title || "", httpStatus: res.status, proveedor: `piped ${instance}` }
+    } catch (e) {
+      errores.push(`piped ${instance}: ${String(e?.message || e).slice(0, 80)}`)
+    }
+  }
+  // Respaldo final: scraping directo (InnerTube) sin yt-dlp.
+  try {
+    const archivo = await scraperDownload(videoId, tipo, prefijo)
+    if (archivo && fs.existsSync(archivo)) {
+      console.log(`[CAPAS] layer4 OK via scraper directo`)
+      return { archivo, titulo: "", proveedor: "scraper" }
+    }
+  } catch (e) {
+    errores.push(`scraper: ${String(e?.message || e).slice(0, 80)}`)
+  }
+  throw new Error(errores.join(" | ").slice(0, 1200) || "APIs externas fallaron")
+}
+
+async function ejecutarYtDlpCapa({ binary, url, destino, prefijo, formato, cliente, useCookies, usePot, timeoutMs, tipo }) {
+  const args = [
+    "-f", formato,
+    "--no-playlist", "--no-progress", "--no-warnings", "--geo-bypass", "--no-mtime",
+    "--retries", "2", "--fragment-retries", "2", "--socket-timeout", "15",
+    "--no-simulate",
+    "--print", "after_move:filepath",
+    "--print", "after_move:title"
+  ]
+  if (tipo !== "audio") args.push("--merge-output-format", "mp4")
+  const base = path.basename(String(process.execPath || "")).toLowerCase()
+  if (base.includes("node")) args.push("--js-runtimes", `node:${process.execPath}`)
+  // Impersonación de navegador (curl_cffi) para evitar detección de bot.
+  args.push("--impersonate", "chrome")
+  if (cliente) args.push("--extractor-args", `youtube:player_client=${cliente}`)
+  if (useCookies) {
+    const cp = path.join(root, "cookies.txt")
+    if (fs.existsSync(cp)) args.push("--cookies", cp)
+  }
+  if (usePot) {
+    await setupPotProvider()
+    args.push("--extractor-args", `youtubepot-bgutilhttp:base_url=http://127.0.0.1:${POT_PORT}`)
+  }
+  const ffmpeg = await ensureFfmpeg()
+  if (ffmpeg && ffmpeg !== "ffmpeg") args.push("--ffmpeg-location", ffmpeg)
+  args.push("-o", destino, url)
+  const cmd = [`"${binary}"`, ...args.map((a) => `"${String(a).replace(/"/g, '\\"')}"`)].join(" ")
+  let stdout = ""
+  let stderr = ""
+  try {
+    const r = await execAsync(cmd, { timeout: timeoutMs, maxBuffer: 1024 * 1024 * 16 })
+    stdout = String(r?.stdout || "")
+    stderr = String(r?.stderr || "")
+  } catch (e) {
+    stdout = String(e?.stdout || "")
+    stderr = String(e?.stderr || e?.message || e)
+    if (!String(stderr || "").trim() && (e?.killed || e?.signal)) stderr = `timeout ${timeoutMs}ms (proceso terminado)`
+    const err = new Error(stderr || e?.message || "yt-dlp fallo")
+    err.stderr = stderr
+    const msg = String(stderr || e?.message || e)
+    if (/Sign in to confirm you.{0,5}re not a bot|LOGIN_REQUIRED/i.test(msg)) {
+      marcarYtDlpBloqueado()
+    }
+    throw err
+  }
+  const lineas = stdout.split(/\r?\n/).map((l) => l.trim()).filter(Boolean)
+  let archivo = lineas.find((l) => fs.existsSync(l)) || null
+  const titulo = lineas.find((l) => l !== archivo && !fs.existsSync(l)) || ""
+  if (!archivo) {
+    const candidatos = fs
+      .readdirSync(YT_TMP_DIR)
+      .filter((n) => n.startsWith(prefijo) && !n.endsWith(".part") && !n.endsWith(".ytdl"))
+      .map((n) => path.join(YT_TMP_DIR, n))
+      .sort((a, b) => fs.statSync(b).mtimeMs - fs.statSync(a).mtimeMs)
+    archivo = candidatos[0] || null
+  }
+  if (!archivo || !fs.existsSync(archivo)) {
+    const err = new Error(stderr || "yt-dlp no dejo el archivo en disco")
+    err.stderr = stderr
+    if (/Sign in to confirm you.{0,5}re not a bot|LOGIN_REQUIRED/i.test(String(stderr))) marcarYtDlpBloqueado()
+    throw err
+  }
+  return { archivo, titulo, stderr }
+}
+
+async function descargarConCapas(consulta, tipo, opciones = {}) {
+  const forceFail = !!(opciones?.forceYtdlpFail || process.env.FORCE_YTDLP_FAIL === "1")
+  const trace = Array.isArray(opciones?.trace) ? opciones.trace : null
+  const ignorarBloqueo = !!opciones?.ignorarBloqueo
+  const saltada = (n) => !ignorarBloqueo && capaSaltada(n)
+  const traza = (entrada) => { if (trace) trace.push(entrada) }
+  const esAudio = tipo === "audio"
+  const videoId = extractVideoId(String(consulta || "")) || opciones?.videoId || (await resolveVideo(consulta))
+  const url = videoId ? `https://www.youtube.com/watch?v=${videoId}` : (String(consulta || "").match(/^https?:\/\//i) ? String(consulta) : `ytsearch1:${consulta}`)
+  const maxHeight = Number(opciones?.maxHeight) > 0 ? Number(opciones.maxHeight) : (esAudio ? 0 : 720)
+  const prefijo = `juvia_capas_${Date.now().toString(36)}_`
+  const destino = path.join(YT_TMP_DIR, `${prefijo}.%(ext)s`)
+  fs.mkdirSync(YT_TMP_DIR, { recursive: true })
+  limpiarViejosYtTmp()
+  const libre = espacioLibreYtTmp()
+  if (libre !== null && libre < 2 * 1024 * 1024 * 1024) {
+    // no bloquear por espacio; solo log
+    console.log(`[CAPAS] espacio libre bajo: ${Math.round(libre/1024/1024/1024)} GB`)
+  }
+
+  const binary = await ensureYtDlp()
+  if (!binary && !forceFail) throw new Error("yt-dlp no esta disponible en el servidor")
+
+  const maxH = maxHeight || 720
+  const selectorVideo = `bv*[height<=${maxH}][vcodec^=avc1]+ba[ext=m4a]/bv*[height<=${maxH}]+ba/b[height<=${maxH}]/b`
+  const selectorAudio = "ba[ext=m4a]/ba/b"
+
+  const intentarCadena = async () => {
+    let ultimoError = null
+    // Capa 1: formato progresivo simple.
+    if (forceFail) {
+      traza({ capa: "capa1", ok: false, ms: 0, error: "forzado a fallar" })
+    } else if (saltada("capa1")) {
+      traza({ capa: "capa1", ok: false, ms: 0, omitida: true, error: `omitida por bloqueo hasta ${new Date(ytDlpBlockedUntil || estadoCapa?.capa1?.skipUntil || 0).toISOString()}` })
+    } else {
+      const formatos = esAudio ? [selectorAudio] : (maxH >= 720 ? ["22", "18", selectorVideo] : ["18", selectorVideo])
+      for (const fmt of formatos) {
+        const inicio = Date.now()
+        try {
+          const r = await ejecutarYtDlpCapa({ binary, url, destino, prefijo, formato: fmt, cliente: null, useCookies: false, usePot: false, timeoutMs: 90000, tipo })
+          registrarExitoCapa("capa1")
+          traza({ capa: "capa1", intento: `formato ${String(fmt).slice(0, 24)}`, ok: true, ms: Date.now() - inicio })
+          console.log(`[CAPAS] capa1 OK (formato ${fmt})`)
+          return r
+        } catch (e) {
+          ultimoError = e
+          const msg = String(e?.stderr || e?.message || e)
+          traza({ capa: "capa1", intento: `formato ${String(fmt).slice(0, 24)}`, ok: false, ms: Date.now() - inicio, error: msg.slice(0, 500) })
+          console.log(`[CAPAS] capa1 fallo formato ${fmt}: ${msg.slice(0, 120)}`)
+          if (ytDlpBlockedUntil > Date.now()) {
+            traza({ capa: "capa1", ok: false, ms: 0, omitida: true, error: "bloqueo detectado; se corta la capa" })
+            break
+          }
+        }
+      }
+      registrarFalloCapa("capa1")
+    }
+    // Capa 2: rotar clientes.
+    if (forceFail) {
+      traza({ capa: "capa2", ok: false, ms: 0, error: "forzado a fallar" })
+    } else if (saltada("capa2")) {
+      traza({ capa: "capa2", ok: false, ms: 0, omitida: true, error: `omitida por bloqueo hasta ${new Date(ytDlpBlockedUntil || estadoCapa?.capa2?.skipUntil || 0).toISOString()}` })
+    } else {
+      const clientes = ["tv_embedded", "auto", "android_vr", "ios", "mweb", "web_safari"]
+      const fmt = esAudio ? selectorAudio : selectorVideo
+      for (const c of clientes) {
+        const cliente = c === "auto" ? null : c
+        const inicio = Date.now()
+        try {
+          const r = await ejecutarYtDlpCapa({ binary, url, destino, prefijo, formato: fmt, cliente, useCookies: false, usePot: false, timeoutMs: 20000, tipo })
+          registrarExitoCapa("capa2")
+          traza({ capa: "capa2", intento: `cliente ${c}`, ok: true, ms: Date.now() - inicio })
+          console.log(`[CAPAS] capa2 OK (cliente ${c})`)
+          return r
+        } catch (e) {
+          ultimoError = e
+          const msg = String(e?.stderr || e?.message || e)
+          traza({ capa: "capa2", intento: `cliente ${c}`, ok: false, ms: Date.now() - inicio, error: msg.slice(0, 500) })
+          console.log(`[CAPAS] capa2 fallo cliente ${c}: ${msg.slice(0, 120)}`)
+          if (ytDlpBlockedUntil > Date.now()) {
+            traza({ capa: "capa2", ok: false, ms: 0, omitida: true, error: "bloqueo detectado; se corta la capa" })
+            break
+          }
+        }
+      }
+      registrarFalloCapa("capa2")
+    }
+    // Capa 3: cookies + PO token.
+    if (forceFail) {
+      traza({ capa: "capa3", ok: false, ms: 0, error: "forzado a fallar" })
+    } else if (saltada("capa3")) {
+      traza({ capa: "capa3", ok: false, ms: 0, omitida: true, error: `omitida por bloqueo hasta ${new Date(ytDlpBlockedUntil || estadoCapa?.capa3?.skipUntil || 0).toISOString()}` })
+    } else {
+      const fmt = esAudio ? selectorAudio : selectorVideo
+      const inicio = Date.now()
+      try {
+        const r = await ejecutarYtDlpCapa({ binary, url, destino, prefijo, formato: fmt, cliente: null, useCookies: true, usePot: true, timeoutMs: 60000, tipo })
+        registrarExitoCapa("capa3")
+        traza({ capa: "capa3", intento: "cookies + PO token", ok: true, ms: Date.now() - inicio })
+        console.log(`[CAPAS] capa3 OK (cookies/pot)`)
+        return r
+      } catch (e) {
+        ultimoError = e
+        const msg = String(e?.stderr || e?.message || e)
+        traza({ capa: "capa3", intento: "cookies + PO token", ok: false, ms: Date.now() - inicio, error: msg.slice(0, 500) })
+        console.log(`[CAPAS] capa3 fallo: ${msg.slice(0, 120)}`)
+        registrarFalloCapa("capa3")
+      }
+    }
+    // Capa 4: APIs externas.
+    if (saltada("capa4")) {
+      traza({ capa: "capa4", ok: false, ms: 0, omitida: true, error: "omitida por fallos repetidos" })
+    } else {
+      const inicio = Date.now()
+      try {
+        const r = await descargarViaApiExterna(videoId, tipo, prefijo, maxH)
+        registrarExitoCapa("capa4")
+        traza({ capa: "capa4", intento: r?.proveedor || "api externa", ok: true, ms: Date.now() - inicio, status: r?.httpStatus || 0 })
+        console.log(`[CAPAS] capa4 OK`)
+        return r
+      } catch (e) {
+        ultimoError = e
+        const msg = String(e?.message || e)
+        traza({ capa: "capa4", intento: "proveedores", ok: false, ms: Date.now() - inicio, status: e?.status || 0, error: msg.slice(0, 1200) })
+        console.log(`[CAPAS] capa4 fallo: ${msg.slice(0, 120)}`)
+        registrarFalloCapa("capa4")
+      }
+    }
+    throw ultimoError || new Error("no se pudo descargar")
+  }
+
+  try {
+    return await intentarCadena()
+  } catch (e) {
+    if (opciones?.sinReintento) throw e
+    console.log("[CAPAS] reintento completo en 5s")
+    await sleepMs(5000)
+    return await intentarCadena()
+  }
+}
+
+// Prueba cada proveedor de la capa 4 por separado, sin cortar en el primero que anda.
+// Devuelve status HTTP, tiempo y error exacto de cada uno.
+export async function probarProveedoresCapa4(videoId, tipo = "video") {
+  if (!videoId) return []
+  fs.mkdirSync(YT_TMP_DIR, { recursive: true })
+  const prefijo = `juvia_prov_${Date.now().toString(36)}_`
+  const resultados = []
+  const correr = async (nombre, fn) => {
+    const inicio = Date.now()
+    try {
+      const r = await fn()
+      const ms = Date.now() - inicio
+      let bytes = 0
+      try { if (r?.archivo && fs.existsSync(r.archivo)) bytes = fs.statSync(r.archivo).size } catch {}
+      resultados.push({ proveedor: nombre, ok: true, status: Number(r?.httpStatus) || 200, ms, bytes, error: "" })
+      if (r?.archivo) removeFile(r.archivo)
+    } catch (e) {
+      marcarCooldownProveedor(nombre, e?.status)
+      resultados.push({
+        proveedor: nombre,
+        ok: false,
+        status: Number(e?.status) || 0,
+        ms: Date.now() - inicio,
+        bytes: 0,
+        error: String(e?.message || e).slice(0, 400)
+      })
+    }
+  }
+  for (const base of TIOO_BACKENDS) {
+    const nombre = nombreTioo(base)
+    await correr(nombre, () => descargarViaTioo(videoId, tipo, prefijo, base))
+  }
+  await correr("gifted", () => descargarViaGifted(videoId, tipo, prefijo))
+  try {
+    for (const n of fs.readdirSync(YT_TMP_DIR)) {
+      if (n.startsWith(prefijo)) removeFile(path.join(YT_TMP_DIR, n))
+    }
+  } catch {}
+  return resultados
+}
+
+// Diagnóstico completo: corre la cadena real (descargarConCapas) con traza por capa
+// y además prueba todos los proveedores de la capa 4 por separado.
+export async function diagnosticarCadena(consulta, tipo = "video") {
+  const inicio = Date.now()
+  const esAudio = tipo === "audio"
+  const videoId = extractVideoId(String(consulta || "")) || (await resolveVideo(consulta)) || ""
+  const traza = []
+  let resultado = null
+  let errorFinal = ""
+  try {
+    const inicioCadena = Date.now()
+    const r = await descargarConCapas(videoId ? `https://www.youtube.com/watch?v=${videoId}` : consulta, esAudio ? "audio" : "video", {
+      trace: traza,
+      ignorarBloqueo: true,
+      sinReintento: true,
+      videoId
+    })
+    let bytes = 0
+    try { bytes = fs.statSync(r.archivo).size } catch {}
+    resultado = { ok: true, proveedor: r.proveedor || "", titulo: r.titulo || "", bytes, ms: Date.now() - inicioCadena, archivo: r.archivo }
+    if (r.archivo) removeFile(r.archivo)
+  } catch (e) {
+    errorFinal = String(e?.message || e).slice(0, 1200)
+  }
+  const proveedores = videoId ? await probarProveedoresCapa4(videoId, esAudio ? "audio" : "video") : []
+  return {
+    videoId,
+    tipo: esAudio ? "audio" : "video",
+    bloqueoYtDlpHasta: ytDlpBlockedUntil,
+    estadoCapa: JSON.parse(JSON.stringify(estadoCapa || {})),
+    traza,
+    resultado,
+    errorFinal,
+    proveedores,
+    msTotal: Date.now() - inicio
   }
 }
 
@@ -896,10 +1734,6 @@ async function mensajeDeErrorApi(response, fallback) {
   return fallback
 }
 
-// valida que el archivo bajado de la API sea media REAL y no una pagina
-// (Facebook redirige los links lookaside/shares a HTML de login o error: si
-// lo mandamos asi tal cual, WhatsApp responde "something is wrong with the
-// video file" y el usuario ve el video roto)
 function esMediaReal(file, kind) {
   try {
     const fd = fs.openSync(file, "r")
@@ -912,29 +1746,29 @@ function esMediaReal(file, kind) {
     }
     const head = buf.subarray(0, leidos)
     const texto = head.toString("latin1").toLowerCase()
-    // paginas HTML/XML/JSON de error o login
+
     if (texto.includes("<!doctype html") || texto.includes("<html") || texto.includes("<?xml") || texto.startsWith("{") || texto.includes("loginform") || texto.includes("encapsulated_error")) return false
-    // video: mp4/mov = "ftyp" en el offset 4; mkv/webm = EBML 0x1A45DFA3; flv = "FLV"
+
     if (kind === "video") {
       if (head.length > 8 && head.subarray(4, 8).toString("latin1") === "ftyp") return true
       if (head[0] === 0x1a && head[1] === 0x45 && head[2] === 0xdf && head[3] === 0xa3) return true
       if (head.length > 3 && head.subarray(0, 3).toString("latin1") === "FLV") return true
       return false
     }
-    // imagen: jpeg (FFD8FF), png (89 50 4E 47), webp (RIFF..WEBP), gif (GIF8), heic/avif (ftyp)
+
     if (kind === "imagen") {
       if (head.length > 3 && head[0] === 0xff && head[1] === 0xd8) return true
       if (head.length > 4 && head[0] === 0x89 && head.subarray(1, 4).toString("latin1") === "PNG") return true
       if (head.length > 12 && head.subarray(0, 4).toString("latin1") === "RIFF" && head.subarray(8, 12).toString("latin1") === "WEBP") return true
       if (head.length > 4 && head.subarray(0, 3).toString("latin1") === "GIF") return true
-      // heic/avif: comparten ftyp con mp4, hay que mirar la marca (offset 8..12)
+
       if (head.length > 12 && head.subarray(4, 8).toString("latin1") === "ftyp") {
         const marca = head.subarray(8, 12).toString("latin1")
         if (/^(hei|mif|msf|avif|heix|hevc)/.test(marca)) return true
       }
       return false
     }
-    // audio: mp3(ID3 o 0xFFEx), ogg (OggS), flac (fLaC), wav (RIFF..WAVE), m4a (ftyp)
+
     if (kind === "audio") {
       if (head.length > 3 && head.subarray(0, 3).toString("latin1") === "ID3") return true
       if (head[0] === 0xff && (head[1] & 0xe0) === 0xe0) return true
@@ -944,15 +1778,14 @@ function esMediaReal(file, kind) {
       if (head.length > 8 && head.subarray(4, 8).toString("latin1") === "ftyp") return true
       return false
     }
-    // los kinds basados en /dl (facebook, instagram, tiktok, x) SON videos:
-    // hay que validarlos igual que "video" (devuelven HTML de login/error)
+
     if (["video", "facebook", "instagram", "tiktok", "x"].includes(kind)) {
       if (head.length > 8 && head.subarray(4, 8).toString("latin1") === "ftyp") return true
       if (head[0] === 0x1a && head[1] === 0x45 && head[2] === 0xdf && head[3] === 0xa3) return true
       if (head.length > 3 && head.subarray(0, 3).toString("latin1") === "FLV") return true
       return false
     }
-    // otros kinds (documentos, yt bajados por ext): no invalidar
+
     return true
   } catch {
     return false
@@ -960,24 +1793,39 @@ function esMediaReal(file, kind) {
 }
 
 async function downloadApiFile(url, destination, kind, extraHeaders = {}) {
-  const response = await fetch(url, {
-    headers: { "User-Agent": "zenith-bot/1.0", "bypass-tunnel-reminder": "true", ...extraHeaders },
-    signal: AbortSignal.timeout(900000)
-  })
-  if (!response.ok) {
-    throw new Error(await mensajeDeErrorApi(response, `HTTP ${response.status}`))
+  const headers = { "User-Agent": "zenith-bot/1.0", "bypass-tunnel-reminder": "true", ...extraHeaders }
+  let disposition = ""
+  let contentType = ""
+  try {
+    const head = await abrirRespuesta(url, { method: "HEAD", headers, timeout: 60000 })
+    if (head.status >= 200 && head.status < 300) {
+      disposition = String(head.headers["content-disposition"] || "")
+      contentType = String(head.headers["content-type"] || "")
+    } else if (head.status >= 400) {
+      head.stream.resume()
+      throw new Error(`HTTP ${head.status}`)
+    }
+    head.stream.resume()
+  } catch (e) {
+
+    disposition = ""
+    contentType = ""
   }
-  if (/json/i.test(response.headers.get("content-type") || "")) {
-    throw new Error(await mensajeDeErrorApi(response, "error de la API propia"))
+  if (/json/i.test(contentType)) {
+    try {
+      const { data, status } = await pedirJson(url, { headers, timeout: 60000 })
+      throw new Error((data && (data.message || data.error?.message)) || `HTTP ${status}`)
+    } catch (e) {
+      throw new Error(String(e?.message || "error de la API propia"))
+    }
   }
-  const disposition = response.headers.get("content-disposition") || ""
   const nameMatch = disposition.match(/filename="?([^";]+)"?/i)
   const extension =
     nameMatch && /\.[a-z0-9]{2,4}$/i.test(nameMatch[1])
       ? path.extname(nameMatch[1]).toLowerCase()
-      : extensionFromType(response.headers.get("content-type") || "", kind)
+      : extensionFromType(contentType, kind)
   const finalPath = destination.replace(/\.part$/, extension)
-  await pipeline(Readable.fromWeb(response.body), fs.createWriteStream(finalPath))
+  await descargarArchivo(url, finalPath, { headers, timeout: 900000, minimo: 1 })
   if (!esMediaReal(finalPath, kind)) {
     try { fs.unlinkSync(finalPath) } catch {}
     throw new Error("lo que devolvi\u00f3 el enlace no es un video/audio/imagen v\u00e1lido (p\u00e1gina de error o login)")
@@ -1009,8 +1857,10 @@ async function customApiDownload(videoId, kind, prefix) {
 
 function esErrorReintentable(msg) {
   const texto = String(msg || "")
-  // Restriccion de edad / video inexistente: PERMANENTES, reintentar no cambia nada
+
   if (/restriccion de edad|AGE_CHECK|VIDEO_UNAVAILABLE|no esta disponible/i.test(texto)) return false
+
+  if (/timeout|timed out|aborted|abort|fetch failed|ECONN|socket|network/i.test(texto)) return true
   return texto.includes("IP_BLOQUEADA") || /anti-bot/i.test(texto)
 }
 
@@ -1023,13 +1873,12 @@ async function zetaCoreDlRetry(query, kind, prefix, quality) {
       lastError = e
       const msg = String(e?.message || e)
       if (msg.includes("falta la clave")) throw e
-      // IP_BLOQUEADA: la API ahora falla rapido (<10s) y pide reintentar
-      // porque Vercel rota la IP de salida en cada pedido nuevo.
+
       if (esErrorReintentable(msg)) {
         if (attempt < 3) await sleepMs(attempt === 1 ? 2000 : 4000)
         continue
       }
-      // Otros fallos (sin media, login requerido, etc.): un solo reintento corto.
+
       if (attempt === 1) {
         await sleepMs(1500)
         continue
@@ -1040,9 +1889,14 @@ async function zetaCoreDlRetry(query, kind, prefix, quality) {
   throw lastError
 }
 
-const ZETA_CORE_DEFAULT = "https://zeta-core-api.vercel.app"
+const ZETA_CORE_DEFAULT = "https://zeta-core-api-vercel-app.onrender.com"
+const VERCEL_MUERTO = /zeta-core-api\.vercel\.app/i
 
 function zetaCoreConfig() {
+  const envBase = String(process.env.ZETA_CORE_URL || "").trim().replace(/\/+$/, "")
+  const envValida = /^https?:\/\//i.test(envBase) && !VERCEL_MUERTO.test(envBase)
+  let base = envValida ? envBase : ZETA_CORE_DEFAULT
+  let bypass = null
   try {
     const file = path.join(root, "zeta-core.txt")
     if (fs.existsSync(file)) {
@@ -1051,53 +1905,75 @@ function zetaCoreConfig() {
         .split(/\r?\n/)
         .map((l) => l.trim())
         .filter(Boolean)
-      const base = lines[0] && /^https?:\/\//.test(lines[0]) ? lines[0].replace(/\/+$/, "") : ZETA_CORE_DEFAULT
+      const baseArchivo = lines[0] && /^https?:\/\//.test(lines[0]) ? lines[0].replace(/\/+$/, "") : ""
+      if (!envValida && baseArchivo && !VERCEL_MUERTO.test(baseArchivo)) base = baseArchivo
       const segunda = lines[1] || ""
-      const tercera = lines[2] || ""
       const pareceBypass = /^[a-zA-Z0-9]{25,}$/.test(segunda)
-      return {
-        base,
-        bypass: pareceBypass ? segunda : null,
-        dlKey: tercera || (!pareceBypass && segunda ? segunda : null)
-      }
+      bypass = pareceBypass ? segunda : null
     }
   } catch {}
-  return { base: ZETA_CORE_DEFAULT, bypass: null, dlKey: null }
+  return { base, bypass, dlKey: null }
 }
 
 function zetaCoreBase() {
   return zetaCoreConfig().base
 }
 
-async function zetaCoreJson(route, params, timeoutMs = 60000) {
+function zetaCoreBases() {
+  const principal = zetaCoreConfig().base
+  const lista = []
+  if (principal) lista.push(principal)
+  if (!lista.includes(ZETA_CORE_DEFAULT)) lista.push(ZETA_CORE_DEFAULT)
+  return lista
+}
+
+function esRutaInexistente(status, msg) {
+  return status === 404 || /ruta no encontrada/i.test(String(msg || ""))
+}
+
+async function zetaCoreJson(route, params, timeoutMs = 120000) {
   const config = zetaCoreConfig()
-  const url = `${config.base}${route}?${params.toString()}`
   const headers = { "User-Agent": "zenith-bot/1.0", Accept: "application/json" }
   if (config.bypass) headers["x-vercel-protection-bypass"] = config.bypass
-  const response = await fetch(url, {
-    headers,
-    signal: AbortSignal.timeout(timeoutMs)
-  })
-  const contentType = response.headers.get("content-type") || ""
-  if (!/json/i.test(contentType)) {
-    throw new Error(`la API respondió HTML (HTTP ${response.status}); en Vercel: Settings → Deployment Protection → poner Disabled y redeploy`)
+  const bases = zetaCoreBases()
+  let ultimoError = null
+  for (let i = 0; i < bases.length; i++) {
+    const base = bases[i]
+    try {
+      const url = `${base}${route}?${params.toString()}`
+      const { status, headers: respHeaders, data } = await pedirJson(url, { headers, timeout: timeoutMs })
+      const contentType = String(respHeaders?.["content-type"] || "")
+      if (!/json/i.test(contentType)) throw new Error(`la API respondió HTML (HTTP ${status})`)
+      if (status === 401) throw new Error(`la API bloqueó el pedido (401)`)
+      if (status < 200 || status >= 300) {
+        const msg = (data && (data?.error?.message || (typeof data?.error === "string" ? data.error : null) || data?.message)) || `HTTP ${status}`
+        throw new Error(msg)
+      }
+      if (!data || data.ok !== true) {
+        const msg =
+          data?.error?.message ||
+          (typeof data?.error === "string" ? data.error : null) ||
+          data?.message ||
+          `HTTP ${status}`
+        const err = new Error(msg)
+        err.status = status
+        err.reintentar = data?.reintentar === true
+
+        if (esRutaInexistente(status, msg) && i < bases.length - 1) {
+          ultimoError = err
+          continue
+        }
+        throw err
+      }
+      if (i > 0) log(`ZETA-CORE: respondió el respaldo ${base}`)
+      return data
+    } catch (e) {
+      ultimoError = e
+      if (i >= bases.length - 1) throw ultimoError
+      log(`ZETA-CORE falló en ${base} (${String(e?.message || e).slice(0, 80)}); probando ${bases[i + 1]}`)
+    }
   }
-  if (response.status === 401) {
-    throw new Error(`Vercel bloqueó el pedido (401); en Vercel: Settings → Deployment Protection → poner Disabled y redeploy`)
-  }
-  const data = await response.json()
-  if (!data || data.ok !== true) {
-    const msg =
-      data?.error?.message ||
-      (typeof data?.error === "string" ? data.error : null) ||
-      data?.message ||
-      `HTTP ${response.status}`
-    const err = new Error(msg)
-    err.status = response.status
-    err.reintentar = data?.reintentar === true
-    throw err
-  }
-  return data
+  throw ultimoError || new Error("sin base de ZETA-CORE")
 }
 
 async function zetaCoreSaveFile(directUrl, prefix, kind) {
@@ -1114,33 +1990,40 @@ async function zetaCoreSaveFile(directUrl, prefix, kind) {
 
 async function zetaCoreDl(query, kind, prefix, quality) {
   const config = zetaCoreConfig()
-  if (!config.dlKey) throw new Error("falta la clave /dl en la línea 3 de zeta-core.txt")
   const params = new URLSearchParams({
     query: String(query),
-    kind: ["audio", "video", "tiktok", "x", "instagram", "facebook"].includes(kind) ? kind : "video",
-    key: config.dlKey
+    kind: ["audio", "video", "tiktok", "x", "instagram", "facebook"].includes(kind) ? kind : "video"
   })
   if (quality && (kind === "audio" || kind === "video")) params.set("quality", String(quality))
-  const url = `${config.base}/dl?${params.toString()}`
   const output = path.join(root, `${prefix}.part`)
-  const file = await downloadApiFile(
-    url,
-    output,
-    kind,
-    config.bypass ? { "x-vercel-protection-bypass": config.bypass } : {}
-  )
-  if (fs.existsSync(file) && fs.statSync(file).size > 10240) {
-    log(`descarga OK vía ZETA-CORE /dl`)
-    return file
+  const bases = zetaCoreBases()
+  let ultimoError = null
+  for (let i = 0; i < bases.length; i++) {
+    const url = `${bases[i]}/dl?${params.toString()}`
+    try {
+      const file = await downloadApiFile(
+        url,
+        output,
+        kind,
+        config.bypass ? { "x-vercel-protection-bypass": config.bypass } : {}
+      )
+      if (fs.existsSync(file) && fs.statSync(file).size > 10240) {
+        log(`descarga OK vía ZETA-CORE /dl (${bases[i]})`)
+        return file
+      }
+      removeFile(file)
+      throw new Error("archivo vacío de ZETA-CORE /dl")
+    } catch (e) {
+      ultimoError = e
+      if (i < bases.length - 1) log(`ZETA-CORE /dl falló en ${bases[i]} (${String(e?.message || e).slice(0, 80)}); probando ${bases[i + 1]}`)
+    }
   }
-  removeFile(file)
-  throw new Error("archivo vacío de ZETA-CORE /dl")
+  throw ultimoError || new Error("falló la descarga de ZETA-CORE /dl")
 }
 
 async function zetaCoreYt(query, kind, prefix) {
   const config = zetaCoreConfig()
   const params = new URLSearchParams({ query })
-  if (config.dlKey) params.set("key", config.dlKey)
   if (kind !== "audio") params.set("quality", "720p")
   const data = await zetaCoreJsonReintentado(kind === "audio" ? "/ytmp3" : "/ytmp4", params)
   const duracion = Number(data?.duracion_segundos) || 0
@@ -1152,10 +2035,6 @@ async function zetaCoreYt(query, kind, prefix) {
     const dlMsg = String(dlError?.message || dlError)
     log(`ZETA-CORE /dl falló (${dlMsg.slice(0, 80)}); probando enlace directo...`)
     const directo = String(data.descarga_directa || data.link || "")
-    if (directo.includes("/dl?") && !config.dlKey && !/[?&]key=[^&\s]/.test(directo)) {
-      // la API devuelve el /dl con key vacia: sin la clave guardada en zeta-core.txt no hay forma de descargar
-      throw new Error("falta la clave /dl en la línea 3 de zeta-core.txt")
-    }
     try {
       return await zetaCoreSaveFile(directo, prefix, kind)
     } catch (directError) {
@@ -1246,18 +2125,16 @@ function zetaCoreCandidatosMedia(data) {
 
 const ES_URL_IMAGEN = /\.(jpe?g|png|webp|gif|heic)(\?|#|$)/i
 
-// IG: los reels/imagenes se resuelven distinto. Devuelve { file, tipo: "video" },
-// { files: [...], tipo: "imagen" } (posts con 1 o mas fotos, sin recomprimir = calidad maxima)
-// o { tipo: "album", items: [{ file, tipo }] } (carrusel con VARIOS videos/fotos tipo "1/8")
 async function zetaCoreInstagram(url, prefix) {
   let dlError = null
-  // 1) ALBUM: el JSON de /instagram lista todo el carrusel; si hay 2+ media se baja TODO
+
   let candidatos = []
+  let info = null
   try {
     const data = await zetaCoreJson("/instagram", new URLSearchParams({ query: url }))
+    info = data
     candidatos = zetaCoreCandidatosMedia(data).map((u) => {
-      // Instagram devuelve enlaces con stp=..._s640x640 (recortado a cuadrado);
-      // se quita el recorte para bajar la imagen en su tamaño real.
+
       if (/cdninstagram\.com/i.test(u) && /\.(jpe?g|png|webp)/i.test(u)) {
         try {
           const parsed = new URL(u)
@@ -1277,21 +2154,21 @@ async function zetaCoreInstagram(url, prefix) {
         const file = await zetaCoreSaveFile(directo, `${prefix}_alb${delAlbum.length}`, tipoCand)
         delAlbum.push({ file, tipo: tipoCand })
       } catch {
-        // si lo intentamos como video pero era una foto (o al reves), probamos el otro tipo
+
         try {
           const file = await zetaCoreSaveFile(directo, `${prefix}_alb${delAlbum.length}`, tipoCand === "video" ? "imagen" : "video")
           delAlbum.push({ file, tipo: tipoCand === "video" ? "imagen" : "video" })
         } catch {}
       }
     }
-    if (delAlbum.length >= 2) return { tipo: "album", items: delAlbum }
-    // quedo 1 solo (o ninguno): sigo con el flujo de video unico (/dl da mejor calidad)
+    if (delAlbum.length >= 2) return { tipo: "album", items: delAlbum, info }
+
     for (const b of delAlbum) removeFile(b.file)
   }
-  // 2) video unico por /dl
+
   try {
     const file = await zetaCoreDlRetry(url, "instagram", prefix)
-    return { file, tipo: "video" }
+    return { file, tipo: "video", info }
   } catch (e) {
     dlError = e
     if (String(e?.message || e).includes("falta la clave")) throw e
@@ -1305,7 +2182,7 @@ async function zetaCoreInstagram(url, prefix) {
       const file = await zetaCoreSaveFile(directo, `${prefix}_${bajados.length}`, tipoCand)
       bajados.push({ file, tipo: tipoCand })
     } catch {
-      // si lo intentamos como video pero era una foto (o al reves), probamos el otro tipo
+
       try {
         const file = await zetaCoreSaveFile(directo, `${prefix}_${bajados.length}`, tipoCand === "video" ? "imagen" : "video")
         bajados.push({ file, tipo: tipoCand === "video" ? "imagen" : "video" })
@@ -1315,11 +2192,11 @@ async function zetaCoreInstagram(url, prefix) {
   if (!bajados.length) throw dlError || new Error("el post no tiene media descargable")
   const video = bajados.find((b) => b.tipo === "video")
   if (video) {
-    // la API de /dl entrega el video en la mejor calidad disponible; conservarlo tal cual
+
     for (const b of bajados) if (b !== video) removeFile(b.file)
-    return { file: video.file, tipo: "video" }
+    return { file: video.file, tipo: "video", info }
   }
-  return { tipo: "imagen", files: bajados.filter((b) => b.tipo === "imagen").map((b) => b.file) }
+  return { tipo: "imagen", files: bajados.filter((b) => b.tipo === "imagen").map((b) => b.file), info }
 }
 
 async function zetaCoreFacebook(url, prefix) {
@@ -1330,8 +2207,7 @@ async function zetaCoreFacebook(url, prefix) {
     const data = await zetaCoreJson("/facebook", new URLSearchParams({ query: url }))
     const direct = zetaCorePickMedia(data)
     if (!direct) throw new Error("el video no tiene fuente descargable")
-    // el enlace de /facebook suele ser lookaside.fbsbx.com que responde HTML de
-    // redireccion, no el video: en ese caso no se descarga, se reintenta /dl
+
     const esLookaside = /lookaside\.fbsbx\.com/i.test(String(direct))
     if (!esLookaside) {
       try {
@@ -1347,6 +2223,327 @@ async function zetaCoreFacebook(url, prefix) {
       throw dlError
     }
   }
+}
+
+function zetaCoreDuracionFb(url) {
+  try {
+    const texto = String(url || "")
+    const candidatos = []
+    const directo = texto.match(/[?&]efg=([^&]+)/)
+    if (directo) candidatos.push(directo[1])
+    const jwt = texto.match(/[?&]token=([A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+)/)
+    if (jwt) {
+      const payload = JSON.parse(
+        Buffer.from(jwt[1].split(".")[1].replace(/-/g, "+").replace(/_/g, "/"), "base64").toString("utf8")
+      )
+      const real = String(payload?.url || "")
+      const m = real.match(/[?&]efg=([^&]+)/)
+      if (m) candidatos.push(m[1])
+    }
+    for (const efg of candidatos) {
+      const limpio = decodeURIComponent(efg).replace(/-/g, "+").replace(/_/g, "/")
+      const datos = JSON.parse(Buffer.from(limpio, "base64").toString("utf8"))
+      const dur = Number(datos?.duration_s) || 0
+      if (dur > 0) return dur
+    }
+  } catch {}
+  return 0
+}
+
+async function zetaCoreFacebookInfo(url) {
+  try {
+    const data = await zetaCoreJson("/facebook", new URLSearchParams({ query: String(url) }), 9000)
+    const candidatos = Array.isArray(data?.candidatos) ? data.candidatos.map((u) => String(u || "")) : []
+    const directo = String(data?.descarga_directa || data?.link || data?.url || candidatos[0] || "")
+    const titulo = String(data?.titulo || data?.title || "").trim()
+    return {
+      titulo: /^video de facebook$/i.test(titulo) ? "" : titulo,
+      calidad: String(data?.calidad || "").trim(),
+      duracion: zetaCoreDuracionFb(directo) || candidatos.map(zetaCoreDuracionFb).find((n) => n > 0) || 0
+    }
+  } catch {
+    return null
+  }
+}
+
+const SPOTIFY_PATHFINDER_URL = "https://api-partner.spotify.com/pathfinder/v1/query"
+const SPOTIFY_EMBED_BOOTSTRAP = "https://open.spotify.com/embed/track/1N3OL59js83PkSh3kWy59F"
+const SPOTIFY_SEARCH_HASH = "eff59fa0a3d026b88b56fddbcf4bdfa16a186b8175a5c1a358c072e053c2e5b0"
+const SPOTIFY_TRACK_HASH = "612585ae06ba435ad26369870deaae23b5c8800a256cd8a57e08eddc25a37294"
+const SPOTIFY_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+let spotifyTokenCache = { token: "", expira: 0 }
+
+function normSpotifyTexto(valor) {
+  return String(valor || "")
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(/&/g, " y ")
+    .replace(/[^a-z0-9\s]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+}
+
+async function spotifyToken(forzar = false) {
+  if (!forzar && spotifyTokenCache.token && Date.now() < spotifyTokenCache.expira - 60000) return spotifyTokenCache.token
+  const resp = await fetch(SPOTIFY_EMBED_BOOTSTRAP, {
+    headers: { "User-Agent": SPOTIFY_UA, Accept: "text/html,application/xhtml+xml", "Accept-Language": "es-419,es;q=0.9" },
+    signal: AbortSignal.timeout(20000)
+  })
+  if (!resp.ok) throw new Error(`Spotify (token) respondió HTTP ${resp.status}`)
+  const html = await resp.text()
+  const token = (html.match(/"accessToken":"([^"]+)"/) || [])[1] || ""
+  if (!token) throw new Error("Spotify no entregó el token de búsqueda")
+  const expira = Number((html.match(/"accessTokenExpirationTimestampMs":(\d+)/) || [])[1] || 0)
+  spotifyTokenCache = { token, expira: expira || Date.now() + 30 * 60 * 1000 }
+  return token
+}
+
+async function spotifyPathfinder(operacion, hash, variables, timeoutMs = 25000) {
+  const params = new URLSearchParams({
+    operationName: operacion,
+    variables: JSON.stringify(variables),
+    extensions: JSON.stringify({ persistedQuery: { version: 1, sha256Hash: hash } })
+  })
+  let ultimoError = null
+  for (let intento = 1; intento <= 2; intento++) {
+    try {
+      const token = await spotifyToken(intento > 1)
+      const resp = await fetch(`${SPOTIFY_PATHFINDER_URL}?${params.toString()}`, {
+        headers: { Authorization: `Bearer ${token}`, "app-platform": "WebPlayer", Accept: "application/json", "User-Agent": SPOTIFY_UA },
+        signal: AbortSignal.timeout(timeoutMs)
+      })
+      const texto = await resp.text()
+      let data = null
+      try { data = JSON.parse(texto) } catch {}
+      if (resp.status === 401 && intento === 1) {
+        ultimoError = new Error("Spotify rechazó el token")
+        spotifyTokenCache.expira = 0
+        continue
+      }
+      if (!resp.ok || !data) throw new Error(`Spotify respondió HTTP ${resp.status}`)
+      if (Array.isArray(data.errors) && data.errors.length) {
+        const msg = data.errors[0]?.message || "error de búsqueda"
+        if (intento === 1 && /persisted|hash|token/i.test(msg)) {
+          ultimoError = new Error(`Spotify: ${msg}`)
+          spotifyTokenCache.expira = 0
+          continue
+        }
+        throw new Error(`Spotify: ${msg}`)
+      }
+      return data.data || {}
+    } catch (e) {
+      ultimoError = e
+      if (intento >= 2 || !/token|401|persisted|hash/i.test(String(e?.message || e))) throw e
+    }
+  }
+  throw ultimoError || new Error("Spotify no respondió")
+}
+
+function spotifyArtistas(track) {
+  const lista = []
+  const agregar = (a) => {
+    const nombre = a?.profile?.name || a?.name || ""
+    if (nombre && !lista.includes(nombre)) lista.push(nombre)
+  }
+  if (Array.isArray(track?.artists?.items)) {
+    track.artists.items.forEach(agregar)
+  } else {
+    const primeros = Array.isArray(track?.firstArtist?.items) ? track.firstArtist.items : []
+    const otros = Array.isArray(track?.otherArtists?.items) ? track.otherArtists.items : []
+    primeros.forEach(agregar)
+    otros.forEach(agregar)
+  }
+  return lista
+}
+
+function spotifyTrackDesde(track) {
+  const id = String(track?.id || String(track?.uri || "").split(":").pop() || "").trim()
+  const fuentes = track?.albumOfTrack?.coverArt?.sources || []
+  const portada = (fuentes.slice().sort((a, b) => (Number(b?.width) || 0) - (Number(a?.width) || 0))[0]?.url) || ""
+  const artistas = spotifyArtistas(track)
+  return {
+    titulo: String(track?.name || "").trim(),
+    artista: artistas.join(", "),
+    artista_principal: artistas[0] || "",
+    album: String(track?.albumOfTrack?.name || "").trim(),
+    genero: "",
+    duracion: Math.round(Number(track?.duration?.totalMilliseconds || 0) / 1000) || 0,
+    fecha: String(track?.albumOfTrack?.date?.isoString || ""),
+    miniatura: portada,
+    explicito: String(track?.contentRating?.label || "").toUpperCase().includes("EXPLICIT"),
+    spotify_id: id,
+    spotify_url: id ? `https://open.spotify.com/track/${id}` : ""
+  }
+}
+
+function spotifyPuntaje(track, consulta) {
+  const q = normSpotifyTexto(consulta)
+  const titulo = normSpotifyTexto(track?.titulo)
+  const artista = normSpotifyTexto(track?.artista)
+  const album = normSpotifyTexto(track?.album)
+  if (!q) return 0
+  const tokens = q.split(" ").filter((t) => t.length > 1 || /\d/.test(t))
+  const total = tokens.length || 1
+  let score = 0
+  if (titulo === q) score += 120
+  else if (titulo.startsWith(q)) score += 70
+  else if (q.startsWith(titulo)) score += 50
+  if (titulo.includes(q)) score += 40
+  let enTitulo = 0
+  let enArtista = 0
+  let enAlbum = 0
+  for (const t of tokens) {
+    if (titulo.includes(t)) enTitulo += 1
+    if (artista.includes(t)) enArtista += 1
+    if (album.includes(t)) enAlbum += 1
+  }
+  score += (enTitulo / total) * 45 + (enArtista / total) * 30 + (enAlbum / total) * 10
+  const principal = normSpotifyTexto(track?.artista_principal)
+  if (principal && q.includes(principal)) score += 20
+  return score
+}
+
+async function spotifyBuscar(consulta, limite = 10) {
+  const texto = String(consulta || "").trim()
+  if (!texto) throw new Error("falta el texto para buscar en Spotify")
+  const data = await spotifyPathfinder("searchDesktop", SPOTIFY_SEARCH_HASH, {
+    searchTerm: texto,
+    offset: 0,
+    limit: Math.max(1, Math.min(10, limite)),
+    numberOfTopResults: 5,
+    includeAudiobooks: false,
+    includePreReleases: true,
+    includeAlbumPreReleases: false,
+    includeAuthors: false,
+    includeEpisodeContentRatingsV2: false
+  })
+  const items = Array.isArray(data?.searchV2?.tracksV2?.items) ? data.searchV2.tracksV2.items : []
+  const tracks = []
+  items.forEach((item) => {
+    const raw = item?.item?.data || item?.data || item?.item || item
+    const track = spotifyTrackDesde(raw)
+    if (track.titulo && track.spotify_id) tracks.push(track)
+  })
+  if (!tracks.length) return []
+  return tracks
+    .map((track, orden) => ({ track, orden, score: spotifyPuntaje(track, texto) }))
+    .sort((a, b) => b.score - a.score || a.orden - b.orden)
+    .map((x) => x.track)
+}
+
+async function spotifyDetalleTrack(id) {
+  const data = await spotifyPathfinder("getTrack", SPOTIFY_TRACK_HASH, { uri: `spotify:track:${id}` })
+  const raw = data?.trackUnion
+  if (!raw) throw new Error("Spotify no encontró ese track")
+  return spotifyTrackDesde(raw)
+}
+
+async function spotifyResolverLink(entrada) {
+  const texto = String(entrada || "").trim()
+  if (!/open\.spotify\.com|spotify:track|spoti\.fi/i.test(texto)) return ""
+  const directo = texto.match(/spotify:track:([A-Za-z0-9]{10,})/) || texto.match(/\/track\/([A-Za-z0-9]{10,})/)
+  if (directo) return directo[1]
+  try {
+    const resp = await fetch(texto, { redirect: "follow", headers: { "User-Agent": SPOTIFY_UA }, signal: AbortSignal.timeout(15000) })
+    const final = String(resp.url || "")
+    const m = final.match(/\/track\/([A-Za-z0-9]{10,})/)
+    return m ? m[1] : ""
+  } catch {
+    return ""
+  }
+}
+
+async function spotifyInfoDeEntrada(entrada) {
+  const texto = String(entrada || "").trim()
+  const idLink = await spotifyResolverLink(texto)
+  if (idLink) {
+    try {
+      const info = await spotifyDetalleTrack(idLink)
+      if (info.titulo) return info
+    } catch (e) {
+      console.log(`[SPOTIFY] no pude leer el link con Spotify: ${String(e?.message || e).slice(0, 120)}`)
+    }
+  }
+
+  if (/^https?:\/\//i.test(texto) || /spotify:/i.test(texto)) return null
+  let lista = []
+  try {
+    lista = await spotifyBuscar(texto, 10)
+  } catch (e) {
+
+    console.log(`[SPOTIFY] búsqueda en Spotify falló: ${String(e?.message || e).slice(0, 120)}`)
+    return null
+  }
+
+  if (lista.length && spotifyPuntaje(lista[0], texto) >= 20) {
+    const mejor = lista[0]
+    try {
+      const detalle = await spotifyDetalleTrack(mejor.spotify_id)
+      return { ...mejor, ...detalle, miniatura: mejor.miniatura || detalle.miniatura, artista_principal: mejor.artista_principal || detalle.artista_principal, fecha: detalle.fecha || mejor.fecha }
+    } catch (e) {
+      console.log(`[SPOTIFY] detalle del track falló: ${String(e?.message || e).slice(0, 120)}`)
+      return mejor
+    }
+  }
+
+  const error = new Error("No encontré esa canción en Spotify. Probá con el título y el artista.")
+  error.sinResultados = true
+  throw error
+}
+
+async function zetaCoreSpotify(url, prefix) {
+  const entrada = String(url || "").trim()
+  let info = await spotifyInfoDeEntrada(entrada)
+
+  if (!info) {
+    try {
+      const data = await zetaCoreJson("/spotify", new URLSearchParams({ query: entrada }))
+      if (data?.titulo || data?.artista) info = data
+    } catch {}
+  }
+
+  const titulo = String(info?.titulo || "").trim()
+  const artista = String(info?.artista || info?.artista_principal || "").trim()
+  const consultaYT = [artista, titulo].filter(Boolean).join(" ").trim() || entrada
+  if (consultaYT.trim()) {
+
+    try {
+      const { xcasperMeta, xcasperDescargar } = await import("./lib/xcasper.js")
+      const mx = await xcasperMeta(consultaYT.trim())
+      const vid = mx?.videoId
+      if (vid) {
+        const r = await xcasperDescargar(vid, "audio")
+        if (r?.archivo) return { file: r.archivo, tipo: "audio", info, aviso: info?.aviso || "" }
+      }
+    } catch (e) {
+      console.log(`[SPOTIFY] YouTube (xcasper) fallo: ${String(e?.message || e).slice(0, 120)}`)
+    }
+
+    try {
+      const file = await zetaCoreYt(consultaYT.trim(), "audio", prefix)
+      if (file) return { file, tipo: "audio", info, aviso: info?.aviso || "" }
+    } catch (e) {
+      console.log(`[SPOTIFY] YouTube (zeta-core) fallo: ${String(e?.message || e).slice(0, 120)}`)
+    }
+  }
+
+  try {
+    const data = await zetaCoreJson("/spotify", new URLSearchParams({ query: consultaYT.trim() || entrada }))
+    const misma = !titulo || !data?.titulo || normSpotifyTexto(data.titulo) === normSpotifyTexto(titulo)
+    if (misma) {
+      const direct = data?.descarga_directa
+      if (direct && !/itunes\.apple\.com/i.test(String(direct))) {
+        const file = await zetaCoreSaveFile(String(direct), prefix, "audio")
+        return { file, tipo: "audio", info: info || data, aviso: data?.aviso || "" }
+      }
+      if (data?.preview) {
+        const file = await zetaCoreSaveFile(String(data.preview), prefix, "audio")
+        return { file, tipo: "audio", info: info || data, aviso: "Solo preview de 30s" }
+      }
+    }
+  } catch {}
+  throw new Error(info?.message || "no se pudo descargar el audio de Spotify")
 }
 
 async function zetaCorePin(query, limit = 5) {
@@ -1370,7 +2567,7 @@ async function zetaCoreTtSearch(query, limit = 5) {
     } catch (e) {
       lastError = e
       const msg = String(e?.message || e)
-      // BUSQUEDA_INESTABLE: la API avisa que es intermitente y pide reintentar.
+
       if (!(msg.includes("BUSQUEDA_INESTABLE") || msg.includes("fuentes de busqueda")) || intento >= 2) throw e
       await sleepMs(2500)
     }
@@ -1393,10 +2590,7 @@ async function zetaCoreTtSearchOnce(query, limit = 5) {
 
 async function mediaFile(videoId, kind) {
   const prefix = `zenith_${kind}_${Date.now()}_${Math.floor(Math.random() * 100000)}`
-  // YouTube se descarga EXCLUSIVAMENTE via ZETA-CORE (la web API propia del dueno).
-  // Sin scraping local, sin yt-dlp, sin otras APIs ni fuentes: si ZETA-CORE no
-  // puede, se informa rapido con el motivo real (IP_BLOQUEADA reintentable ya se
-  // reintenta dentro de zetaCoreDlRetry aprovechando la rotacion de IP de Vercel).
+
   try {
     const file = await zetaCoreYt(videoId, kind, prefix)
     if (kind === "audio") {
@@ -1567,7 +2761,7 @@ async function resolveVideo(input) {
   const scraped = await searchVideoId(raw)
   if (scraped) return scraped
 
-  const coreBusqueda = await zetaCoreJson("/ytsearch", new URLSearchParams({ query: raw, limit: "1" })).catch(() => null)
+  const coreBusqueda = await zetaCoreJson("/ytsearch", new URLSearchParams({ query: raw, limit: "1" }), 8000).catch(() => null)
   const coreUrl = String(coreBusqueda?.resultados?.[0]?.url || "")
   const coreId = coreUrl ? extractVideoId(coreUrl) : null
   if (coreId) return coreId
@@ -1674,7 +2868,7 @@ export async function diagnose() {
   const binary = await ensureYtDlp()
   if (binary) {
     try {
-      const { stdout } = await execAsync(`"${binary}" --version`, { timeout: 30000 })
+      const { stdout } = await execAsync(`"${binary}" --version`, { timeout: 60000 })
       lines.push(`yt-dlp: ${String(stdout).trim()} (${binary})`)
     } catch (e) {
       lines.push(`yt-dlp: presente pero falla al ejecutar (${binary})`)
@@ -1743,9 +2937,6 @@ function numeroDe(v) {
   return Number.isFinite(n) && n > 0 ? n : null
 }
 
-// Datos publicos del video (titulo, canal, visitas, likes y duracion) sacados de
-// la propia pagina de YouTube: la API de descargas no siempre los manda y la
-// ficha de #play2 se quedaba sin esos campos.
 async function metaVistaYoutube(videoId) {
   if (!videoId) return null
   const urls = [
@@ -1764,12 +2955,17 @@ async function metaVistaYoutube(videoId) {
         numeroDe(cuerpo.match(/junto con ([\d.,]+) personas/i)?.[1]) ??
         numeroDe(cuerpo.match(/"likeCount":"?(\d+)"?/)?.[1]) ??
         numeroDe(detalles.likeCount)
+      const micro = player?.microformat?.playerMicroformatRenderer || {}
+      const publicacion = String(
+        cuerpo.match(/"publishDate":"([^"]+)"/)?.[1] || micro.publishDate || micro.uploadDate || ""
+      ).slice(0, 10)
       const datos = {
         titulo: String(detalles.title || "").trim(),
         canal: String(detalles.author || "").trim(),
         visitas: numeroDe(detalles.viewCount),
         likes,
         duracion: Number(detalles.lengthSeconds) || 0,
+        publicacion,
         miniatura: detalles.thumbnail?.thumbnails?.slice(-1)?.[0]?.url || ""
       }
       if (datos.titulo || datos.canal || datos.visitas || datos.likes || datos.duracion) return datos
@@ -1780,8 +2976,43 @@ async function metaVistaYoutube(videoId) {
 
 export async function zetaCorePlayMeta(query, kind) {
   const texto = String(query || "").trim()
+
+  try {
+    const data = await nexuryGet(`/api/youtube?query=${encodeURIComponent(texto)}&type=${kind === "audio" ? "audio" : "video"}`)
+    const videoId = extractVideoId(String(data?.videoId || "")) || extractVideoId(String(data?.url || "")) || extractVideoId(texto) || null
+    const duracionTexto = typeof data?.duration === "object" ? (data.duration.text || "") : (data?.duration || "")
+    const meta = {
+      videoId,
+      titulo: data?.title || "",
+      canal: data?.author || "",
+      visitas: numeroDe(data?.views),
+      likes: 0,
+      duracion: nexuryDuracionSegundos(duracionTexto),
+      link: String(data?.url || enlaceDeYouTube(texto)),
+      miniatura: data?.thumbnail || "",
+      descargaDirecta: String(data?.download?.url || "").trim(),
+      consulta: texto
+    }
+    if (meta.videoId && (!meta.canal || !meta.visitas || !meta.duracion)) {
+      try {
+        const extra = await metaVistaYoutube(meta.videoId)
+        if (extra) {
+          meta.titulo = meta.titulo || extra.titulo
+          meta.canal = meta.canal || extra.canal
+          meta.visitas = meta.visitas || extra.visitas
+          meta.likes = meta.likes || extra.likes
+          meta.duracion = meta.duracion || extra.duracion
+          meta.miniatura = meta.miniatura || extra.miniatura
+        }
+      } catch (e) {}
+    }
+    return meta
+  } catch (eNexury) {
+
+  }
   const params = new URLSearchParams(/^https?:\/\//i.test(texto) ? { url: texto } : { query: texto })
-  if (kind !== "audio") params.set("quality", "720p")
+
+  if (kind !== "audio") params.set("quality", "1080p")
   const data = await zetaCoreJsonReintentado(kind === "audio" ? "/ytmp3" : "/ytmp4", params)
   if (data?.aviso) log(`ZETA-CORE aviso: ${String(data.aviso).slice(0, 120)}`)
   const videoId = extractVideoId(String(data?.videoId || "")) || extractVideoId(String(data?.link || "")) || extractVideoId(texto) || null
@@ -1885,31 +3116,32 @@ async function descargarZetaDirecto(directo, config, claves) {
   }
   if (config.bypass) headers["x-vercel-protection-bypass"] = config.bypass
   for (let intento = 1; intento <= 3; intento++) {
+    const archivoTemporal = path.join(root, `juvia_zeta_directo_${Date.now().toString(36)}.part`)
     try {
-      const respuesta = await axios.get(directo, { responseType: "arraybuffer", timeout: 60000, headers, maxRedirects: 5 })
-      const buffer = Buffer.from(respuesta?.data || [])
-      const ct = String(respuesta?.headers?.["content-type"] || respuesta?.headers?.["Content-Type"] || "")
+      await descargarArchivo(directo, archivoTemporal, { headers, timeout: 600000, minimo: 1 })
+      const buffer = fs.readFileSync(archivoTemporal)
+      try { fs.rmSync(archivoTemporal, { force: true }) } catch {}
       const pareceJson = buffer.length && (buffer[0] === 0x7b || buffer[0] === 0x5b)
       const pareceHtml = buffer.length && buffer[0] === 0x3c
-      if (pareceJson || /json/i.test(ct)) {
+      if (pareceJson) {
         let data = null
-        try {
-          data = JSON.parse(buffer.toString("utf8"))
-        } catch {}
+        try { data = JSON.parse(buffer.toString("utf8")) } catch {}
         if (data && (data.ok === false || data.error || data.message)) {
           const e = new Error(mensajeDeCuerpoJson(data, "la API no devolvio el archivo"))
-          e.status = Number(respuesta?.status) === 200 ? 502 : Number(respuesta?.status) || 0
+          e.status = 502
           e.reintentar = data?.reintentar === true
           throw e
         }
-      } else if (/html/i.test(ct) || pareceHtml) {
+      } else if (pareceHtml) {
         throw new Error("el enlace de descarga devolvio HTML en lugar del archivo (token del CDN vencido)")
       }
       if (!buffer.length) throw new Error("archivo vacío de ZETA-CORE")
       if (buffer.length < 1024) throw new Error("el archivo recibido es demasiado chico para ser un media valido")
       return buffer
     } catch (e) {
-      const status = Number(e?.response?.status || e?.status) || 0
+      try { fs.rmSync(archivoTemporal, { force: true }) } catch {}
+      let status = Number(e?.response?.status || e?.status) || 0
+      if (!status) { const m = String(e?.message || "").match(/HTTP (\d+)/); if (m) status = Number(m[1]) }
       let reintentar = e?.reintentar === true
       let mensaje = String(e?.message || e)
       if (status && e?.response?.data) {
@@ -1940,11 +3172,15 @@ async function descargarZetaDirecto(directo, config, claves) {
 }
 
 export async function zetaCorePlayDl(meta, kind) {
+  try {
   if (!meta || typeof meta !== "object") meta = { descargaDirecta: meta, videoId: meta }
   const config = zetaCoreConfig()
   const claves = zetaCoreDlClaves()
-  const wrapperDe = (id) =>
-    `${config.base}/dl?${new URLSearchParams({ query: String(id), kind: kind === "audio" ? "audio" : "video" }).toString()}`
+  const wrapperDe = (id) => {
+    const params = new URLSearchParams({ query: String(id), kind: kind === "audio" ? "audio" : "video" })
+    if (kind !== "audio") params.set("quality", "1080p")
+    return `${config.base}/dl?${params.toString()}`
+  }
   let directo = String(meta.descargaDirecta || "").trim() || (meta.videoId ? wrapperDe(meta.videoId) : "")
   if (!/^https?:\/\//i.test(directo)) throw new Error("la API no devolvio enlace de descarga")
   let wrapperProbado = Boolean(meta.videoId) && directo === wrapperDe(meta.videoId)
@@ -1988,12 +3224,26 @@ export async function zetaCorePlayDl(meta, kind) {
       directo = nuevo
     }
   }
-  throw ultimoError || new Error("fallo la descarga de ZETA-CORE")
+  } catch (eZeta) {
+
+    throw eZeta
+  }
+}
+
+export async function descargarYoutubeLocal(consulta, tipo = "video", opciones = {}) {
+  const texto = String(consulta || "").trim()
+  if (!texto) throw new Error("no encontré ese video en YouTube")
+  const videoId = extractVideoId(texto) || (await resolveVideo(texto))
+  if (!videoId) throw new Error("no encontré ese video en YouTube")
+  const esAudio = tipo === "audio"
+  const r = await descargarConCapas(consulta, esAudio ? "audio" : "video", { ...opciones, videoId })
+  return { archivo: r.archivo, titulo: r.titulo || "", tipo: esAudio ? "audio" : "video", videoId }
 }
 
 export {
   ensureYtDlp,
   ensureFfmpeg,
+  checkCookiesSession,
   resolveVideo,
   searchVideos,
   mediaFile,
@@ -2002,6 +3252,7 @@ export {
   patchedStream,
   customApiInfo,
   customApiDownloadUrl,
+  zetaCoreFacebookInfo,
   zetaCoreBase,
   zetaCoreYt,
   zetaCoreMeta,
@@ -2010,8 +3261,13 @@ export {
   zetaCoreX,
   zetaCoreInstagram,
   zetaCoreFacebook,
+  zetaCoreSpotify,
+  spotifyBuscar,
+  spotifyDetalleTrack,
   zetaCoreTtSearch,
-  zetaCorePin
+  zetaCorePin,
+  metaVistaYoutube,
+  descargarConCapas
 }
 
 log(`cookies: ${readCookiesHeader() ? "sí" : "no (subí cookies.txt si YouTube bloquea la IP del servidor)"}`)
