@@ -3,7 +3,6 @@ import path from "path"
 import { Readable } from "stream"
 import { spawn } from "child_process"
 import { panel } from "../../lib/handler.js"
-import { captionFicha } from "../../lib/legacy-bridge.js"
 import ffmpegPath from "ffmpeg-static"
 
 const AUDIO_CMDS = ["play", "mp3", "ytaudio", "ytmp3", "musica", "cancion", "audio"]
@@ -63,20 +62,21 @@ function normalizarMeta(search, download) {
 }
 
 function buildDesign(meta, tipo) {
-  try {
-    const esVideo = tipo === "VIDEO"
-    const datos = {
-      titulo: meta?.title || "",
-      canal: meta?.author || "",
-      duracion: duracionSegundos(meta),
-      visitas: meta?.views || "",
-      link: meta?.url || "",
-      videoId: (String(meta?.url || "").match(/(?:v=|youtu\.be\/|shorts\/|embed\/|live\/)([A-Za-z0-9_-]{11})/) || [])[1] || ""
-    }
-    return captionFicha(datos, esVideo ? "video" : "audio")
-  } catch {
-    return ""
-  }
+  const etiqueta = tipo === "VIDEO" ? "𝐕𝐈𝐃𝐄𝐎" : "𝐀𝐔𝐃𝐈𝐎"
+  const duracion = typeof meta.duration === "object" ? (meta.duration.text || "") : (meta.duration || "")
+  return [
+    `🗽⃢⃢🗿 「 ✦ ${etiqueta} ✦ 」 🗽⃢⃢🗿`,
+    "┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈",
+    `𝐂𝐚𝐧𝐚𝐥: ${meta.author || ""}`,
+    `𝐓𝐢𝐭𝐮𝐥𝐨: ${meta.title || ""}`,
+    `𝐋𝐢𝐧𝐤: ${meta.url || ""}`,
+    `𝐕𝐢𝐬𝐢𝐭𝐚𝐬: ${meta.views || ""}`,
+    `𝐃𝐮𝐫𝐚𝐜𝐢𝐨𝐧: ${duracion}`,
+    `𝐏𝐮𝐛𝐥𝐢𝐜𝐚𝐝𝐨: ${meta.publishDate || ""}`,
+    `𝐃𝐞𝐬𝐜𝐫𝐢𝐩𝐜𝐢𝐨𝐧: ${String(meta.description || "").slice(0, 220)}`,
+    "┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈",
+    "( :̲̅:̲̅:[̲̅:★:]̲̅:̲̅:̲̅:̲̅ ) 𝐉𝐮𝐯𝐢𝐚𝐁𝐨𝐭-𝐌𝐃/𝐎𝐅𝐂"
+  ].join("\n")
 }
 
 async function downloadFile(url, destino) {
@@ -306,7 +306,7 @@ export default {
         { quoted: msg.mensaje || undefined }
       )
     } else {
-      if (design) await msg.reply(design)
+      await msg.reply(design)
       if (esAudio) {
         await sock.sendMessage(
           msg.chat,
