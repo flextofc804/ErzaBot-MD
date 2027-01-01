@@ -8,6 +8,7 @@ export default {
   admin: false,
   botAdmin: false,
   owner: false,
+  soloPrincipal: true,
   description: "Cierra la sesión de un sub-bot y borra sus datos",
   async execute(sock, m, args, ctx) {
     if (!ctx.subbotManager) {
@@ -15,17 +16,16 @@ export default {
       return
     }
 
-    const propio = soloDigitos(m.senderNumber || "")
+    const propio = m.senderEsLid ? soloDigitos(m.numeroReal || "") : soloDigitos(m.senderNumber || "")
     const numero = soloDigitos(args[0] || "") || propio
 
     if (!/^\d{8,13}$/.test(numero)) {
       await m.reply(
         panel(
-          "USO DEL COMANDO",
+          "¿QUÉ SUB-BOT BORRAMOS?",
           [
-            "> Borra la sesión de un sub-bot:",
-            "> *" + ctx.prefix + "delbot 5491127289595*",
-            "> También podés escribir solo *" + ctx.prefix + "delbot* desde el número del sub-bot"
+            `> Uso de comando: \`${ctx.prefix}delbot\` + número`,
+            `> Ejemplo: *${ctx.prefix}delbot* 5491127289595`
           ].join("\n")
         )
       )
@@ -52,7 +52,7 @@ export default {
             `> 📴 +${numero} fue desconectado`,
             resultado.borrado ? "> 🧹 Su carpeta de sesión se borró del servidor" : "> ⚠️ No se pudo borrar la carpeta de sesión",
             "> ✅ El bot principal y los demás sub-bots siguen funcionando",
-            `> 🔗 Para volver a vincularlo: *${ctx.prefix}code ${numero}*`
+            `> 🔗 Para volver a vincularlo: ${ctx.prefix}code ${numero}`
           ].join("\n")
         )
       )

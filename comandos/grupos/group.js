@@ -28,11 +28,12 @@ export default {
     const saveDB = ctx.guardarDB
     const getGroupMeta = (s, j) => obtenerMetaGrupo(s, j || from)
 
-if (!isGroup) {
-  await reply("Este comando solo funciona en grupos")
-  return
-}
-const groupMeta = await getGroupMeta(sock, from)
-await reply(`${panel(`INFO GRUPO`, `> Nombre: ${groupMeta.subject}\n> Miembros: ${groupMeta.participants.length}\n> Creado: ${new Date(groupMeta.creation * 1000).toLocaleDateString()}\n> Descripción: ${groupMeta.desc || "Sin descripción"}`)}`)
+    if (!isGroup) {
+      await reply("Este comando solo funciona en grupos")
+      return
+    }
+    const groupMeta = await getGroupMeta(sock, from)
+    const cuerpo = "> Nombre: " + groupMeta.subject + "\n> Miembros: " + groupMeta.participants.length + "\n> Creado: " + new Date(groupMeta.creation * 1000).toLocaleDateString() + "\n> Descripción: " + (groupMeta.desc || "Sin descripción")
+    await reply(panel("INFO GRUPO", cuerpo))
   }
 }

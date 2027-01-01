@@ -63,7 +63,7 @@ if (sub === "off" || sub === "reset" || sub === "default") {
   return
 }
 if (sub !== "add" && sub !== "del") {
-  await reply(`Prefijos actuales: ${prefijosActuales().join(" ")}\nUso: ${config.prefix}setprefix add <caracter> | ${config.prefix}setprefix del <caracter> | ${config.prefix}setprefix off\nEj: #setprefix add >`)
+  await reply(`Prefijos actuales: ${prefijosActuales().join(" ")}\nUso: ${config.prefix}setprefix add <caracter> | ${config.prefix}setprefix del <caracter> | ${config.prefix}setprefix off\nEjemplo: #setprefix add >`)
   return
 }
 const nuevo = String(args[1] || "")

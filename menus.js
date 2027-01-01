@@ -221,8 +221,7 @@ const menuCategories = {
         title: "🎬 YOUTUBE",
         items: [
           { cmd: "play", aliases: ["audio", "mp3", "playaudio", "ytaudio", "song", "musica"], desc: "audio de YouTube" },
-          { cmd: "play2", aliases: ["playvideo", "video"], desc: "video de YouTube" },
-          { cmd: "mp4", aliases: ["ytmp4"], desc: "video de YouTube en mp4" },
+          { cmd: "play2", aliases: ["playvideo", "video", "mp4", "ytmp4"], desc: "video de YouTube" },
           { cmd: "ytsearch", aliases: ["search"], desc: "buscar en YouTube" }
         ]
       },
@@ -310,7 +309,9 @@ const menuCategories = {
         title: "🚪 GRUPOS",
         items: [
           { cmd: "leave", desc: "salir del grupo" },
-          { cmd: "autojoin", desc: "auto unirse" }
+          { cmd: "autojoin", desc: "auto unirse" },
+          { cmd: "subbots on", desc: "que respondan los sub-bots del grupo" },
+          { cmd: "subbots off", desc: "que responda solo el bot oficial" }
         ]
       },
       {
@@ -347,6 +348,7 @@ const menuCategories = {
       {
         title: "📮 OTROS",
         items: [
+          { cmd: "owner", desc: "contacto del dueño" },
           { cmd: "setlang", desc: "cambiar idioma" },
           { cmd: "suggest", desc: "mandar una sugerencia" }
         ]

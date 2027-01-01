@@ -21,7 +21,7 @@ async function cargarPlugins() {
         const plugin = mod?.default
         if (!plugin) continue
         if (!Array.isArray(plugin.comandos) || !plugin.comandos.length || typeof plugin.ejecutar !== "function") {
-          console.error(`[PLUGINS] ${categoria}/${nombre} ignorado (falta default con comandos[] y ejecutar())`)
+          if (process.env.PLUGINS_DEBUG === "1") console.error(`[PLUGINS] ${categoria}/${nombre} ignorado (falta default con comandos[] y ejecutar())`)
           continue
         }
         lista.push({
@@ -31,7 +31,7 @@ async function cargarPlugins() {
           ayuda: String(plugin.ayuda || ""),
           ejecutar: plugin.ejecutar
         })
-        console.log(`[PLUGINS] cargado ${categoria}/${nombre}: ${lista[lista.length - 1].comandos.join(", ")}`)
+        if (process.env.PLUGINS_DEBUG === "1") console.log(`[PLUGINS] cargado ${categoria}/${nombre}: ${lista[lista.length - 1].comandos.join(", ")}`)
       } catch (e) {
         console.error(`[PLUGINS] error cargando ${categoria}/${nombre}: ${String(e?.message || e)}`)
       }

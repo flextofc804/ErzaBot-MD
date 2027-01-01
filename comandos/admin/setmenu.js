@@ -1,4 +1,7 @@
+import { fileURLToPath } from "url"
 import { panel, downloadMediaMessage, fs, path, pino, loadSharp } from "../../lib/legacy-bridge.js"
+
+const RAIZ = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..")
 
 function esUrl(valor) {
   return /^https?:\/\//i.test(String(valor || ""))
@@ -42,7 +45,7 @@ export default {
 
     if (["off", "quitar", "borrar", "reset", "delete"].includes(opcion)) {
       if (!valorPrevio) {
-        await m.reply(panel("IMAGEN DEL MENÚ", `> *${etiqueta}* no tenía una imagen propia\n> Está usando la imagen por defecto`))
+        await m.reply(panel("IMAGEN DEL MENÚ", `> ${etiqueta} no tenía una imagen propia\n> Está usando la imagen por defecto`))
         return
       }
       borrarArchivo(valorPrevio)
@@ -52,7 +55,7 @@ export default {
         delete db.settings.menuImage
       }
       ctx.guardarDB()
-      await m.reply(panel("IMAGEN DEL MENÚ", `> 🗑️ Imagen propia de *${etiqueta}* eliminada\n> Vuelve a la imagen por defecto`))
+      await m.reply(panel("IMAGEN DEL MENÚ", `> 🗑️ Imagen propia de ${etiqueta} eliminada\n> Vuelve a la imagen por defecto`))
       return
     }
 
@@ -66,11 +69,11 @@ export default {
           "IMAGEN DEL MENÚ",
           [
             `> Mandá una imagen con el comando en el pie:`,
-            `> *${prefijo}setmenu* (respondiendo a una foto)`,
-            `> o *${prefijo}setmenu https://...*`,
+            `> ${prefijo}setmenu (respondiendo a una foto)`,
+            `> o ${prefijo}setmenu https://...`,
             "",
             `> Para volver a la imagen por defecto:`,
-            `> *${prefijo}setmenu off*`
+            `> ${prefijo}setmenu off`
           ].join("\n")
         )
       )
@@ -87,11 +90,11 @@ export default {
         const info = await sharp(buffer).metadata()
         if (!info.width || !info.height) throw new Error("el archivo no es una imagen válida")
         const jpeg = await sharp(buffer).jpeg({ quality: 92 }).toBuffer()
-        const carpeta = path.join(process.cwd(), "assets", "menus")
+        const carpeta = path.join(RAIZ, "assets", "menus")
         fs.mkdirSync(carpeta, { recursive: true })
         const archivo = path.join(carpeta, `${esSubBot ? "sub" : "principal"}-${numero || "bot"}.jpg`)
         fs.writeFileSync(archivo, jpeg)
-        valor = path.relative(process.cwd(), archivo)
+        valor = archivo
       } catch (error) {
         await m.reply(panel("IMAGEN DEL MENÚ", `> No pude guardar esa imagen 😕\n> ${String(error?.message || error).slice(0, 160)}`))
         return
@@ -113,9 +116,9 @@ export default {
       panel(
         "IMAGEN DEL MENÚ",
         [
-          `> ✅ Imagen guardada para *${etiqueta}*`,
-          `> Mandá *${prefijo}menu* para verla`,
-          `> Para quitarla: *${prefijo}setmenu off*`
+          `> ✅ Imagen guardada para ${etiqueta}`,
+          `> Mandá ${prefijo}menu para verla`,
+          `> Para quitarla: ${prefijo}setmenu off`
         ].join("\n")
       )
     )

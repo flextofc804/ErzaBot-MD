@@ -1,0 +1,173 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Admin Panel - Bot</title>
+<style>
+  :root { --bg:#0f1115; --card:#1a1d24; --text:#e6e6e6; --muted:#9aa0a6; --accent:#4f8cff; --danger:#ff5c5c; }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--text);font-family:system-ui,Segoe UI,Roboto,sans-serif}
+  .login{display:flex;align-items:center;justify-content:center;height:100vh}
+  .card{background:var(--card);padding:24px;border-radius:12px;width:320px}
+  input,select,button{width:100%;padding:10px;margin:6px 0;border-radius:8px;border:1px solid #2a2f3a;background:#0f1115;color:var(--text)}
+  button{background:var(--accent);border:none;cursor:pointer;font-weight:600}
+  button.danger{background:var(--danger)}
+  .app{display:none}
+  .sidebar{position:fixed;left:0;top:0;bottom:0;width:220px;background:var(--card);padding:16px}
+  .main{margin-left:220px;padding:20px}
+  .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px}
+  .stat{background:var(--card);padding:16px;border-radius:10px}
+  table{width:100%;border-collapse:collapse;margin-top:12px}
+  th,td{padding:8px;border-bottom:1px solid #2a2f3a;text-align:left;font-size:14px}
+  .tabs button{width:auto;margin-right:8px}
+  .hidden{display:none}
+  canvas{max-width:100%}
+</style>
+</head>
+<body>
+<div id="login" class="login">
+  <div class="card">
+    <h2>Login Admin</h2>
+    <input id="pwd" type="password" placeholder="Contraseña" />
+    <button onclick="login()">Entrar</button>
+    <p id="lerr" style="color:#ff5c5c"></p>
+  </div>
+</div>
+
+<div id="app" class="app">
+  <div class="sidebar">
+    <h3>Panel</h3>
+    <button onclick="show('dash')">Dashboard</button>
+    <button onclick="show('users')">Usuarios</button>
+    <button onclick="show('payments')">Pagos</button>
+    <button onclick="show('settings')">Ajustes</button>
+    <button onclick="logout()" class="danger">Salir</button>
+  </div>
+  <div class="main">
+    <div id="dash">
+      <h2>Dashboard</h2>
+      <div class="grid">
+        <div class="stat"><div>Usuarios</div><h3 id="sUsers">-</h3></div>
+        <div class="stat"><div>Comandos hoy</div><h3 id="sCmds">-</h3></div>
+        <div class="stat"><div>Ingresos hoy</div><h3 id="sIng">-</h3></div>
+        <div class="stat"><div>Pagos pendientes</div><h3 id="sPend">-</h3></div>
+      </div>
+      <canvas id="chart" height="120"></canvas>
+    </div>
+    <div id="users" class="hidden">
+      <h2>Usuarios</h2>
+      <table><thead><tr><th>ID</th><th>Numero</th><th>Rango</th><th>Cmds hoy</th><th>Acciones</th></tr></thead><tbody id="usersBody"></tbody></table>
+    </div>
+    <div id="payments" class="hidden">
+      <h2>Pagos</h2>
+      <div class="tabs">
+        <button onclick="loadPayments()">Todos</button>
+        <button onclick="loadPayments('pendiente')">Pendientes</button>
+      </div>
+      <table><thead><tr><th>ID</th><th>Numero</th><th>Paquete</th><th>Monto</th><th>Estado</th><th>Accion</th></tr></thead><tbody id="payBody"></tbody></table>
+    </div>
+    <div id="settings" class="hidden">
+      <h2>Ajustes</h2>
+      <label>Mantenimiento</label>
+      <select id="maint"><option value="false">Desactivado</option><option value="true">Activado</option></select>
+      <button onclick="saveMaint()">Guardar</button>
+    </div>
+  </div>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+<script>
+  const API = '';
+  let token = localStorage.getItem('token');
+  function headers(){ return { 'Authorization': 'Bearer ' + token, 'Content-Type': 'application/json' }; }
+  async function login(){
+    const password = document.getElementById('pwd').value;
+    const r = await fetch(API+'/api/login', { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({password}) });
+    const d = await r.json();
+    if(!r.ok){ document.getElementById('lerr').textContent = d.error||'error'; return; }
+    token = d.token; localStorage.setItem('token', token);
+    document.getElementById('login').style.display='none';
+    document.getElementById('app').style.display='block';
+    loadAll();
+  }
+  function logout(){ localStorage.removeItem('token'); location.reload(); }
+  function show(name){
+    ['dash','users','payments','settings'].forEach(n=>{
+      document.getElementById(n).classList.toggle('hidden', n!==name);
+    });
+  }
+  async function loadStats(){
+    const r = await fetch(API+'/api/stats', {headers:headers()});
+    const d = await r.json();
+    document.getElementById('sUsers').textContent = d.totalUsers;
+    document.getElementById('sCmds').textContent = d.cmdsHoy;
+    document.getElementById('sIng').textContent = '$'+d.ingresosHoy;
+    document.getElementById('sPend').textContent = d.pendientes;
+  }
+  async function loadUsers(){
+    const r = await fetch(API+'/api/users', {headers:headers()});
+    const d = await r.json();
+    const tb = document.getElementById('usersBody');
+    tb.innerHTML = '';
+    d.forEach(u=>{
+      const tr = document.createElement('tr');
+      tr.innerHTML = `<td>${u.id}</td><td>${u.numero}</td><td>${u.rango}</td><td>${u.comandos_usados_hoy}</td>
+      <td>
+        <select id="rk${u.id}"><option>free</option><option>vip</option><option>premium</option><option>owner</option></select>
+        <button onclick="setRank(${u.id})">Set</button>
+        <button class="danger" onclick="ban(${u.id},1)">Ban</button>
+        <button onclick="ban(${u.id},0)">Unban</button>
+      </td>`;
+      tb.appendChild(tr);
+      document.getElementById('rk'+u.id).value = u.rango;
+    });
+  }
+  async function setRank(id){
+    const rango = document.getElementById('rk'+id).value;
+    await fetch(API+'/api/users/'+id+'/rank', {method:'POST',headers:headers(),body:JSON.stringify({rango,dias:30})});
+    loadUsers();
+  }
+  async function ban(id,banned){
+    await fetch(API+'/api/users/'+id+'/ban', {method:'POST',headers:headers(),body:JSON.stringify({banned})});
+    loadUsers();
+  }
+  async function loadPayments(estado){
+    const q = estado ? '?estado='+estado : '';
+    const r = await fetch(API+'/api/payments'+q, {headers:headers()});
+    const d = await r.json();
+    const tb = document.getElementById('payBody');
+    tb.innerHTML='';
+    d.forEach(p=>{
+      const tr=document.createElement('tr');
+      tr.innerHTML=`<td>${p.id}</td><td>${p.numero}</td><td>${p.paquete}</td><td>$${p.monto}</td><td>${p.estado}</td>
+      <td>${p.estado==='pendiente'?`<button onclick="activate(${p.id})">Activar</button>`:''}</td>`;
+      tb.appendChild(tr);
+    });
+  }
+  async function activate(id){
+    await fetch(API+'/api/payments/'+id+'/activate', {method:'POST',headers:headers()});
+    loadPayments();
+  }
+  async function loadSettings(){
+    const r = await fetch(API+'/api/settings', {headers:headers()});
+    const d = await r.json();
+    document.getElementById('maint').value = d.maintenance;
+  }
+  async function saveMaint(){
+    const v = document.getElementById('maint').value === 'true';
+    await fetch(API+'/api/settings/maintenance', {method:'POST',headers:headers(),body:JSON.stringify({value:v})});
+  }
+  async function loadAll(){
+    await loadStats(); await loadUsers(); await loadPayments(); await loadSettings();
+    const ctx = document.getElementById('chart').getContext('2d');
+    new Chart(ctx, { type:'bar', data:{ labels:['Usuarios'], datasets:[{label:'Total', data:[0]}] } });
+  }
+  if(token){
+    document.getElementById('login').style.display='none';
+    document.getElementById('app').style.display='block';
+    loadAll();
+  }
+</script>
+</body>
+</html>

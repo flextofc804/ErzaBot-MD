@@ -31,7 +31,7 @@ export default {
 if (text.trim()) {
   await spackPorNombre(sock, from, msg, text.trim(), reply)
 } else {
-  const nSpack = Math.min(Math.max(parseInt(args[0]) || 5, 2), 20)
+  const nSpack = Math.min(Math.max(parseInt(args[0]) || 5, 2), 26)
   SPACK_PENDIENTES.set(`${from}|${sender}`, { restantes: nSpack, total: nSpack, buffers: [], vence: Date.now() + 3 * 60 * 1000 })
   await reply(`\ud83d\udce6 *Modo pack de stickers activado*\n\nMandame *${nSpack} imagenes* en el chat (tenes 3 minutos). Cuando llegue la ultima, te las devuelvo todas como stickers.\n\n(Con nombre tambi\u00e9n funca: \`.spack gatitos\` = pack de stickers de gatos)`)
 }

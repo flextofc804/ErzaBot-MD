@@ -19,6 +19,7 @@ export default {
     const isBotAdmin = async () => m.botEsAdmin
     const reply = (texto, extra) => m.reply(texto, extra)
     const replyWithMention = (texto, menciones) => m.replyMencion(texto, menciones)
+    const replyMencion = (texto, menciones) => m.replyMencion(texto, menciones)
     const text = args.join(" ")
     const command = "marry"
     const quoted = m.quoted
@@ -27,6 +28,49 @@ export default {
     const db = ctx.db
     const saveDB = ctx.guardarDB
     const getGroupMeta = (s, j) => obtenerMetaGrupo(s, j || from)
+
+if (!db.settings.pendingMarriages) db.settings.pendingMarriages = {}
+
+if (String(args[0] || "").toLowerCase() === "accept") {
+  const marriage = db.settings.pendingMarriages[sender]
+  if (!marriage) {
+    await reply("No tienes propuestas pendientes")
+    return
+  }
+  if (Date.now() - marriage.timestamp > 5 * 60 * 1000) {
+    delete db.settings.pendingMarriages[sender]
+    saveDB()
+    await reply("La propuesta expiró")
+    return
+  }
+  const marryUser2 = getUserProfile(marriage.from)
+  const marryTarget2 = getUserProfile(sender)
+  if (marryUser2.married || marryTarget2.married) {
+    delete db.settings.pendingMarriages[sender]
+    saveDB()
+    await reply("Uno de los dos ya está casado")
+    return
+  }
+  marryUser2.married = sender
+  marryTarget2.married = marriage.from
+  marryUser2.marryHistory.push({ partner: sender, action: "marry", date: Date.now() })
+  marryTarget2.marryHistory.push({ partner: marriage.from, action: "marry", date: Date.now() })
+  delete db.settings.pendingMarriages[sender]
+  saveDB()
+  await replyMencion(`💍 @${marriage.from.split("@")[0]} y @${sender.split("@")[0]} ahora están casados`, [marriage.from, sender])
+  return
+}
+
+if (String(args[0] || "").toLowerCase() === "reject") {
+  if (!db.settings.pendingMarriages[sender]) {
+    await reply("No tienes propuestas pendientes")
+    return
+  }
+  delete db.settings.pendingMarriages[sender]
+  saveDB()
+  await reply("Propuesta rechazada")
+  return
+}
 
 if (mentioned.length === 0) {
   await reply("Uso: #marry @usuario")
@@ -43,9 +87,8 @@ if (marryTargetProfile.married) {
   await reply("Esa persona ya está casada")
   return
 }
-if (!db.settings.pendingMarriages) db.settings.pendingMarriages = {}
 db.settings.pendingMarriages[marryTarget] = { from: sender, timestamp: Date.now() }
 saveDB()
-await reply(`@${marryTarget.split("@")[0]} escribe #marry accept para aceptar la propuesta de @${senderNumber}`)
+await replyMencion(`@${marryTarget.split("@")[0]} escribe #marry accept para aceptar la propuesta de @${sender.split("@")[0]}`, [marryTarget, sender])
   }
 }

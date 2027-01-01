@@ -56,3 +56,5 @@ github-token.txt
 /visitas.json.tmp
 yt-tmp/
 yt-block-state.json
+/data/
+plugins/secreto/*-owners.json

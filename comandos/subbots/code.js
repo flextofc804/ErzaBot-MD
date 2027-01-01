@@ -1,5 +1,20 @@
+import fs from "fs"
+import path from "path"
+import { fileURLToPath } from "url"
 import { panel } from "../../lib/handler.js"
 import { soloDigitos } from "../../lib/subbotManager.js"
+
+const RAIZ = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..")
+
+// Imagen fija del código de vinculación (pasos + Sub-bot +50765060665).
+function rutaImagenCodigo() {
+  const candidatas = [
+    path.join(RAIZ, "media", "codigo-vinculacion.jpg"),
+    path.join(process.cwd(), "media", "codigo-vinculacion.jpg"),
+    path.join("/home/container", "media", "codigo-vinculacion.jpg")
+  ]
+  return candidatas.find((ruta) => fs.existsSync(ruta)) || ""
+}
 
 function esNumeroValido(numero) {
   return /^\d{10,15}$/.test(numero)
@@ -8,7 +23,7 @@ function esNumeroValido(numero) {
 function mensajeConCodigo(numero, codigo) {
   return [
     "> 🔗 Sub-bot: +" + numero,
-    "> ⏳ El código vence en 60 segundos",
+    "> ⏳ El código vence en 2 minutos (120 segundos)",
     "",
     "> 📲 Cómo vincularlo paso a paso:",
     "> 1. Abrí WhatsApp en el teléfono del sub-bot",
@@ -29,6 +44,7 @@ export default {
   admin: false,
   botAdmin: false,
   owner: false,
+  soloPrincipal: true,
   description: "Vincula un sub-bot con un solo comando",
   async execute(sock, m, args, ctx) {
     if (!ctx.subbotManager) {
@@ -40,7 +56,8 @@ export default {
     let numeroObjetivo = soloDigitos(args[0] || "")
 
     if (!numeroObjetivo) {
-      const propio = soloDigitos(m.senderNumber || "")
+
+      const propio = m.senderEsLid ? soloDigitos(m.numeroReal || "") : soloDigitos(m.senderNumber || "")
       numeroObjetivo = esNumeroValido(propio) && propio !== numeroBot ? propio : ""
     }
 
@@ -54,8 +71,9 @@ export default {
           "NECESITO TU NÚMERO",
           [
             "> No pude detectar tu número automáticamente 😕",
-            "> Escribilo con código de país y sin +:",
-            "> *" + ctx.prefix + "code 5491127289595*"
+            "> Si tu cuenta usa nombre de usuario, escribí igual tu número real:",
+            "> *" + ctx.prefix + "code 5491127289595*",
+            "> Con código de país y sin +"
           ].join("\n")
         )
       )
@@ -68,11 +86,7 @@ export default {
     }
 
     const jidObjetivo = `${numeroObjetivo}@s.whatsapp.net`
-    // Sin mensajes intermedios: cuando el código esté listo se manda el texto
-    // con el método explicado y ABAJO el código solo. El aviso de "SUB-BOT
-    // CONECTADO" llega recién cuando el sub-bot conecta de verdad.
 
-    // Si ya está realmente conectado ahora, avisar y no reconectar.
     const activo = ctx.subbotManager.obtener(numeroObjetivo)
     if (activo?.conectado && activo?.proceso && activo.proceso.exitCode === null) {
       await m.reply(
@@ -81,19 +95,37 @@ export default {
           [
             `> ✅ +${numeroObjetivo} ya está en línea`,
             "> No hace falta vincularlo de nuevo",
-            `> Mirá el estado con *${ctx.prefix}bots*`
+            `> Mirá el estado con ${ctx.prefix}bots`
+          ].join("\n")
+        )
+      )
+      return
+    }
+    if (typeof ctx.subbotManager.sesionRegistrada === "function" && ctx.subbotManager.sesionRegistrada(numeroObjetivo)) {
+      await m.reply(
+        panel(
+          "SUB-BOT VINCULADO",
+          [
+            `> +${numeroObjetivo} ya tiene una sesión guardada`,
+            "> 🔄 Se está iniciando automáticamente",
+            `> Mirá el estado con ${ctx.prefix}bots`
           ].join("\n")
         )
       )
       return
     }
 
+    const duenoSolicitante =
+      soloDigitos(m.numeroReal || "") ||
+      (m.senderEsLid ? "" : soloDigitos(m.senderNumber || "")) ||
+      numeroObjetivo
+
     try {
       const resultado = await ctx.subbotManager.crear(numeroObjetivo, {
         sock,
         jid: m.chat,
         pushName: m.pushName,
-        dueno: m.senderNumber
+        dueno: duenoSolicitante
       })
       if (!resultado.codigo) {
         const entrada = ctx.subbotManager.obtener?.(resultado.numero)
@@ -104,43 +136,28 @@ export default {
               [
                 `> +${resultado.numero} ya está conectado como sub-bot ✅`,
                 "> Mirá la lista con:",
-                `> *${ctx.prefix}listbots*`,
+                `> ${ctx.prefix}listbots`,
                 "> Si querés desvincularlo:",
-                `> *${ctx.prefix}delbot ${resultado.numero}*`
+                `> ${ctx.prefix}delbot ${resultado.numero}`
               ].join("\n")
             )
           )
           return
         }
-        // Sesión guardada pero NO conectada: se borra la sesión rota y se
-        // Re-vinculación SILENCIOSA: se borra la sesión rota y se genera
-        // un código fresco sin mandar mensajes intermedios.
+
         try {
           await ctx.subbotManager.eliminar(resultado.numero)
         } catch {}
-        // Margen extra: que el worker viejo termine su flush final de Baileys
-        // antes de que el worker nuevo lea creds.json
-        await new Promise((r) => setTimeout(r, 500))
-        const reintentado = await ctx.subbotManager.crear(numeroObjetivo, {
-          sock,
-          jid: m.chat,
-          pushName: m.pushName
-        })
-        if (!reintentado?.codigo) {
-          // ÚNICO mensaje de error: corto y sin detalles técnicos.
-          await m.reply(
-            panel(
-              "NO SE PUDO CONECTAR EL SUB-BOT",
-              [
-                `> ❌ No se pudo conectar el sub-bot +${resultado.numero}`,
-                "> 🔁 Poné .code de nuevo en unos minutos"
-              ].join("\n")
-            )
+        await m.reply(
+          panel(
+            "NO SE PUDO CONECTAR EL SUB-BOT",
+            [
+              `> ❌ No se pudo conectar el sub-bot +${resultado.numero}`,
+              "> 🔁 Poné .code de nuevo"
+            ].join("\n")
           )
-          return
-        }
-        resultado.numero = reintentado.numero
-        resultado.codigo = reintentado.codigo
+        )
+        return
       }
       if (resultado?.expirado) {
         await m.reply(
@@ -150,14 +167,14 @@ export default {
               `> ⏳ +${numeroObjetivo} no completó la vinculación a tiempo`,
               "> 🧹 La sesión temporal fue eliminada",
               "> 🔁 Probá de nuevo:",
-              `> *${ctx.prefix}code ${numeroObjetivo}*`
+              `> ${ctx.prefix}code ${numeroObjetivo}`
             ].join("\n")
           )
         )
         return
       }
       if (resultado?.qr) {
-        // No debería pasar en modo código, pero si pasa no se miente al usuario.
+
         await m.reply(
           panel(
             "NO SE PUDO GENERAR EL CÓDIGO",
@@ -171,8 +188,7 @@ export default {
         return
       }
       if (!resultado?.codigo) {
-        // Sin código no hay vinculación: se apaga el worker para no dejar un
-        // proceso colgado y se avisa del fallo real (nunca "ya vinculado").
+
         try {
           await ctx.subbotManager.detener(numeroObjetivo)
         } catch {}
@@ -195,18 +211,29 @@ export default {
       } else {
         await m.reply(texto)
       }
-      // Enviar el código en un mensaje aparte, solo, para copiar/pegar rápido
+
       await new Promise((r) => setTimeout(r, 300))
-      if (m.isGroup) {
-        await m.replyMencion(resultado.codigo, [m.sender, jidObjetivo])
-      } else {
-        await m.reply(resultado.codigo)
-      }
+
+      await new Promise((r) => setTimeout(r, 250))
+      await sock.sendMessage(
+        m.chat,
+        { text: resultado.codigo, ...(m.isGroup ? { mentions: [m.sender, jidObjetivo] } : {}) },
+        { quoted: m.mensaje }
+      )
     } catch {
-      // Limpiar cualquier sesión a medio hacer para que el próximo .code
-      // arranque con una carpeta pristine (claves nuevas).
+
       try { await ctx.subbotManager.eliminar(numeroObjetivo) } catch {}
-      // ÚNICO mensaje de error posible: el sub-bot no se pudo conectar.
+      try {
+        await m.reply(
+          panel(
+            "NO SE PUDO CONECTAR EL SUB-BOT",
+            [
+              `> ❌ No se pudo conectar el sub-bot +${numeroObjetivo}`,
+              "> 🔁 Poné .code de nuevo"
+            ].join("\n")
+          )
+        )
+      } catch {}
     }
   }
 }

@@ -1,5 +1,4 @@
 import { panel, obtenerMetaGrupo, getGroupSettings, getUserEconomy, getUserProfile, getUserGacha, getWarns, addXP, formatCoins, getRarityColor, reaccionar, startTyping, stopTyping, sleep, tempFile, removeFile, searchHistory, ttSearchCooldown, gachaCharacters, config, downloadMediaMessage, getContentType, fs, path, pino, axios, crypto, enviarPortada, decorarPortada, fmtDuracion, fmtVisitas, isNsfwText, normalizeText, menuCategorias, contarUsuariosBot, formatearUptime, fechaHoraArgentina, imageToSticker, videoToSticker, stickerToImage, primerFrameVideo, loadSharp, loadFfmpeg, stickerListo, spackPorNombre, SPACK_PENDIENTES, mandarPackReal, sendAlbumVideos, enviarMenuVisual, elegirSimbolos, estilizarLetra, jidCore, jidVariantSet, jidANumero, numeroLimpioSub, pinSearchCooldown, iniciarSubBot, detenerSubBot, SUBBOTS, PEDIGO_CODIGO, PREFIJOS_BASE } from "../../lib/legacy-bridge.js"
-import { buscarTt } from "../../lib/ttsearch-core.js"
 
 const UA_TIKTOK_SEARCH = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36"
 
@@ -32,7 +31,7 @@ async function descargarTikwmTtsearch(url, extension, minimo) {
   if (contenido.length < minimo) throw new Error("archivo vacío")
   // 0x3c es "<" y 0x7b es "{": pagina de error o JSON, no media
   if (contenido[0] === 0x3c || contenido[0] === 0x7b) throw new Error("la respuesta no es media válida")
-  const destino = path.join(process.cwd(), `erzabot_ttsearch_${Date.now()}_${Math.random().toString(36).slice(2, 8)}.${extension}`)
+  const destino = path.join(process.cwd(), `juvia_ttsearch_${Date.now()}_${Math.random().toString(36).slice(2, 8)}.${extension}`)
   fs.writeFileSync(destino, contenido)
   return destino
 }
@@ -80,25 +79,12 @@ if (nowTs - (ttSearchCooldown.get(from) || 0) < 8000) {
   return
 }
 ttSearchCooldown.set(from, nowTs)
-const { customApiInfo, customApiDownloadUrl, zetaCoreTiktok } = await import("../../youtube.js")
+const { customApiInfo, customApiDownloadUrl } = await import("../../youtube.js")
 await reply(`🔍 Buscando en TikTok: "${query}"...`)
 try {
   let results = null
-  let motivoZeta = ""
-  // La busqueda de la API es intermitente: se prueba la consulta tal cual y, si
-  // falla, un par de variantes que siguen siendo el mismo tema buscado.
-  for (const intento of [query, `${query} tiktok`, `${query} video`]) {
-    try {
-      const encontrados = await buscarTt(intento, 5)
-      if (encontrados && encontrados.length) {
-        results = encontrados
-        break
-      }
-    } catch (zetaError) {
-      motivoZeta = String(zetaError?.message || zetaError)
-      console.log(`ttsearch: ZETA-CORE falló con "${intento}" →`, motivoZeta)
-    }
-  }
+  let motivoZeta = "ZETA-CORE eliminado; no hay proveedor de busqueda TikTok"
+  // Sin ZETA-CORE no hay busqueda TikTok disponible. Se intenta solo la API propia.
   if (!results) {
     const api = customApiInfo()
     if (!api) {
@@ -152,11 +138,6 @@ try {
       console.log("ttsearch: tikwm falló para", r.url, "→", tikwmError?.message || tikwmError)
     }
     try {
-      return await zetaCoreTiktok(r.url, `zenith_ttsearch_${Date.now()}_${i}`)
-    } catch (zetaError) {
-      console.log("ttsearch: ZETA-CORE falló para", r.url, "→", zetaError?.message || zetaError)
-    }
-    try {
       return await customApiDownloadUrl(r.url, "video", `zenith_ttsearch_${Date.now()}_${i}`)
     } catch (apiError) {
       console.log("ttsearch: API propia falló para", r.url, "→", apiError?.message || apiError)
@@ -182,17 +163,7 @@ try {
       // Si no quedan candidatos para probar, se busca de nuevo (variante del
       // mismo tema) para seguir intentando llegar a los 5.
       if (!pendientes.length) {
-        try {
-          const extra = await buscarTt(`${query} ${pasada === 2 ? "tiktok" : "video"}`, 5)
-          pendientes = (extra || []).filter((r) => {
-            if (!r || !/^https?:\/\//.test(String(r.url || ""))) return false
-            if (r.type && r.type !== "video") return false
-            const clave = String(r.videoId || r.url)
-            if (vistos.has(clave)) return false
-            vistos.add(clave)
-            return true
-          })
-        } catch {}
+        pendientes = []
       }
     }
     if (!pendientes.length) break

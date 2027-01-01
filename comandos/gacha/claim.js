@@ -47,8 +47,13 @@ if (pending.resolution) {
   await reply("Ya fue reclamado")
   return
 }
+if (pending.for && pending.for !== sender) {
+  await reply("Este personaje salió para otra persona. Tira con *.wr*")
+  return
+}
 const claimUser = getUserGacha(sender)
-const alreadyHas = claimUser.characters.find(c => c.name === pending.character.name)
+const nombreReclamo = pending.character.nombre || pending.character.name
+const alreadyHas = claimUser.characters.find(c => (c.nombre || c.name) === nombreReclamo)
 if (alreadyHas) {
   await reply("Ya tienes este personaje en tu harem")
   return

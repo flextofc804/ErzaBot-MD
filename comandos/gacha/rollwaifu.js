@@ -64,7 +64,7 @@ export default {
           const character = chars[Math.floor(Math.random() * chars.length)]
           const claimId = Date.now().toString()
           if (!db.settings.pendingClaims) db.settings.pendingClaims = {}
-          db.settings.pendingClaims[from] = { character, claimId, timestamp: rollNow }
+          db.settings.pendingClaims[from] = { character, claimId, timestamp: rollNow, for: sender, by: sender }
           gachaUser.lastRoll = rollNow
           saveDB()
           const rollCaption = `✧﹒˚﹒﹒˚﹒✧
@@ -75,7 +75,7 @@ export default {
 > 💥 Daño: ${character.dano ?? character.value ?? "?"}
 > 🪙 Costo: ${character.costo ?? character.value ?? "?"} monedas
 > 🎲 Probabilidad: ${character.probabilidad || "??"}
-✍️ Para reclamarlo escribi .c
+✍️ Para reclamarlo escribí *.c*
 ✧﹒˚﹒﹒˚﹒✧`
           await sock.sendMessage(from, { image: { url: character.foto }, caption: rollCaption }, { quoted: msg })
   }

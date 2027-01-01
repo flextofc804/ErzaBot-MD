@@ -1,4 +1,8 @@
 import { panel, obtenerMetaGrupo, getGroupSettings, getUserEconomy, getUserProfile, getUserGacha, getWarns, addXP, formatCoins, getRarityColor, reaccionar, startTyping, stopTyping, sleep, tempFile, removeFile, searchHistory, ttSearchCooldown, gachaCharacters, config, downloadMediaMessage, getContentType, fs, path, pino, axios, crypto, enviarPortada, decorarPortada, fmtDuracion, fmtVisitas, isNsfwText, normalizeText, menuCategorias, contarUsuariosBot, formatearUptime, fechaHoraArgentina, imageToSticker, videoToSticker, stickerToImage, primerFrameVideo, loadSharp, loadFfmpeg, stickerListo, spackPorNombre, SPACK_PENDIENTES, mandarPackReal, sendAlbumVideos, enviarMenuVisual, elegirSimbolos, estilizarLetra, jidCore, jidVariantSet, jidANumero, numeroLimpioSub, pinSearchCooldown, iniciarSubBot, detenerSubBot, SUBBOTS, PEDIGO_CODIGO, PREFIJOS_BASE } from "../../lib/legacy-bridge.js"
+import { fileURLToPath } from "url"
+import { recargarComandos } from "../../lib/handler.js"
+
+const CARPETA_COMANDOS = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "comandos")
 
 export default {
   command: ["reload"],
@@ -36,7 +40,7 @@ if (!isOwner) {
   await reply("Solo el dueño puede usar este comando")
   return
 }
-loadDB()
+await recargarComandos(CARPETA_COMANDOS)
 await reply("Bot recargado correctamente")
   }
 }

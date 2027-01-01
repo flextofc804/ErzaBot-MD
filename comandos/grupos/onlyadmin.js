@@ -1,41 +1,54 @@
-import { panel, obtenerMetaGrupo, getGroupSettings, getUserEconomy, getUserProfile, getUserGacha, getWarns, addXP, formatCoins, getRarityColor, reaccionar, startTyping, stopTyping, sleep, tempFile, removeFile, searchHistory, ttSearchCooldown, gachaCharacters, config, downloadMediaMessage, getContentType, fs, path, pino, axios, crypto, enviarPortada, decorarPortada, fmtDuracion, fmtVisitas, isNsfwText, normalizeText, menuCategorias, contarUsuariosBot, formatearUptime, fechaHoraArgentina, imageToSticker, videoToSticker, stickerToImage, primerFrameVideo, loadSharp, loadFfmpeg, stickerListo, spackPorNombre, SPACK_PENDIENTES, mandarPackReal, sendAlbumVideos, enviarMenuVisual, elegirSimbolos, estilizarLetra, jidCore, jidVariantSet, jidANumero, numeroLimpioSub, pinSearchCooldown, iniciarSubBot, detenerSubBot, SUBBOTS, PEDIGO_CODIGO, PREFIJOS_BASE } from "../../lib/legacy-bridge.js"
+import { panel } from "../../lib/handler.js"
+import { ajustesGrupo } from "../../lib/db.js"
 
 export default {
-  command: ["onlyadmin","onlyadmins"],
+  command: ["onlyadmin", "onlyadmins"],
   category: "grupos",
-  group: false,
-  admin: false,
+  group: true,
+  admin: true,
   botAdmin: false,
   owner: false,
-  description: "Migrado de index-legacy.js (onlyadmin, onlyadmins)",
+  description: "Activa o desactiva que solo los admins puedan escribir en el grupo",
   async execute(sock, m, args, ctx) {
-    const msg = m.mensaje || { key: m.key, message: {} }
-    const from = m.chat
-    const sender = m.sender
-    const senderNumber = m.senderNumber
-    const isGroup = m.isGroup
-    const isOwner = m.esOwner
-    const isAdmin = async () => m.esAdmin
-    const isBotAdmin = async () => m.botEsAdmin
-    const reply = (texto, extra) => m.reply(texto, extra)
-    const replyWithMention = (texto, menciones) => m.replyMencion(texto, menciones)
-    const text = args.join(" ")
-    const command = "onlyadmin"
-    const quoted = m.quoted
-    const mentioned = m.mentioned
-    const prefix = m.prefix || ctx.prefix
-    const db = ctx.db
-    const saveDB = ctx.guardarDB
-    const getGroupMeta = (s, j) => obtenerMetaGrupo(s, j || from)
+    const ajustes = ajustesGrupo(m.chat)
+    const accion = String(args?.[0] || "").toLowerCase().trim()
 
-if (!isGroup) {
-  await reply("Este comando solo funciona en grupos")
-  return
-}
-if (!(await isAdmin())) { await reply("Solo admins pueden usar este comando"); return }
-const onlyadminSettings = getGroupSettings(from)
-onlyadminSettings.onlyadmin = !onlyadminSettings.onlyadmin
-saveDB()
-await reply(`Solo admins: ${onlyadminSettings.onlyadmin ? "Activado" : "Desactivado"}`)
+    const ACCIONES_ON = ["on", "activar", "encender", "1", "true", "si", "sí", "enable", "enabled"]
+    const ACCIONES_OFF = ["off", "desactivar", "apagar", "0", "false", "no", "disable", "disabled"]
+
+    if (ACCIONES_ON.includes(accion)) ajustes.onlyadmin = true
+    else if (ACCIONES_OFF.includes(accion)) ajustes.onlyadmin = false
+    else if (accion === "" ) ajustes.onlyadmin = !ajustes.onlyadmin
+    else {
+      await m.reply(
+        panel(
+          "SOLO ADMINS",
+          [
+            `> Estado actual: ${ajustes.onlyadmin ? "ACTIVADO ✅" : "DESACTIVADO ❌"}`,
+            "",
+            `> Activar: ${ctx.prefix}onlyadmin on`,
+            `> Desactivar: ${ctx.prefix}onlyadmin off`,
+            `> Alternar: ${ctx.prefix}onlyadmin`
+          ].join("\n")
+        )
+      )
+      return
+    }
+
+    ctx.guardarDB()
+
+    await m.reply(
+      panel(
+        "SOLO ADMINS",
+        [
+          `> Estado actual: ${ajustes.onlyadmin ? "ACTIVADO ✅" : "DESACTIVADO ❌"}`,
+          ajustes.onlyadmin
+            ? "> Solo los admins pueden escribir en el grupo 🛡️"
+            : "> Todos los miembros pueden escribir en el grupo ✅",
+          "",
+          `> Cambiar: ${ctx.prefix}onlyadmin on / ${ctx.prefix}onlyadmin off`
+        ].join("\n")
+      )
+    )
   }
 }

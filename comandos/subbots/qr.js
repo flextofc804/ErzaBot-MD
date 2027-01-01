@@ -13,6 +13,7 @@ export default {
   admin: false,
   botAdmin: false,
   owner: false,
+  soloPrincipal: true,
   description: "Vincula un sub-bot escaneando un código QR",
   async execute(sock, m, args, ctx) {
     if (!ctx.subbotManager) {
@@ -24,7 +25,8 @@ export default {
     let numeroObjetivo = soloDigitos(args[0] || "")
 
     if (!numeroObjetivo) {
-      const propio = soloDigitos(m.senderNumber || "")
+      // Si la cuenta es @lid (nombre de usuario), solo se usa un teléfono real resuelto.
+      const propio = m.senderEsLid ? soloDigitos(m.numeroReal || "") : soloDigitos(m.senderNumber || "")
       numeroObjetivo = esNumeroValido(propio) && propio !== numeroBot ? propio : ""
     }
 
@@ -38,8 +40,9 @@ export default {
           "NECESITO TU NÚMERO",
           [
             "> No pude detectar tu número automáticamente 😕",
-            "> Escribilo con código de país y sin +:",
-            "> *" + ctx.prefix + "qr 5491127289595*"
+            "> Si tu cuenta usa nombre de usuario, escribí igual tu número real:",
+            "> *" + ctx.prefix + "qr 5491127289595*",
+            "> Con código de país y sin +"
           ].join("\n")
         )
       )
@@ -59,7 +62,20 @@ export default {
           [
             `> ✅ +${numeroObjetivo} ya está en línea`,
             "> No hace falta vincularlo de nuevo",
-            `> Mirá el estado con *${ctx.prefix}bots*`
+            `> Mirá el estado con ${ctx.prefix}bots`
+          ].join("\n")
+        )
+      )
+      return
+    }
+    if (typeof ctx.subbotManager.sesionRegistrada === "function" && ctx.subbotManager.sesionRegistrada(numeroObjetivo)) {
+      await m.reply(
+        panel(
+          "SUB-BOT VINCULADO",
+          [
+            `> +${numeroObjetivo} ya tiene una sesión guardada`,
+            "> 🔄 Se está reconectando automáticamente",
+            `> Mirá el estado con ${ctx.prefix}bots`
           ].join("\n")
         )
       )
@@ -77,12 +93,17 @@ export default {
       )
     )
 
+    const duenoSolicitante =
+      soloDigitos(m.numeroReal || "") ||
+      (m.senderEsLid ? "" : soloDigitos(m.senderNumber || "")) ||
+      numeroObjetivo
+
     try {
       const resultado = await ctx.subbotManager.crear(numeroObjetivo, {
         sock,
         jid: m.chat,
         modoQr: true,
-        dueno: m.senderNumber
+        dueno: duenoSolicitante
       })
       if (resultado?.yaVinculado) {
         await m.reply(
@@ -104,7 +125,7 @@ export default {
               `> ⏳ +${numeroObjetivo} no completó la vinculación a tiempo`,
               "> 🧹 La sesión temporal fue eliminada",
               "> 🔁 Probá de nuevo:",
-              `> *${ctx.prefix}qr ${numeroObjetivo}*`
+              `> ${ctx.prefix}qr ${numeroObjetivo}`
             ].join("\n")
           )
         )
@@ -127,7 +148,7 @@ export default {
             "SUB-BOT ACTIVO",
             [
               `> ✅ +${numeroObjetivo} ya está en línea`,
-              `> Mirá el estado con *${ctx.prefix}bots*`
+              `> Mirá el estado con ${ctx.prefix}bots`
             ].join("\n")
           )
         )

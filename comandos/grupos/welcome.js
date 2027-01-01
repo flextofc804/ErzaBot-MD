@@ -42,7 +42,7 @@ const objetivo = mentioned[0] || quoted?.contextInfo?.participant || quoted?.par
 if (["on", "activar", "activada", "enable"].includes(accion)) {
   welcomeSettings.welcome = true
   saveDB()
-  await reply("Bienvenida: Activada ✅\nCuando entre alguien mando su foto, la bienvenida y el menú.")
+  await reply("Bienvenida: Activada ✅\nCuando entre alguien mando la foto de Juvia, la bienvenida y el menú.")
   return
 }
 if (["off", "desactivar", "desactivada", "disable"].includes(accion)) {

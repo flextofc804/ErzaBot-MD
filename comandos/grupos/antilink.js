@@ -24,12 +24,12 @@ export default {
       panel(
         "ANTI-LINK",
         [
-          `> Estado actual: *${estado}*`,
+          `> Estado actual: ${estado}`,
           ajustes.antilink
             ? "> Los enlaces enviados por usuarios que no son admin se borran automáticamente 🔗🚫"
             : "> Los enlaces están permitidos en este grupo 🔗✅",
           "",
-          `> Cambiar: *${ctx.prefix}antilink on* / *${ctx.prefix}antilink off*`
+          `> Cambiar: ${ctx.prefix}antilink on / ${ctx.prefix}antilink off`
         ].join("\n")
       )
     )

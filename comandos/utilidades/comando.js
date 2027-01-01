@@ -30,8 +30,8 @@ export default {
             `> 🌐 Globales: ${globales.length ? globales.map((c) => ctx.prefix + c).join(", ") : "ninguno"}`,
             m.isGroup ? `> 👥 En este grupo: ${locales.length ? locales.map((c) => ctx.prefix + c).join(", ") : "ninguno"}` : "",
             "",
-            `> Desactivar: *${ctx.prefix}comando off sticker*`,
-            `> Reactivar: *${ctx.prefix}comando on sticker*`
+            `> Desactivar: ${ctx.prefix}comando off sticker`,
+            `> Reactivar: ${ctx.prefix}comando on sticker`
           ]
             .filter(Boolean)
             .join("\n")
@@ -45,9 +45,9 @@ export default {
         panel(
           "COMANDOS",
           [
-            `> *${ctx.prefix}comando off <comando>* ▸ desactivarlo`,
-            `> *${ctx.prefix}comando on <comando>* ▸ volver a activarlo`,
-            `> *${ctx.prefix}comando lista* ▸ ver los desactivados`,
+            `> ${ctx.prefix}comando off <comando> ▸ desactivarlo`,
+            `> ${ctx.prefix}comando on <comando> ▸ volver a activarlo`,
+            `> ${ctx.prefix}comando lista ▸ ver los desactivados`,
             "",
             "> El dueño desactiva en todos los grupos; un admin solo en el suyo."
           ].join("\n")
@@ -57,12 +57,12 @@ export default {
     }
 
     if (!objetivo) {
-      await m.reply(panel("FALTA EL COMANDO", `> Decime cuál, por ejemplo:\n> *${ctx.prefix}comando off ${ctx.comandos[0] || "menu"}*`))
+      await m.reply(panel("¿QUÉ COMANDO GESTIONAMOS?", `> Uso de comando: \`${ctx.prefix}comando\` off/on + nombre\n> Ejemplo: *${ctx.prefix}comando* off ${ctx.comandos[0] || "menu"}`))
       return
     }
 
     if (!ctx.comandos.includes(objetivo)) {
-      await m.reply(panel("NO EXISTE", `> El comando *${objetivo}* no está cargado en este bot`))
+      await m.reply(panel("NO EXISTE", `> El comando ${objetivo} no está cargado en este bot`))
       return
     }
 
@@ -87,7 +87,7 @@ export default {
       await m.reply(
         panel(
           apagar ? "COMANDO DESACTIVADO" : "COMANDO ACTIVADO",
-          `> *${ctx.prefix}${objetivo}* ${apagar ? "queda desactivado en TODOS los grupos" : "vuelve a funcionar en todos los grupos"}`
+          `> ${ctx.prefix}${objetivo} ${apagar ? "queda desactivado en TODOS los grupos" : "vuelve a funcionar en todos los grupos"}`
         )
       )
       return
@@ -107,7 +107,7 @@ export default {
     await m.reply(
       panel(
         apagar ? "COMANDO DESACTIVADO" : "COMANDO ACTIVADO",
-        `> *${ctx.prefix}${objetivo}* ${apagar ? "queda desactivado en ESTE grupo" : "vuelve a funcionar en ESTE grupo"}`
+        `> ${ctx.prefix}${objetivo} ${apagar ? "queda desactivado en ESTE grupo" : "vuelve a funcionar en ESTE grupo"}`
       )
     )
   }

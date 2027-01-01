@@ -7,6 +7,7 @@ export default {
   admin: false,
   botAdmin: false,
   owner: false,
+  soloPrincipal: true,
   description: "Migrado de index-legacy.js (qrpremium, codepremium)",
   async execute(sock, m, args, ctx) {
     const msg = m.mensaje || { key: m.key, message: {} }

@@ -44,7 +44,7 @@ try {
   results.forEach((item, index) => {
     searchText += `\n⌁ ${index + 1}. ${item.title.slice(0, 70)}`
   })
-  searchText += `\n\n✦ ${config.prefix}play <número> ▸ audio\n✦ ${config.prefix}mp4 <número> ▸ video`
+  searchText += `\n\n✦ ${config.prefix}play <número> ▸ audio\n✦ ${config.prefix}mp4 <número> ▸ video\n✦ ${config.prefix}play2 <número> ▸ video`
   await reply(searchText)
 } catch (e) {
   console.log("Error en ytsearch:", e?.message || e)

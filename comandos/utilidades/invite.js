@@ -32,6 +32,10 @@ if (!isGroup) {
   await reply("Este comando solo funciona en grupos")
   return
 }
+if (!(await isAdmin())) {
+  await reply("Solo admins pueden usar este comando")
+  return
+}
 try {
   const inviteCode = await sock.groupInviteCode(from)
   await reply(`Código de invitación: ${inviteCode}`)

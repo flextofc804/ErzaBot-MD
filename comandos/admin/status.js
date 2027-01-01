@@ -28,6 +28,6 @@ export default {
     const saveDB = ctx.guardarDB
     const getGroupMeta = (s, j) => obtenerMetaGrupo(s, j || from)
 
-await reply(`${panel(`ESTADO`, `> Bot: Online\n> Uptime: ${process.uptime().toFixed(0)}s\n> Memoria: ${(process.memoryUsage().heapUsed / 1024 / 1024).toFixed(2)} MB\n> Node: ${process.version}`)}`)
+await reply(`${panel(`ESTADO`, `> Bot: Online\n> Uptime: ${formatearUptime()}\n> Memoria: ${(process.memoryUsage().heapUsed / 1024 / 1024).toFixed(2)} MB\n> Node: ${process.version}`)}`)
   }
 }

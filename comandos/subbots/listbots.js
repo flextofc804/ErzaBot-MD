@@ -1,4 +1,9 @@
-import { panel } from "../../lib/handler.js"
+import fs from "fs"
+import path from "path"
+import { fileURLToPath } from "url"
+import { numeroBotOficial } from "../../lib/handler.js"
+
+const RAIZ = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..")
 
 function duracion(segundos) {
   const total = Math.max(0, Math.floor(segundos))
@@ -10,44 +15,99 @@ function duracion(segundos) {
   return `${segundosRestantes}s`
 }
 
+function soloDigitos(valor) {
+  return String(valor || "").split(":")[0].split("@")[0].replace(/[^0-9]/g, "")
+}
+
+function leerImagenSubbots() {
+  try {
+    const ruta = path.join(RAIZ, "media", "menus", "subbots.jpg")
+    if (fs.existsSync(ruta)) return fs.readFileSync(ruta)
+  } catch {}
+  return undefined
+}
+
+async function enviar(sock, m, texto) {
+  const imagen = leerImagenSubbots()
+  const opciones = { quoted: m.mensaje || undefined }
+  if (imagen) {
+    await sock.sendMessage(m.chat, { image: imagen, caption: texto }, opciones)
+  } else {
+    await sock.sendMessage(m.chat, { text: texto }, opciones)
+  }
+}
+
+function textoEstado(item, prefix) {
+  if (item.cerrada || item.estado === "cerrada") {
+    return `❌ cerrada${item.codigoCierre ? ` (código ${item.codigoCierre})` : ""} — revincular con ${prefix}code o borrar con ${prefix}delbot`
+  }
+  if (item.conectado) return "✅"
+  const cod = item.codigoCierre ? ` (código ${item.codigoCierre})` : ""
+  if (item.estado === "reconectando") return `🔄 reconectando${cod}`
+  if (item.estado === "conflicto") return `❌ conflicto: abierto en otro lado${cod}`
+  if (item.estado === "cerrado") return `❌ cerrado${cod}`
+  if (item.estado === "conectando") return "🔄 conectando"
+  if (item.estado === "detenido") return "❌ detenido (sin proceso)"
+  return "❌ sin conexión"
+}
+
 export default {
-  command: ["listbots", "bots", "sockets", "subbots"],
+  command: ["listbots", "bots", "sockets"],
   category: "subbots",
   group: false,
   admin: false,
   botAdmin: false,
   owner: false,
-  description: "Muestra los sub-bots activos en tiempo real",
+  description: "Muestra el estado real de los sub-bots y del bot principal",
   async execute(sock, m, args, ctx) {
     if (!ctx.subbotManager) {
-      await m.reply(panel("SUB-BOT", "> El gestor de sub-bots no está disponible en esta instancia"))
+      await enviar(sock, m, [
+        "┌─💙 𝗝𝗨𝗩𝗜𝗔𝗕𝗢𝗧-𝗠𝗗",
+        "├ 🤖 𝗦𝗨𝗕-𝗕𝗢𝗧𝗦 𝗔𝗖𝗧𝗜𝗩𝗢𝗦",
+        "├ ✦ El gestor de sub-bots no está disponible",
+        "└─⬇️ 𝗝𝗨𝗩𝗜𝗔𝗕𝗢𝗧-𝗠𝗗"
+      ].join("\n"))
       return
     }
 
-    const numeroPrincipal = String(sock.user?.id || "").split(":")[0].split("@")[0] || "desconocido"
-    const lista = ctx.subbotManager.listar()
-    const lineas = ["⦿ *BOT PRINCIPAL*", `> +${numeroPrincipal} · ✅ En línea`, ""]
+    const mgr = ctx.subbotManager
+    const numeroPrincipal = numeroBotOficial() || soloDigitos(sock.user?.id) || "desconocido"
+    const lista = (typeof mgr.listarConCerrados === "function" ? mgr.listarConCerrados() : mgr.listar())
+      .filter((sub) => String(sub.numero) !== numeroPrincipal)
 
+    // Estado del principal: mismo registro que usan los sub-bots, actualizado
+    // en connection.update. No se adivina mirando el socket.
+    const principal = typeof mgr.estadoPrincipal === "function"
+      ? mgr.estadoPrincipal()
+      : { numero: numeroPrincipal, conectado: false, estado: "desconocido", reconexiones: 0, ultimoError: null, segundos: 0 }
+    const numeroP = principal.numero || numeroPrincipal
+
+
+    const lineas = []
+    lineas.push("┌─💙 𝗝𝗨𝗩𝗜𝗔𝗕𝗢𝗧-𝗠𝗗")
+    lineas.push("├ 🤖 𝗦𝗨𝗕-𝗕𝗢𝗧𝗦 𝗔𝗖𝗧𝗜𝗩𝗢𝗦")
+    lineas.push(`├ ✦ Bot principal: +${numeroP} — ${textoEstado(principal, ctx.prefix)}${principal.conectado ? ` (${duracion(principal.segundos)})` : ""}`)
+    lineas.push("├")
     if (!lista.length) {
-      lineas.push("⦿ *SUB-BOTS*")
-      lineas.push("> No hay sub-bots vinculados")
-      lineas.push(`> Conectá uno con *${ctx.prefix}code*`)
+      lineas.push("├ ✦ Sub-bots: ninguno vinculado")
+      lineas.push(`├ ✦ Conectá uno con ${ctx.prefix}code`)
     } else {
       const conectados = lista.filter((sub) => sub.conectado).length
-      lineas.push(`⦿ *SUB-BOTS* (${conectados}/${lista.length} conectados)`)
+      lineas.push(`├ ✦ Sub-bots: ${conectados} de ${lista.length} conectados`)
+      lineas.push("├")
       lista.forEach((sub, indice) => {
-        const estado = sub.conectado ? "✅ Conectado" : "⏳ Reconectando"
-        lineas.push(`> ${indice + 1}. +${sub.numero}`)
-        lineas.push(`>    Estado: ${estado}`)
-        lineas.push(`>    Tiempo: ${duracion(sub.segundos)}`)
-        // El código NUNCA se muestra acá: cualquiera que escriba .bots lo
-        // vería y podría robar la vinculación del sub-bot con otro celular.
-        if (!sub.conectado && sub.codigo) lineas.push(">    🔒 Vinculación en curso (el código se envió por mensaje privado)")
+        lineas.push(`├ ${indice + 1}. +${sub.numero} — ${textoEstado(sub, ctx.prefix)}${sub.conectado ? ` (${duracion(sub.segundos)})` : ""}`)
+        if (!sub.conectado && sub.codigo) {
+          lineas.push("├    🔒 vinculación en curso")
+        }
+        if (sub.conectado && sub.presenciaOk === false) {
+          lineas.push("├    ⚠️ socket abierto pero la presencia falló")
+        }
       })
     }
-
-    lineas.push("")
-    lineas.push(`> 🧹 Borrar uno: *${ctx.prefix}delbot <número>*`)
-    await m.reply(panel("BOTS ACTIVOS", lineas.join("\n")))
+    lineas.push("├")
+    lineas.push(`├ ✦ Borrar: ${ctx.prefix}delbot <número>`)
+    lineas.push("└─⬇️ 𝗝𝗨𝗩𝗜𝗔𝗕𝗢𝗧-𝗠𝗗")
+    await enviar(sock, m, lineas.join("\n"))
   }
 }
