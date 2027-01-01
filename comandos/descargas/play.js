@@ -120,6 +120,17 @@ async function bajarYEnviar(sock, m, consulta) {
           if (j?.thumbnail_url) metaPrev.miniatura = j.thumbnail_url
         }
       } catch {}
+      try {
+        const { metaVistaYoutube } = await import("../../youtube.js")
+        const extra = await conTimeout(metaVistaYoutube(videoIdQuery), 4000, "meta")
+        if (extra) {
+          metaPrev.titulo = extra.titulo || metaPrev.titulo
+          metaPrev.canal = extra.canal || metaPrev.canal
+          metaPrev.visitas = extra.visitas || metaPrev.visitas
+          metaPrev.duracion = extra.duracion || metaPrev.duracion
+          metaPrev.miniatura = extra.miniatura || metaPrev.miniatura
+        }
+      } catch {}
     }
     tDatos = Date.now()
 
