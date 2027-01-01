@@ -3345,6 +3345,7 @@ export {
   zetaCorePin,
   metaVistaYoutube,
   checkCookiesSession,
+  descargarConCapas,
   diagnoseVideo
 }
 
