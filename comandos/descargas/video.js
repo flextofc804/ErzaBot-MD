@@ -512,6 +512,36 @@ async function chequeoPrevio(consulta, videoId) {
   }
 }
 
+// Completa canal/duracion/visitas con la info del mismo yt-dlp que ya usa la
+// descarga, solo si la busqueda no los trajo. No usa APIs externas nuevas.
+async function completarConYtDlp(meta, prefijo = "PLAY2") {
+  try {
+    if (!meta || !meta.videoId) return meta
+    if (meta.canal && Number(meta.duracion) && meta.visitas) return meta
+    const { ensureYtDlp } = await import("../../youtube.js")
+    const bin = await ensureYtDlp()
+    if (!bin) return meta
+    const { stdout } = await ejecutar(
+      bin,
+      ["--dump-json", "--no-download", "--no-playlist", "--no-warnings", "--skip-download", "--no-check-formats", `https://www.youtube.com/watch?v=${meta.videoId}`],
+      { timeout: 20000, maxBuffer: 16 * 1024 * 1024, windowsHide: true }
+    )
+    const linea = String(stdout || "").split(/\r?\n/).map((l) => l.trim()).find((l) => l.startsWith("{"))
+    if (!linea) return meta
+    const j = JSON.parse(linea)
+    console.log(`[${prefijo}] yt-dlp keys: ${Object.keys(j).join(", ")}`)
+    if (!meta.titulo || /^https?:\/\//i.test(String(meta.titulo))) meta.titulo = String(j.title || meta.titulo || "")
+    meta.canal = meta.canal || String(j.channel || j.uploader || "")
+    meta.duracion = Number(meta.duracion) || Number(j.duration) || 0
+    meta.visitas = meta.visitas || Number(j.view_count) || 0
+    meta.miniatura = meta.miniatura || String(j.thumbnail || "")
+    return meta
+  } catch (e) {
+    console.log(`[${prefijo}] yt-dlp meta fallo: ${String(e?.message || e).slice(0, 140)}`)
+    return meta
+  }
+}
+
 // Info y descarga solo con ZETA-CORE. No hay respaldos ni scraping.
 async function bajarConZetaCore(consulta, alTenerInfo) {
   const { verificarVideo } = await import("../../lib/media-valida.js")
@@ -586,6 +616,16 @@ async function bajarConZetaCore(consulta, alTenerInfo) {
   // y poder avisar si es video largo.
   const chequeo = await chequeoPrevio(consulta, meta.videoId || videoIdLink)
   if (chequeo?.duracion) meta.duracion = Number(meta.duracion) || chequeo.duracion
+  if (chequeo?.json) {
+    const j = chequeo.json
+    console.log(`[PLAY2] ${hora()} chequeo json keys: ${Object.keys(j).join(", ")}`)
+    meta.titulo = meta.titulo || String(j.title || "")
+    meta.canal = meta.canal || String(j.channel || j.uploader || "")
+    meta.duracion = Number(meta.duracion) || Number(j.duration) || 0
+    meta.visitas = meta.visitas || Number(j.view_count) || 0
+    meta.miniatura = meta.miniatura || String(j.thumbnail || "")
+  }
+  await completarConYtDlp(meta)
 
   if (alTenerInfo) await alTenerInfo(meta)
 
@@ -776,6 +816,7 @@ async function bajarYEnviar(sock, m, consulta) {
     const cacheHit = cacheId ? obtenerCache(cacheId, "video") : null
 
     if (cacheHit) {
+      await completarConYtDlp(cacheHit.meta)
       ultimaMeta = cacheHit.meta
       const ficha = fichaVideo(cacheHit.meta)
       if (!portadaEnviada && (cacheHit.meta?.videoId || cacheHit.meta?.miniatura)) {
@@ -851,6 +892,7 @@ async function bajarYEnviar(sock, m, consulta) {
     }
 
     if (!portadaEnviada) {
+      await completarConYtDlp(meta)
       const ficha = fichaVideo(meta)
       if (meta.videoId || meta.miniatura) {
         portadaEnviada = await enviarPortadaCompuesta(sock, m.chat, m.mensaje, meta, "video", ficha)
