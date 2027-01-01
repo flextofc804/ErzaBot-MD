@@ -1,6 +1,7 @@
 import fs from "fs"
 import path from "path"
 import { panel } from "../../lib/handler.js"
+import { captionFicha } from "../../lib/legacy-bridge.js"
 import { seguirHasta } from "../../lib/tarea-larga.js"
 
 function mimetypeDe(archivo) {
@@ -35,6 +36,17 @@ export default {
         const r = await descargarYoutubeLocal(consulta, "audio")
         archivo = r.archivo
         const titulo = r.titulo || consulta
+
+        try {
+          let meta = { titulo, videoId: r.videoId || "", link: r.videoId ? `https://www.youtube.com/watch?v=${r.videoId}` : "" }
+          if (r.videoId) {
+            const { metaVistaYoutube } = await import("../../youtube.js")
+            const extra = await metaVistaYoutube(r.videoId).catch(() => null)
+            if (extra) meta = { ...meta, ...extra, titulo: extra.titulo || meta.titulo, videoId: r.videoId }
+          }
+          const ficha = captionFicha(meta, "audio")
+          if (ficha) await m.reply(ficha)
+        } catch (e) {}
 
         const mimetype = mimetypeDe(archivo)
         await sock.sendMessage(

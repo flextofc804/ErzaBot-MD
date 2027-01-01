@@ -40,6 +40,23 @@ async function dejarAudio(archivo) {
   return await dejarSoloAudio(archivo).catch(() => archivo)
 }
 
+async function completarMeta(meta) {
+  if (!meta || !meta.videoId) return meta
+  if (meta.canal && meta.visitas && meta.duracion) return meta
+  try {
+    const { metaVistaYoutube } = await import("../../youtube.js")
+    const extra = await metaVistaYoutube(meta.videoId)
+    if (extra) {
+      meta.titulo = meta.titulo && !/^https?:\/\//i.test(meta.titulo) ? meta.titulo : (extra.titulo || meta.titulo || "")
+      meta.canal = meta.canal || extra.canal || ""
+      meta.visitas = meta.visitas || extra.visitas || ""
+      meta.duracion = meta.duracion || extra.duracion || 0
+      meta.miniatura = meta.miniatura || extra.miniatura || ""
+    }
+  } catch (e) {}
+  return meta
+}
+
 async function porZetaCore(consulta) {
   const { xcasperMeta } = await import("../../lib/xcasper.js")
   let ultimo = null
@@ -55,6 +72,13 @@ async function porZetaCore(consulta) {
   if (!videoId) {
     const m = String(consulta).match(/(?:v=|youtu\.be\/|shorts\/|embed\/|live\/)([A-Za-z0-9_-]{11})/)
     if (m) videoId = m[1]
+  }
+  if (videoId && !metaXc?.titulo) {
+    try {
+      const { metaVistaYoutube } = await import("../../youtube.js")
+      const extra = await metaVistaYoutube(videoId)
+      if (extra) metaXc = { ...(metaXc || {}), ...extra }
+    } catch (e) {}
   }
 
   // Plan principal: yt-dlp local.
@@ -139,6 +163,7 @@ async function bajarYEnviar(sock, m, consulta) {
         visitas: ""
       }
     }
+    if (metaPrev) await completarMeta(metaPrev)
     if (metaPrev) {
       const fichaPrev = captionFicha(metaPrev, "audio")
       portadaEnviada = await enviarPortadaCompuesta(sock, m.chat, m.mensaje, metaPrev, "audio", fichaPrev)
