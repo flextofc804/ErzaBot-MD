@@ -1,5 +1,7 @@
 import fs from "fs"
 import path from "path"
+import { execFile } from "child_process"
+import { promisify } from "util"
 import { panel } from "../../lib/handler.js"
 import { fmtMinutos, fmtVisitas, removeFile } from "../../lib/legacy-bridge.js"
 import { enviarPortadaCompuesta } from "../../lib/portada-play.js"
@@ -7,6 +9,37 @@ import { seguirHasta } from "../../lib/tarea-larga.js"
 
 const LIMITE_MEDIA = 20 * 1024 * 1024
 const TIMEOUT_FUENTE_MS = 90000
+const ejecutarYtDlp = promisify(execFile)
+
+// Completa canal/duracion/visitas con la info del mismo yt-dlp que ya usa la
+// descarga, solo si la busqueda no los trajo. No usa APIs externas nuevas.
+async function completarConYtDlp(meta) {
+  try {
+    if (!meta || !meta.videoId) return meta
+    if (meta.canal && Number(meta.duracion) && meta.visitas) return meta
+    const { ensureYtDlp } = await import("../../youtube.js")
+    const bin = await ensureYtDlp()
+    if (!bin) return meta
+    const { stdout } = await ejecutarYtDlp(
+      bin,
+      ["--dump-json", "--no-download", "--no-playlist", "--no-warnings", "--skip-download", "--no-check-formats", `https://www.youtube.com/watch?v=${meta.videoId}`],
+      { timeout: 20000, maxBuffer: 16 * 1024 * 1024, windowsHide: true }
+    )
+    const linea = String(stdout || "").split(/\r?\n/).map((l) => l.trim()).find((l) => l.startsWith("{"))
+    if (!linea) return meta
+    const j = JSON.parse(linea)
+    console.log(`[PLAY] yt-dlp keys: ${Object.keys(j).join(", ")}`)
+    if (!meta.titulo || /^https?:\/\//i.test(String(meta.titulo))) meta.titulo = String(j.title || meta.titulo || "")
+    meta.canal = meta.canal || String(j.channel || j.uploader || "")
+    meta.duracion = Number(meta.duracion) || Number(j.duration) || 0
+    meta.visitas = meta.visitas || Number(j.view_count) || 0
+    meta.miniatura = meta.miniatura || String(j.thumbnail || "")
+    return meta
+  } catch (e) {
+    console.log(`[PLAY] yt-dlp meta fallo: ${String(e?.message || e).slice(0, 140)}`)
+    return meta
+  }
+}
 
 function mensajeDescarga(meta) {
   try {
@@ -189,6 +222,7 @@ async function bajarYEnviar(sock, m, consulta) {
         }
       } catch {}
     }
+    if (metaPrev) await completarConYtDlp(metaPrev)
     tDatos = Date.now()
 
     const { verificarAudio } = await import("../../lib/media-valida.js")
@@ -285,6 +319,7 @@ async function bajarYEnviar(sock, m, consulta) {
 
     const meta = metaPrev || { videoId: cacheId, titulo: consulta }
     if (!portadaEnviada) {
+      await completarConYtDlp(meta)
       const ficha2 = mensajeDescarga(meta)
       if (meta.videoId || meta.miniatura) {
         portadaEnviada = await enviarPortadaCompuesta(sock, m.chat, m.mensaje, meta, "audio", ficha2)

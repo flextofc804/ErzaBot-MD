@@ -616,6 +616,36 @@ function tipoDeArchivoPorFirma(archivo) {
   }
 }
 
+// Completa canal/duracion/visitas con la info del mismo yt-dlp que ya usa la
+// descarga, solo si la busqueda no los trajo. No usa APIs externas nuevas.
+async function completarConYtDlp(meta, prefijo = "PLAY2") {
+  try {
+    if (!meta || !meta.videoId) return meta
+    if (meta.canal && Number(meta.duracion) && meta.visitas) return meta
+    const { ensureYtDlp } = await import("../../youtube.js")
+    const bin = await ensureYtDlp()
+    if (!bin) return meta
+    const { stdout } = await ejecutar(
+      bin,
+      ["--dump-json", "--no-download", "--no-playlist", "--no-warnings", "--skip-download", "--no-check-formats", `https://www.youtube.com/watch?v=${meta.videoId}`],
+      { timeout: 20000, maxBuffer: 16 * 1024 * 1024, windowsHide: true }
+    )
+    const linea = String(stdout || "").split(/\r?\n/).map((l) => l.trim()).find((l) => l.startsWith("{"))
+    if (!linea) return meta
+    const j = JSON.parse(linea)
+    console.log(`[${prefijo}] yt-dlp keys: ${Object.keys(j).join(", ")}`)
+    if (!meta.titulo || /^https?:\/\//i.test(String(meta.titulo))) meta.titulo = String(j.title || meta.titulo || "")
+    meta.canal = meta.canal || String(j.channel || j.uploader || "")
+    meta.duracion = Number(meta.duracion) || Number(j.duration) || 0
+    meta.visitas = meta.visitas || Number(j.view_count) || 0
+    meta.miniatura = meta.miniatura || String(j.thumbnail || "")
+    return meta
+  } catch (e) {
+    console.log(`[${prefijo}] yt-dlp meta fallo: ${String(e?.message || e).slice(0, 140)}`)
+    return meta
+  }
+}
+
 // Info (1 llamada a yt-dlp) + eleccion adaptativa + descarga directa en la
 // calidad elegida + preparacion para WhatsApp. Sin reintentos con esperas.
 async function descargarVideoAdaptativo(consulta, alTenerInfo) {
@@ -682,12 +712,14 @@ async function descargarVideoAdaptativo(consulta, alTenerInfo) {
       meta.miniatura = extra.miniatura || meta.miniatura
     }
   } catch {}
+  await completarConYtDlp(meta)
   const infoMs = Date.now() - tInfo0
 
   // Cache por ID.
   const cacheHit = obtenerCache(videoId, "video")
   if (cacheHit?.extra?.listo) {
     const metaCache = cacheHit.meta || meta
+    await completarConYtDlp(metaCache)
     try { if (alTenerInfo) alTenerInfo(metaCache) } catch {}
     console.log(`[PLAY2] ${hora()} salió de caché por ID ${videoId}`)
     return {
@@ -865,6 +897,7 @@ async function bajarYEnviar(sock, m, consulta) {
         tiempos: { infoMs: 0, descargaMs: 0, conversionMs: 0 }
       }
       ultimaMeta = r.meta
+      await completarConYtDlp(r.meta)
       lanzarTarjeta(r.meta)
       console.log(`[PLAY2] ${horaActual()} ${botId} salió de caché, tardó 0s`)
     } else {
@@ -926,6 +959,7 @@ async function bajarYEnviar(sock, m, consulta) {
     }
 
     if (!portadaEnviada) {
+      await completarConYtDlp(meta)
       const ficha = fichaVideo(meta)
       if (meta.videoId || meta.miniatura) {
         portadaEnviada = await enviarPortadaCompuesta(sock, m.chat, m.mensaje, meta, "video", ficha)
