@@ -1,4 +1,7 @@
 import { panel } from "../../lib/handler.js"
+import { enviarDespedida } from "../../lib/bienvenida.js"
+import { ajustesGrupo } from "../../lib/db.js"
+import { marcarDespedidaEnviada } from "../../lib/eventos-grupo.js"
 import { iniciarKickAll } from "./kickall.js"
 
 function soloDigitos(valor) {
@@ -83,6 +86,29 @@ export default {
     try {
       const resultado = await sock.groupParticipantsUpdate(m.chat, participantes, "remove")
       const expulsados = (resultado || []).filter((r) => String(r.status).includes("200")).length
+
+      // La despedida no llega por evento cuando el bot mismo expulsa, así que
+      // se manda acá. Si el evento también llegara, el dedupe evita duplicado.
+      try {
+        const goodbyeSettings = ajustesGrupo(m.chat)
+        if (goodbyeSettings.goodbye) {
+          let metaAfter = null
+          try { metaAfter = await ctx?.obtenerMeta?.(m.chat) } catch {}
+          for (const jid of participantes) {
+            if (!jid) continue
+            if (soloDigitos(jid) === soloDigitos(sock.user?.id)) continue
+            marcarDespedidaEnviada(m.chat, jid)
+            try {
+              await enviarDespedida(sock, m.chat, jid, { ...goodbyeSettings, meta: metaAfter, expulsado: true })
+            } catch (error) {
+              console.error("[kick] despedida:", error)
+            }
+          }
+        }
+      } catch (error) {
+        console.error("[kick] despedida:", error)
+      }
+
       await m.reply(
         panel(
           "USUARIOS EXPULSADOS",
