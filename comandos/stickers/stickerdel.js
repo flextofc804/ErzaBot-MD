@@ -9,8 +9,9 @@ export default {
   owner: false,
   description: "Migrado de index-legacy.js (stickerdel, delsticker)",
   async execute(sock, m, args, ctx) {
-    const msg = m.mensaje || { key: m.key, message: {} }
-    const from = m.chat
+    const msg = (m && m.mensaje && m.mensaje.key) ? m.mensaje : { key: { remoteJid: m?.chat, id: m?.id, fromMe: false }, message: {} }
+    if (!msg.key.remoteJid) msg.key.remoteJid = m?.chat
+    const from = msg.key.remoteJid || m?.chat
     const sender = m.sender
     const senderNumber = m.senderNumber
     const isGroup = m.isGroup

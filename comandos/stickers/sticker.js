@@ -66,8 +66,9 @@ export default {
   owner: false,
   description: "Migrado de index-legacy.js (sticker, s, stickers)",
   async execute(sock, m, args, ctx) {
-    const msg = m.mensaje || { key: m.key, message: {} }
-    const from = m.chat
+    const msg = (m && m.mensaje && m.mensaje.key) ? m.mensaje : { key: { remoteJid: m?.chat, id: m?.id, fromMe: false }, message: {} }
+    if (!msg.key.remoteJid) msg.key.remoteJid = m?.chat
+    const from = msg.key.remoteJid || m?.chat
     const reply = (texto, extra) => m.reply(texto, extra)
 
     const contenidoPropio = desenvolver(msg?.message || {})
@@ -121,7 +122,8 @@ export default {
 
       await sock.sendMessage(from, { sticker }, { quoted: msg })
     } catch (e) {
-      await reply(`No pude hacer el sticker (${String(e?.message || e).slice(0, 90)})`)
+      console.error("[sticker]", e)
+      await reply("No pude hacer el sticker. Intentá de nuevo")
     }
   }
 }

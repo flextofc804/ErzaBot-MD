@@ -11,8 +11,9 @@ export default {
   owner: false,
   description: "Cambia el nombre de un sticker respondido",
   async execute(sock, m, args, ctx) {
-    const msg = m.mensaje || { key: m.key, message: {} }
-    const from = m.chat
+    const msg = (m && m.mensaje && m.mensaje.key) ? m.mensaje : { key: { remoteJid: m?.chat, id: m?.id, fromMe: false }, message: {} }
+    if (!msg.key.remoteJid) msg.key.remoteJid = m?.chat
+    const from = msg.key.remoteJid || m?.chat
     const reply = (texto, extra) => m.reply(texto, extra)
     const prefix = m.prefix || ctx?.prefix || "."
     const contenido = desenvolver(m.quoted)
@@ -31,7 +32,8 @@ export default {
       const salida = cambiarNombreSticker(buffer, nombre)
       await enviarStickerEditado(sock, m, msg, from, salida, contenido, pino({ level: "silent" }))
     } catch (e) {
-      await reply(`No pude cambiar el nombre del sticker (${String(e?.message || e).slice(0, 80)})`)
+      console.error("[namesticker]", e)
+      await reply("No pude cambiar el nombre del sticker. Intentá de nuevo")
     }
   }
 }
