@@ -31,8 +31,11 @@ async function completarConYtDlp(meta) {
     const intentos = [
       { cliente: "tv_embedded", impersonar: true },
       { cliente: null, impersonar: true },
-      { cliente: "tv_embedded", impersonar: false },
-      { cliente: null, impersonar: false }
+      { cliente: "android_vr", impersonar: true },
+      { cliente: "ios", impersonar: true },
+      { cliente: "mweb", impersonar: true },
+      { cliente: "web_safari", impersonar: true },
+      { cliente: "tv_embedded", impersonar: false }
     ]
     for (const it of intentos) {
       const args = [...comunes]
@@ -40,7 +43,7 @@ async function completarConYtDlp(meta) {
       if (it.cliente) args.push("--extractor-args", `youtube:player_client=${it.cliente}`)
       args.push(url)
       try {
-        const { stdout } = await ejecutarYtDlp(bin, args, { timeout: 10000, maxBuffer: 16 * 1024 * 1024, windowsHide: true })
+        const { stdout } = await ejecutarYtDlp(bin, args, { timeout: 20000, maxBuffer: 16 * 1024 * 1024, windowsHide: true })
         const linea = String(stdout || "").split(/\r?\n/).map((l) => l.trim()).find((l) => l.startsWith("{"))
         if (!linea) continue
         const j = JSON.parse(linea)
@@ -196,7 +199,7 @@ async function bajarYEnviar(sock, m, consulta) {
     if (!videoIdQuery) {
       try {
         const { xcasperMeta } = await import("../../lib/xcasper.js")
-        mxBusqueda = await conTimeout(xcasperMeta(consulta), 8000, "xcasper meta")
+        mxBusqueda = await conTimeout(xcasperMeta(consulta), 12000, "xcasper meta")
         console.log(`[PLAY] busqueda xcasper keys: ${Object.keys(mxBusqueda || {}).join(", ")}`)
         console.log(`[PLAY] busqueda xcasper completa: ${JSON.stringify(mxBusqueda)}`)
         if (mxBusqueda?.videoId) videoIdQuery = mxBusqueda.videoId
