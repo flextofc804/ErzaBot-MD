@@ -42,8 +42,7 @@ let testMeta = null
 try { testMeta = await sock.groupMetadata(from) } catch {}
 const esGoodbye = /testgoodbye/i.test(String(m.text || m.mensaje?.message?.conversation || m.mensaje?.message?.extendedTextMessage?.text || ""))
 if (esGoodbye) {
-  await enviarDespedida(sock, from, sender, { ...testSettings, meta: testMeta })
-  await reply("Despedida de prueba enviada")
+  await enviarDespedida(sock, from, sender, { ...testSettings, meta: testMeta, expulsado: false })
 } else {
   await enviarBienvenida(sock, from, sender, { ...testSettings, meta: testMeta })
 }
