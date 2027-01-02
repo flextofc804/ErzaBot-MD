@@ -86,9 +86,17 @@ function leerJsonDeExif(exif) {
 
 function crearExif(jsonTexto) {
   const datos = Buffer.from(jsonTexto, "utf8")
+  // Cabecera TIFF de 26 bytes: header (8) + 1 entrada IFD (12) + siguiente IFD (4).
+  // El JSON empieza en el offset 26 (0x1A).
   const cabecera = Buffer.from([
-    0x49, 0x49, 0x2a, 0x00, 0x08, 0x00, 0x00, 0x00, 0x01, 0x00, 0x41, 0x57, 0x07, 0x00, 0x00, 0x00, 0x00, 0x00, 0x16, 0x00,
-    0x00, 0x00
+    0x49, 0x49, 0x2a, 0x00, // II + 42
+    0x08, 0x00, 0x00, 0x00, // offset del IFD = 8
+    0x01, 0x00, // 1 entrada
+    0x41, 0x57, // tag 0x5741 (sticker pack)
+    0x07, 0x00, // tipo UNDEFINED
+    0x00, 0x00, 0x00, 0x00, // largo del JSON
+    0x1a, 0x00, 0x00, 0x00, // offset del JSON = 26
+    0x00, 0x00, 0x00, 0x00 // siguiente IFD = 0
   ])
   cabecera.writeUInt32LE(datos.length, 14)
   return Buffer.concat([cabecera, datos])
@@ -134,7 +142,8 @@ function escribirWebp(chunks, exifDatos) {
     }
   } else {
     const { ancho, alto } = dimensiones(chunks)
-    const conAlfa = chunks.some((chunk) => chunk.id === "ALPH" || chunk.id === "VP8L")
+    const vp8l = chunks.find((chunk) => chunk.id === "VP8L")
+    const conAlfa = chunks.some((chunk) => chunk.id === "ALPH") || Boolean(vp8l && vp8l.datos.length && (vp8l.datos[0] & 0x10))
     const vp8x = Buffer.alloc(10)
     vp8x[0] = (conAlfa ? 0x10 : 0) | (conExif ? 0x08 : 0)
     const w = ancho - 1
