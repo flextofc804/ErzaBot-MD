@@ -38,12 +38,15 @@ async function enviar(sock, m, texto) {
 }
 
 function textoEstado(item, prefix) {
-  if (item.cerrada || item.estado === "cerrada") {
-    return `❌ cerrada${item.codigoCierre ? ` (código ${item.codigoCierre})` : ""} — revincular con ${prefix}code o borrar con ${prefix}delbot`
+  const cod = item.codigoCierre ? ` (código ${item.codigoCierre})` : ""
+  if (item.cerrada || item.estado === "cerrada" || item.estado === "sesion_muerta") {
+    if (item.motivoMuerta === "sesion_danada") {
+      return `❌ sesión dañada${cod} — probar reiniciar con ${prefix}reiniciarbot o revincular con ${prefix}code`
+    }
+    return `❌ sesión muerta${cod} — borrar con ${prefix}delbot o revincular con ${prefix}code`
   }
   if (item.conectado) return "✅"
-  const cod = item.codigoCierre ? ` (código ${item.codigoCierre})` : ""
-  if (item.estado === "reconectando") return `🔄 reconectando${cod}`
+  if (item.estado === "reconectando") return `🔄 reconectando (intento ${item.intentos || 0})${cod}`
   if (item.estado === "conflicto") return `❌ conflicto: abierto en otro lado${cod}`
   if (item.estado === "cerrado") return `❌ cerrado${cod}`
   if (item.estado === "conectando") return "🔄 conectando"
@@ -101,7 +104,10 @@ export default {
           lineas.push("├    🔒 vinculación en curso")
         }
         if (sub.conectado && sub.presenciaOk === false) {
-          lineas.push("├    ⚠️ socket abierto pero la presencia falló")
+          lineas.push("├    ⚠️ presencia reintentando (la conexión sigue activa)")
+        }
+        if (!sub.conectado && (sub.estado === "reconectando" || sub.estado === "conectando") && sub.ultimoError?.motivo) {
+          lineas.push(`├    ↳ último motivo: ${sub.ultimoError.motivo}`)
         }
       })
     }

@@ -45,20 +45,32 @@ export default {
     for (const item of lista) {
       const num = item.numero
       const e = await mgr.estadoDetallado(num)
-      if (e.cerrada) {
-        lineas.push(`> ❌ +${num} · SESIÓN CERRADA por WhatsApp${e.codigoCierre ? ` (código ${e.codigoCierre})` : ""}`)
-        lineas.push(`>    Hay que vincular de nuevo con: ${ctx.prefix}code ${num} · o borrar con ${ctx.prefix}delbot ${num}`)
+      const conectadoHace = e.conectado && e.conectadoDesde ? ` (${Math.floor((Date.now() - e.conectadoDesde) / 1000)}s)` : ""
+      if (e.cerrada || e.estado === "sesion_muerta") {
+        if (e.motivoMuerta === "sesion_danada") {
+          lineas.push(`> ❌ +${num} · SESIÓN DAÑADA tras varios intentos${e.codigoCierre ? ` (código ${e.codigoCierre})` : ""} — no se reintenta sola`)
+          lineas.push(`>    Probá reiniciar con: ${ctx.prefix}reiniciarbot ${num} · o vincular de nuevo con: ${ctx.prefix}code ${num}`)
+        } else {
+          lineas.push(`> ❌ +${num} · SESIÓN MUERTA: WhatsApp cerró la sesión${e.codigoCierre ? ` (código ${e.codigoCierre})` : ""}`)
+          lineas.push(`>    No se reconecta sola. Borrala con: ${ctx.prefix}delbot ${num} · o vinculala de nuevo con: ${ctx.prefix}code ${num}`)
+        }
+        lineas.push(`>    Último error: ${textoError(e.ultimoError)}`)
         continue
       }
       if (e.pausado) {
         lineas.push(`> ⏸️ +${num} · pausado (encendelo con ${ctx.prefix}prenderbot ${num})`)
         continue
       }
-      if (e.conectado) lineas.push(`> ✅ +${num} · conectado${e.presenciaOk === false ? " (presencia con error)" : ""}`)
-      else if (e.estado === "conflicto") lineas.push(`> ❌ +${num} · conflicto: sesión abierta en otro lado (código ${e.codigoCierre || 440})`)
+      if (e.conectado) {
+        const presencia = e.presenciaOk === false ? " · presencia reintentando (no corta la conexión)" : " · presencia OK"
+        lineas.push(`> ✅ +${num} · conectado${conectadoHace}${presencia}`)
+      } else if (e.estado === "conflicto") lineas.push(`> ❌ +${num} · conflicto: sesión abierta en otro lado (código ${e.codigoCierre || 440})`)
       else if (e.codigo) lineas.push(`> 🔑 +${num} · esperando vinculación (código pedido)`)
-      else if (e.estado === "reconectando") lineas.push(`> 🔄 +${num} · reconectando${e.codigoCierre ? ` (código ${e.codigoCierre})` : ""}`)
-      else if (e.estado === "cerrado") lineas.push(`> ❌ +${num} · cerrado${e.codigoCierre ? ` (código ${e.codigoCierre})` : ""}`)
+      else if (e.estado === "reconectando") lineas.push(`> 🔄 +${num} · reconectando (intento ${e.intentos || 0})${e.codigoCierre ? ` (código ${e.codigoCierre})` : ""}`)
+      else if (e.estado === "conectando") {
+        const esperando = e.estadoDesde ? Math.round((Date.now() - e.estadoDesde) / 1000) : 0
+        lineas.push(`> 🟡 +${num} · conectando${esperando ? ` (hace ${esperando}s)` : ""}...`)
+      }
       else if (e.conProceso) lineas.push(`> 🟡 +${num} · conectando...`)
       else lineas.push(`> ❌ +${num} · desconectado (sin proceso activo)`)
       lineas.push(`>    Último mensaje: ${hace(e.ultimoMensaje)} · Última respuesta: ${hace(e.ultimaRespuesta)}`)
