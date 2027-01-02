@@ -1,5 +1,5 @@
 import { panel, downloadMediaMessage, pino } from "../../lib/legacy-bridge.js"
-import { CLAVE_DESCRIPCION, cambiarMetaSticker, desenvolver } from "./_exif.js"
+import { CLAVE_PACK_PUBLISHER, cambiarMetaSticker, desenvolver } from "./_exif.js"
 
 export default {
   command: ["description", "descripcion"],
@@ -8,7 +8,7 @@ export default {
   admin: false,
   botAdmin: false,
   owner: false,
-  description: "Cambia la descripción de un sticker respondido",
+  description: "Cambia la descripción (publicador) de un sticker respondido",
   async execute(sock, m, args, ctx) {
     const msg = m.mensaje || { key: m.key, message: {} }
     const from = m.chat
@@ -19,7 +19,7 @@ export default {
       await reply(
         panel(
           "DESCRIPCIÓN DEL STICKER",
-          `> Uso de comando: respondé a un sticker con ${prefix}description <descripción>\n> Ejemplo: *${prefix}description flext 929272627 flext*\n> Sin texto: borra la descripción`
+          `> Uso de comando: respondé a un sticker con ${prefix}description <descripción>\n> Ejemplo: *${prefix}description HOLAAAAAAAAA*\n> Sin texto: borra la descripción`
         )
       )
       return
@@ -27,7 +27,7 @@ export default {
     const descripcion = String((args || []).join(" ")).trim()
     try {
       const buffer = await downloadMediaMessage({ message: contenido }, "buffer", {}, { logger: pino({ level: "silent" }) })
-      const salida = cambiarMetaSticker(buffer, CLAVE_DESCRIPCION, descripcion)
+      const salida = cambiarMetaSticker(buffer, CLAVE_PACK_PUBLISHER, descripcion)
       await sock.sendMessage(from, { sticker: salida }, { quoted: msg })
     } catch (e) {
       await reply(`No pude cambiar la descripción del sticker (${String(e?.message || e).slice(0, 80)})`)

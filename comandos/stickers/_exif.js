@@ -187,40 +187,35 @@ function escribirMeta(chunks, meta) {
   return escribirWebp(chunks, crearExif(JSON.stringify(meta)))
 }
 
+function limpiarClavesViejas(meta) {
+  delete meta[CLAVE_NOMBRE_VIEJA]
+  delete meta[CLAVE_DESCRIPCION]
+}
+
 // clave: campo del JSON EXIF. valor vacío o null: borra solo ese campo.
+// Siempre borra las claves viejas sticker-name y accessibility-text.
 export function cambiarMetaSticker(buffer, clave, valor) {
   if (!esWebp(buffer)) throw new Error("el archivo no es un sticker webp")
   const chunks = leerChunks(buffer)
   const exifViejo = chunks.find((chunk) => chunk.id === "EXIF")
   const meta = { ...((exifViejo && leerJsonDeExif(exifViejo.datos)) || {}) }
+  limpiarClavesViejas(meta)
   const texto = String(valor ?? "").trim()
   if (texto) meta[clave] = texto
   else delete meta[clave]
   return escribirMeta(chunks, meta)
 }
 
-// texto: "nombre" o "nombre/publicador". Vacío: borra nombre y publicador del pack.
-// Siempre quita la clave vieja sticker-name. No toca accessibility-text.
+// texto: nombre del pack. Vacío: borra el nombre.
+// No toca el publicador. Siempre quita sticker-name y accessibility-text.
 export function cambiarNombreSticker(buffer, texto) {
   if (!esWebp(buffer)) throw new Error("el archivo no es un sticker webp")
   const chunks = leerChunks(buffer)
   const exifViejo = chunks.find((chunk) => chunk.id === "EXIF")
   const meta = { ...((exifViejo && leerJsonDeExif(exifViejo.datos)) || {}) }
-  delete meta[CLAVE_NOMBRE_VIEJA]
+  limpiarClavesViejas(meta)
   const limpio = String(texto ?? "").trim()
-  if (!limpio) {
-    delete meta[CLAVE_PACK_NOMBRE]
-    delete meta[CLAVE_PACK_PUBLISHER]
-  } else {
-    const corte = limpio.indexOf("/")
-    const nombre = (corte >= 0 ? limpio.slice(0, corte) : limpio).trim()
-    const publicador = corte >= 0 ? limpio.slice(corte + 1).trim() : null
-    if (nombre) meta[CLAVE_PACK_NOMBRE] = nombre
-    else delete meta[CLAVE_PACK_NOMBRE]
-    if (publicador !== null) {
-      if (publicador) meta[CLAVE_PACK_PUBLISHER] = publicador
-      else delete meta[CLAVE_PACK_PUBLISHER]
-    }
-  }
+  if (limpio) meta[CLAVE_PACK_NOMBRE] = limpio
+  else delete meta[CLAVE_PACK_NOMBRE]
   return escribirMeta(chunks, meta)
 }
