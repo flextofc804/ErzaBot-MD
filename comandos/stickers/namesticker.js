@@ -8,7 +8,7 @@ export default {
   admin: false,
   botAdmin: false,
   owner: false,
-  description: "Cambia el nombre y el publicador de un sticker respondido",
+  description: "Cambia el nombre de un sticker respondido",
   async execute(sock, m, args, ctx) {
     const msg = m.mensaje || { key: m.key, message: {} }
     const from = m.chat
@@ -19,7 +19,7 @@ export default {
       await reply(
         panel(
           "NOMBRE DEL STICKER",
-          `> Uso de comando: respondé a un sticker con ${prefix}namesticker <nombre> o ${prefix}namesticker <nombre>/<publicador>\n> Ejemplo: *${prefix}namesticker Enzo/Enzo*\n> Sin texto: borra el nombre y el publicador`
+          `> Uso de comando: respondé a un sticker con ${prefix}namesticker <nombre>\n> Ejemplo: *${prefix}namesticker Enzo*\n> Sin texto: borra el nombre`
         )
       )
       return
