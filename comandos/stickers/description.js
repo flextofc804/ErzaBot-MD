@@ -1,5 +1,6 @@
 import { panel, downloadMediaMessage, pino } from "../../lib/legacy-bridge.js"
 import { CLAVE_PACK_PUBLISHER, cambiarMetaSticker, desenvolver } from "./_exif.js"
+import { enviarStickerEditado } from "./_sonido.js"
 
 export default {
   command: ["description", "descripcion"],
@@ -28,7 +29,7 @@ export default {
     try {
       const buffer = await downloadMediaMessage({ message: contenido }, "buffer", {}, { logger: pino({ level: "silent" }) })
       const salida = cambiarMetaSticker(buffer, CLAVE_PACK_PUBLISHER, descripcion)
-      await sock.sendMessage(from, { sticker: salida }, { quoted: msg })
+      await enviarStickerEditado(sock, m, msg, from, salida, contenido, pino({ level: "silent" }))
     } catch (e) {
       await reply(`No pude cambiar la descripción del sticker (${String(e?.message || e).slice(0, 80)})`)
     }
