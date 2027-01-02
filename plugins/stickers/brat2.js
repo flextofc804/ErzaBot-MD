@@ -30,17 +30,14 @@ function registrarFuentes() {
       } catch {}
     }
   }
-  // fallback seguiemj del sistema
   try {
     const sys = "C:/Windows/Fonts/seguiemj.ttf"
     if (fs.existsSync(sys)) GlobalFonts.registerFromPath(sys, "SegoeEmoji")
   } catch {}
 }
 
-// El import dinamico de ffmpeg-static se resuelve aqui
 let ffmpegStaticPath = null
 try {
-  // @ts-ignore
   ffmpegStaticPath = (await import("ffmpeg-static")).default
 } catch {}
 function ffmpegBin() {
@@ -50,9 +47,7 @@ function ffmpegBin() {
 
 function limpiarTextoVoz(texto) {
   let s = String(texto || "")
-  // quitar emojis
   s = s.replace(/[\p{Extended_Pictographic}\p{Emoji_Presentation}\p{Emoji_Component}\p{Emoji}]/gu, " ")
-  // quitar simbolos que rompen la lectura, mantener letras/numeros/espacios/puntuacion basica
   s = s.replace(/[^\p{L}\p{N}\s.,!?¡¿'"-]/gu, " ")
   s = s.replace(/\s+/g, " ").trim()
   if (!s) s = "emoji"
@@ -120,7 +115,7 @@ function wrapText(ctx, text, maxWidth) {
   return lines
 }
 
-async function renderImagen(texto) {
+async function renderStickerWebp(texto) {
   registrarFuentes()
   const W = 512
   const H = 512
@@ -151,31 +146,31 @@ async function renderImagen(texto) {
   for (let i = 0; i < lines.length; i++) {
     ctx.fillText(lines[i], W / 2, startY + i * lineHeight)
   }
-  return canvas.toBuffer("image/png")
+  return canvas.toBuffer("image/webp")
 }
 
-async function crearVideo(imagenBuf, audioBuf, salida) {
+async function mp3AOpusOgg(mp3Buf) {
   const token = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
   const tmpDir = os.tmpdir()
-  const imgPath = path.join(tmpDir, `brat2-${token}.png`)
-  const audPath = path.join(tmpDir, `brat2-${token}.mp3`)
-  fs.writeFileSync(imgPath, imagenBuf)
-  fs.writeFileSync(audPath, audioBuf)
+  const inFile = path.join(tmpDir, `brat2-${token}.mp3`)
+  const outFile = path.join(tmpDir, `brat2-${token}.ogg`)
+  fs.writeFileSync(inFile, mp3Buf)
   try {
     const bin = ffmpegBin()
-    const cmd = `"${bin}" -y -loop 1 -i "${imgPath}" -i "${audPath}" -c:v libx264 -preset fast -tune stillimage -c:a aac -b:a 128k -pix_fmt yuv420p -r 25 -shortest -movflags +faststart "${salida}"`
-    await execAsync(cmd, { timeout: 120000 })
-    if (!fs.existsSync(salida) || !fs.statSync(salida).size) throw new Error("ffmpeg no genero video")
+    const cmd = `"${bin}" -y -i "${inFile}" -c:a libopus -b:a 48k -vbr on -application voip "${outFile}"`
+    await execAsync(cmd, { timeout: 60000 })
+    if (!fs.existsSync(outFile) || !fs.statSync(outFile).size) throw new Error("ffmpeg no genero ogg")
+    return fs.readFileSync(outFile)
   } finally {
-    try { fs.unlinkSync(imgPath) } catch {}
-    try { fs.unlinkSync(audPath) } catch {}
+    try { fs.unlinkSync(inFile) } catch {}
+    try { fs.unlinkSync(outFile) } catch {}
   }
 }
 
 export default {
   categoria: "stickers",
   comandos: ["brat2"],
-  ayuda: "brat2 <texto> - video cuadrado estilo brat con voz",
+  ayuda: "brat2 <texto> - sticker estilo brat + nota de voz",
   ejecutar: async (ctx) => {
     const { sock, from, msg, text, reply, reaccionar } = ctx
     const texto = String(text || "").trim().slice(0, 300)
@@ -184,36 +179,35 @@ export default {
         "✧﹒˚﹒﹒˚﹒✧",
         "✿ 𝘣𝘳𝘢𝘵2 ✿",
         "escribe .brat2 + tu texto ✎",
-        "✦ ejemplo: .brat2 hola mundo ✦",
+        "✦ ejemplo: .brat2 hola beba ✦",
         "✧﹒˚﹒﹒˚﹒✧"
       ].join("\n"))
       return
     }
-    await reaccionar(["🎬"])
-    const token = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
-    const salida = path.join(os.tmpdir(), `brat2-${token}.mp4`)
+    await reaccionar(["🖼️"])
     try {
-      const imagenBuf = await renderImagen(texto)
+      const stickerBuf = await renderStickerWebp(texto)
+      await sock.sendMessage(from, { sticker: stickerBuf }, { quoted: msg })
+
       const textoVoz = limpiarTextoVoz(texto)
       let audioBuf
       try {
-        audioBuf = await generarAudio(textoVoz)
+        const mp3Buf = await generarAudio(textoVoz)
+        try {
+          audioBuf = await mp3AOpusOgg(mp3Buf)
+          await sock.sendMessage(from, { audio: audioBuf, mimetype: "audio/ogg; codecs=opus", ptt: true }, { quoted: msg })
+        } catch (eConv) {
+          console.error("[brat2] conversion ogg fallo, envio mp3:", eConv?.message || eConv)
+          await sock.sendMessage(from, { audio: mp3Buf, mimetype: "audio/mpeg", ptt: true }, { quoted: msg })
+        }
       } catch (eTts) {
         console.error("[brat2] TTS fallo:", eTts?.message || eTts)
-        // fallback: audio silencioso corto? mejor avisar
         await reply("❌ No se pudo generar la voz. Intenta de nuevo.")
-        try { if (fs.existsSync(salida)) fs.unlinkSync(salida) } catch {}
-        return
       }
-      await crearVideo(imagenBuf, audioBuf, salida)
-      const videoBuf = fs.readFileSync(salida)
-      await sock.sendMessage(from, { video: videoBuf, mimetype: "video/mp4" }, { quoted: msg })
       await reaccionar(["✅"])
     } catch (e) {
       console.error("[brat2] error:", e?.message || e, e?.stack || "")
-      await reply(`❌ Error generando el video: ${String(e?.message || e).slice(0, 200)}`)
-    } finally {
-      try { if (fs.existsSync(salida)) fs.unlinkSync(salida) } catch {}
+      await reply(`❌ Error generando el sticker: ${String(e?.message || e).slice(0, 200)}`)
     }
   }
 }
