@@ -625,20 +625,41 @@ async function completarConYtDlp(meta, prefijo = "PLAY2") {
     const { ensureYtDlp } = await import("../../youtube.js")
     const bin = await ensureYtDlp()
     if (!bin) return meta
-    const { stdout } = await ejecutar(
-      bin,
-      ["--dump-json", "--no-download", "--no-playlist", "--no-warnings", "--skip-download", "--no-check-formats", `https://www.youtube.com/watch?v=${meta.videoId}`],
-      { timeout: 20000, maxBuffer: 16 * 1024 * 1024, windowsHide: true }
-    )
-    const linea = String(stdout || "").split(/\r?\n/).map((l) => l.trim()).find((l) => l.startsWith("{"))
-    if (!linea) return meta
-    const j = JSON.parse(linea)
-    console.log(`[${prefijo}] yt-dlp keys: ${Object.keys(j).join(", ")}`)
-    if (!meta.titulo || /^https?:\/\//i.test(String(meta.titulo))) meta.titulo = String(j.title || meta.titulo || "")
-    meta.canal = meta.canal || String(j.channel || j.uploader || "")
-    meta.duracion = Number(meta.duracion) || Number(j.duration) || 0
-    meta.visitas = meta.visitas || Number(j.view_count) || 0
-    meta.miniatura = meta.miniatura || String(j.thumbnail || "")
+    const url = `https://www.youtube.com/watch?v=${meta.videoId}`
+    const cookiesPath = path.join(process.cwd(), "cookies.txt")
+    const base = path.basename(String(process.execPath || "")).toLowerCase()
+    const comunes = ["--dump-json", "--no-download", "--no-playlist", "--no-warnings", "--geo-bypass", "--skip-download", "--no-check-formats", "--socket-timeout", "15"]
+    if (base.includes("node")) comunes.push("--js-runtimes", `node:${process.execPath}`)
+    if (fs.existsSync(cookiesPath)) comunes.push("--cookies", cookiesPath)
+    // Mismos clientes/impersonacion que usa la descarga (youtube.js) para que
+    // no lo bloquee YouTube por "confirm you're not a bot".
+    const intentos = [
+      { cliente: "tv_embedded", impersonar: true },
+      { cliente: null, impersonar: true },
+      { cliente: "tv_embedded", impersonar: false },
+      { cliente: null, impersonar: false }
+    ]
+    for (const it of intentos) {
+      const args = [...comunes]
+      if (it.impersonar) args.push("--impersonate", "chrome")
+      if (it.cliente) args.push("--extractor-args", `youtube:player_client=${it.cliente}`)
+      args.push(url)
+      try {
+        const { stdout } = await ejecutar(bin, args, { timeout: 10000, maxBuffer: 16 * 1024 * 1024, windowsHide: true })
+        const linea = String(stdout || "").split(/\r?\n/).map((l) => l.trim()).find((l) => l.startsWith("{"))
+        if (!linea) continue
+        const j = JSON.parse(linea)
+        console.log(`[${prefijo}] yt-dlp keys (${it.cliente || "default"}): ${Object.keys(j).join(", ")}`)
+        if (!meta.titulo || /^https?:\/\//i.test(String(meta.titulo))) meta.titulo = String(j.title || meta.titulo || "")
+        meta.canal = meta.canal || String(j.channel || j.uploader || "")
+        meta.duracion = Number(meta.duracion) || Number(j.duration) || 0
+        meta.visitas = meta.visitas || Number(j.view_count) || 0
+        meta.miniatura = meta.miniatura || String(j.thumbnail || "")
+        return meta
+      } catch (e) {
+        console.log(`[${prefijo}] yt-dlp meta (${it.cliente || "default"}, imp=${it.impersonar}) fallo: ${String(e?.stderr || e?.message || e).slice(0, 200)}`)
+      }
+    }
     return meta
   } catch (e) {
     console.log(`[${prefijo}] yt-dlp meta fallo: ${String(e?.message || e).slice(0, 140)}`)
