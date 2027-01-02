@@ -1,5 +1,5 @@
 import { panel, obtenerMetaGrupo, getGroupSettings, getUserEconomy, getUserProfile, getUserGacha, getWarns, addXP, formatCoins, getRarityColor, reaccionar, startTyping, stopTyping, sleep, tempFile, removeFile, searchHistory, ttSearchCooldown, gachaCharacters, config, downloadMediaMessage, getContentType, fs, path, pino, axios, crypto, enviarPortada, decorarPortada, fmtDuracion, fmtVisitas, isNsfwText, normalizeText, menuCategorias, contarUsuariosBot, formatearUptime, fechaHoraArgentina, imageToSticker, videoToSticker, stickerToImage, primerFrameVideo, loadSharp, loadFfmpeg, stickerListo, spackPorNombre, SPACK_PENDIENTES, mandarPackReal, sendAlbumVideos, enviarMenuVisual, elegirSimbolos, estilizarLetra, jidCore, jidVariantSet, jidANumero, numeroLimpioSub, pinSearchCooldown, iniciarSubBot, detenerSubBot, SUBBOTS, PEDIGO_CODIGO, PREFIJOS_BASE } from "../../lib/legacy-bridge.js"
-import { enviarBienvenida } from "../../lib/bienvenida.js"
+import { enviarBienvenida, enviarDespedida } from "../../lib/bienvenida.js"
 
 export default {
   command: ["testwelcome","testgoodbye"],
@@ -40,6 +40,12 @@ if (!(await isAdmin())) {
 const testSettings = getGroupSettings(from)
 let testMeta = null
 try { testMeta = await sock.groupMetadata(from) } catch {}
-await enviarBienvenida(sock, from, sender, { ...testSettings, meta: testMeta })
+const esGoodbye = /testgoodbye/i.test(String(m.text || m.mensaje?.message?.conversation || m.mensaje?.message?.extendedTextMessage?.text || ""))
+if (esGoodbye) {
+  await enviarDespedida(sock, from, sender, { ...testSettings, meta: testMeta })
+  await reply("Despedida de prueba enviada")
+} else {
+  await enviarBienvenida(sock, from, sender, { ...testSettings, meta: testMeta })
+}
   }
 }
