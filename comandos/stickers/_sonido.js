@@ -190,8 +190,23 @@ function campoProtoTag(c) {
 
 let protocoloListo = false
 
+// Baileys 7.x ya conoce los stickers con sonido en su proto (audioStickerMessage
+// y StickerMessage.audioMessage). En ese caso no hace falta parchear nada.
+function soporteSonidoNativo() {
+  try {
+    const prueba = protoBaileys?.Message?.StickerMessage?.create?.({ audioMessage: { seconds: 1 } })
+    return Boolean(prueba?.audioMessage)
+  } catch {
+    return false
+  }
+}
+
 function parchearProtocolo() {
   if (protocoloListo) return
+  if (soporteSonidoNativo()) {
+    protocoloListo = true
+    return
+  }
   const proto = protoBaileys
   const stickerCtor = proto?.Message?.StickerMessage
   if (!proto?.Message?.encode || !stickerCtor?.encode) return
@@ -261,6 +276,29 @@ async function enviarConSonido(sock, from, webp, ogg, audioInfo, stickerInfo, ms
   audioMsg.mimetype = opcionesAudio.mimetype
   audioMsg.ptt = false
   if (segundos > 0) audioMsg.seconds = segundos
+
+  // Camino nativo de Baileys 7.x: los campos ya existen en el proto y se
+  // codifican solos. Se mantiene el mismo resultado: sticker editado + audio
+  // original + contextInfo de la cita.
+  if (soporteSonidoNativo()) {
+    stickerMsg.audioMessage = audioMsg
+    try {
+      const key = msg?.key
+      if (key?.id) {
+        const ci = { ...(stickerMsg.contextInfo || {}), stanzaId: key.id, remoteJid: key.remoteJid || from }
+        if (key.participant) ci.participant = key.participant
+        stickerMsg.contextInfo = ci
+      }
+    } catch {}
+    const outerNativo = protoBaileys.Message.create({
+      stickerMessage: stickerMsg,
+      audioStickerMessage: { message: { stickerMessage: stickerMsg } }
+    })
+    const msgIdNativo = "3EB0" + crypto.randomBytes(10).toString("hex").toUpperCase()
+    await sock.relayMessage(from, outerNativo, { messageId: msgIdNativo })
+    recordarSonidoEntrada({ id: msgIdNativo, audio: audioMsg, sticker: stickerMsg })
+    return msgIdNativo
+  }
 
   const colasSticker = []
   try {
