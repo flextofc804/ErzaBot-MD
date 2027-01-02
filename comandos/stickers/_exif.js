@@ -6,7 +6,8 @@ const CLAVES_ENVOLTORIO = [
   "viewOnceMessage",
   "viewOnceMessageV2",
   "viewOnceMessageV2Extension",
-  "documentWithCaptionMessage"
+  "documentWithCaptionMessage",
+  "audioStickerMessage"
 ]
 
 export const CLAVE_NOMBRE_VIEJA = "sticker-name"

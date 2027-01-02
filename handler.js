@@ -89,6 +89,7 @@ export function desenvuelto(mensaje) {
       actual.viewOnceMessageV2?.message ||
       actual.viewOnceMessageV2Extension?.message ||
       actual.documentWithCaptionMessage?.message ||
+      actual.audioStickerMessage?.message ||
       actual.editedMessage?.message
     if (!siguiente) break
     actual = siguiente
