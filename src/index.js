@@ -18,7 +18,6 @@ async function start() {
   const sock = makeWASocket({
     version,
     logger,
-    printQRInTerminal: true,
     auth: state,
     browser: ['ZENITH-BOT', 'Chrome', '1.0.0'],
   });
