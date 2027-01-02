@@ -28,7 +28,9 @@ export default {
     }
     const nombre = String((args || []).join(" ")).trim()
     try {
-      const buffer = await downloadMediaMessage({ message: contenido }, "buffer", {}, { logger: pino({ level: "silent" }) })
+      const ctxDescarga = { logger: pino({ level: "silent" }) }
+      if (typeof sock?.updateMediaMessage === "function") ctxDescarga.reuploadRequest = sock.updateMediaMessage
+      const buffer = await downloadMediaMessage({ key: msg.key, message: contenido }, "buffer", {}, ctxDescarga)
       const salida = cambiarNombreSticker(buffer, nombre)
       await enviarStickerEditado(sock, m, msg, from, salida, contenido, pino({ level: "silent" }))
     } catch (e) {
