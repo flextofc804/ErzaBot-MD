@@ -40,7 +40,7 @@ const TOKENS_VOLCADO = [
 ]
 
 // Prefijos de los avisos informativos que imprime el propio bot.
-const ETIQUETA_INFO = /^\[(YT|MENU|PORTADA|SUBBOT|INST|DL|SEARX|ZENITH|TTSEARCH|POT|JUVIABOT|VIDEO|AUDIO)\]/i
+const ETIQUETA_INFO = /^\[(YT|MENU|PORTADA|SUBBOT|INST|DL|SEARX|ZENITH|TTSEARCH|POT|JUVIABOT|VIDEO|AUDIO|CAPAS|SPOTIFY|PLAY2|TUNEL|PANEL)\]/i
 
 // Si la linea suena a problema, se muestra aunque venga con etiqueta.
 const PARECE_ERROR = /(error|fall[ao]|fall[oó]|no se pudo|no disponible|no soportad|bloque|fail|rechaz|inv[aá]lid|expirad|agot)/i

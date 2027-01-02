@@ -16,7 +16,7 @@ import { envolverEnvioCanal, resolverCanal } from "./lib/canal.js"
 import { cargarComandos, procesarMensaje, comandosDisponibles, desenvuelto, extraerTexto } from "./lib/handler.js"
 import subbots from "./lib/subbotManager.js"
 import { iniciarPanelWeb } from "./web/panel.js"
-import { logBanner, logArranque, logActivo, logEvento, logError, logSistema, logEnvio, logEntrante, esErrorIgnorable, horaActual } from "./lib/logger.js"
+import { logBanner, logArranque, logActivo, logEvento, logEventoDebug, logError, logSistema, logEnvio, logEntrante, esErrorIgnorable, horaActual, depuracionActiva } from "./lib/logger.js"
 import { registrarEventosGrupo } from "./lib/eventos-grupo.js"
 import { crearPresencia } from "./lib/presencia.js"
 import { iniciarRecolectorTemporales } from "./lib/tmp-dir.js"
@@ -31,7 +31,6 @@ const SESION_HEREDADA = path.join(RAIZ, "zenith_session")
 const VERSION_BOT = "2.1.0"
 let COMMIT_BOT = "desconocido"
 try { COMMIT_BOT = execSync("git rev-parse --short HEAD", { cwd: RAIZ, encoding: "utf8", timeout: 5000 }).trim() } catch {}
-logSistema(`Commit del bot: ${COMMIT_BOT}`)
 const PREFIJOS_TEXTO = "# $ % & / . ! ? ;"
 usarActividad("principal")
 const LIMPIEZA_MS = 10 * 60 * 1000
@@ -93,7 +92,7 @@ function programarReconexion(espera) {
     fallosRedPrincipal += 1
   }
   const numP = String(sockPrincipal?.user?.id || subbots.estadoPrincipal().numero || "").split(":")[0].split("@")[0]
-  logEvento("BOT PRINCIPAL", `+${numP || "?"} reconexión en ${Math.round(retraso / 1000)}s · motivo: ${errorPrincipal?.motivo || "red/timeout"} · ${horaActual()}`)
+  logEventoDebug("BOT PRINCIPAL", `+${numP || "?"} reconexión en ${Math.round(retraso / 1000)}s · motivo: ${errorPrincipal?.motivo || "red/timeout"} · ${horaActual()}`)
   clearTimeout(temporizadorReconexion)
   temporizadorReconexion = setTimeout(() => {
     if (apagando) return
@@ -242,20 +241,15 @@ async function iniciarPrincipal() {
         presenciaOk: false,
         reconexiones: principalReconexiones
       })
-      logEvento("BOT PRINCIPAL", `socket abierto (conexión WhatsApp) como +${propio}`)
       resolverCanal(sock).catch(() => {})
-      if (!yaAvisoConectado) {
-        yaAvisoConectado = true
-        logActivo({ numero: propio, version: VERSION_BOT, subbots: subbots.total() })
-      }
       // Primero presencia; recién si WhatsApp la acepta se dice "listo ✅ en línea".
       presencia
         .alConectar()
         .then((ok) => {
           if (tokenSocket !== token) return
           subbots.actualizarPrincipal({ presenciaOk: Boolean(ok) })
-          if (ok) logEvento("BOT PRINCIPAL", `listo ✅ en línea (+${propio})`, "ok")
-          else logEvento("BOT PRINCIPAL", "socket abierto pero sendPresenceUpdate falló: NO está marcado en línea", "error")
+          if (ok) logEvento("BOT PRINCIPAL", `listo en línea (+${propio})`, "ok")
+          else logEvento("BOT PRINCIPAL", "sendPresenceUpdate falló: NO está marcado en línea", "error")
         })
         .catch((error) => {
           subbots.actualizarPrincipal({ presenciaOk: false })
@@ -268,7 +262,7 @@ async function iniciarPrincipal() {
     const codigo = lastDisconnect?.error?.output?.statusCode
     const motivo = motivoCierre(codigo)
     errorPrincipal = { codigo: codigo ?? null, motivo: motivo.texto, hora: horaActual(), t: Date.now() }
-    logEvento("BOT PRINCIPAL", `connection.update: conexión cerrada (código ${codigo ?? "sin código"} · ${motivo.texto})`)
+    logEventoDebug("BOT PRINCIPAL", `connection.update: conexión cerrada (código ${codigo ?? "sin código"} · ${motivo.texto})`)
     if (motivo.tipo === "rechazo") {
       sesionPrincipalCerrada = true
       subbots.actualizarPrincipal({
@@ -349,7 +343,7 @@ function registrarErrorGlobal(tipo, error) {
 function cierreOrdenado(senal) {
   if (apagando) return
   apagando = true
-  logSistema(`Señal ${senal}: guardando base de datos y cerrando sockets`)
+  if (depuracionActiva()) logSistema(`Señal ${senal}: guardando base de datos y cerrando sockets`)
   try {
     guardarDB()
   } catch {}
@@ -393,7 +387,6 @@ async function arrancar() {
   process.on("SIGTERM", () => cierreOrdenado("SIGTERM"))
 
   logBanner()
-  logSistema(`Proceso iniciado (PID ${process.pid})`)
   fs.mkdirSync(CARPETA_SESIONES, { recursive: true })
   obtenerDB()
   await cargarComandos(CARPETA_COMANDOS)
@@ -418,7 +411,7 @@ async function arrancar() {
     if (sinPresencia < 15 * 60 * 1000) return
     const numP = String(sockPrincipal?.user?.id || "").split(":")[0].split("@")[0]
     errorPrincipal = { codigo: null, motivo: `watchdog: ${Math.round(sinPresencia / 60000)} min sin poder enviar presencia`, hora: horaActual(), t: Date.now() }
-    logEvento("BOT PRINCIPAL", `watchdog: ${Math.round(sinPresencia / 60000)} min sin poder enviar presencia; reconecto (${horaActual()})`)
+    logEventoDebug("BOT PRINCIPAL", `watchdog: ${Math.round(sinPresencia / 60000)} min sin poder enviar presencia; reconecto (${horaActual()})`)
     principalReconexiones += 1
     subbots.actualizarPrincipal({ conectado: false, estado: "reconectando", ultimoError: errorPrincipal, presenciaOk: false, reconexiones: principalReconexiones })
     const viejo = sockPrincipal

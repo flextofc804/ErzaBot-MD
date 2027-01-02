@@ -46,17 +46,14 @@ function instalarDependencias() {
 
 function actualizar() {
   if (process.env.AUTO_UPDATE === "0" || process.env.AUTO_UPDATE === "false") {
-    log("Actualización automática desactivada (AUTO_UPDATE=0).");
     return true;
   }
   if (!fs.existsSync(path.join(RAIZ, ".git"))) {
-    log("No hay repositorio git en esta carpeta: se inicia sin actualizar.");
     return true;
   }
   const rama = git(["rev-parse", "--abbrev-ref", "HEAD"], 15000);
   let nombreRama = rama.ok ? rama.salida : "";
   if (!nombreRama) {
-    log("No se pudo detectar la rama actual: se inicia sin actualizar.");
     return true;
   }
   if (nombreRama === "HEAD") {
@@ -64,12 +61,10 @@ function actualizar() {
     const defecto = git(["symbolic-ref", "--short", "refs/remotes/origin/HEAD"], 15000);
     nombreRama = defecto.ok && defecto.salida.startsWith("origin/") ? defecto.salida.slice(7) : "";
     if (!nombreRama) {
-      log("No se pudo detectar la rama actual: se inicia sin actualizar.");
       return true;
     }
   }
 
-  log("Buscando cambios en el repositorio...");
   const fetch = git(["fetch", "--quiet", "origin"], 60000);
   if (!fetch.ok) {
     log(`No se pudo consultar el repositorio (${fetch.error?.message || "sin conexión"}); se inicia con la versión actual.`);
@@ -83,7 +78,6 @@ function actualizar() {
     return true;
   }
   if (remoto.salida === local.salida) {
-    log(`Sin cambios nuevos en ${nombreRama}.`);
     if (!fs.existsSync(path.join(RAIZ, "node_modules"))) {
       if (!instalarDependencias()) return false;
     }
