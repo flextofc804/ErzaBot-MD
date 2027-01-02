@@ -4,6 +4,7 @@ import os from "os"
 import path from "path"
 import https from "https"
 import { exec, spawn } from "child_process"
+import { conFfmpeg } from "./lib/semaforo-pesado.js"
 import { promisify } from "util"
 import { fileURLToPath } from "url"
 import { Readable } from "stream"
@@ -728,10 +729,10 @@ async function extractAudioFromVideo(videoPath, outputPath) {
   const ffmpeg = await ensureFfmpeg()
   if (!ffmpeg) throw new Error("ffmpeg no disponible")
   const binary = ffmpeg === "ffmpeg" ? "ffmpeg" : `"${ffmpeg}"`
-  await execAsync(`${binary} -y -i "${videoPath}" -vn -c:a copy "${outputPath}"`, {
+  await conFfmpeg(async () => execAsync(`${binary} -y -i "${videoPath}" -vn -c:a copy "${outputPath}"`, {
     timeout: 180000,
     maxBuffer: 1024 * 1024 * 8
-  })
+  }))
   removeFile(videoPath)
   return outputPath
 }
@@ -740,10 +741,10 @@ async function mergeWithAudio(videoPath, audioPath, outputPath) {
   const ffmpeg = await ensureFfmpeg()
   if (!ffmpeg) throw new Error("ffmpeg no disponible")
   const binary = ffmpeg === "ffmpeg" ? "ffmpeg" : `"${ffmpeg}"`
-  await execAsync(
+  await conFfmpeg(async () => execAsync(
     `${binary} -y -i "${videoPath}" -i "${audioPath}" -c copy -movflags +faststart "${outputPath}"`,
     { timeout: 180000, maxBuffer: 1024 * 1024 * 8 }
-  )
+  ))
   removeFile(videoPath)
   removeFile(audioPath)
   return outputPath
@@ -953,7 +954,7 @@ async function ytDlpAttempt(binary, kind, videoId, filePrefix, output, cookies, 
   parts.push("--no-playlist --no-progress --no-warnings --geo-bypass --no-mtime --retries 2 --fragment-retries 2 --socket-timeout 15 --concurrent-fragments 4")
   parts.push(`-o "${output}" "https://www.youtube.com/watch?v=${videoId}"`)
   try {
-    await execAsync(parts.join(" "), { timeout: timeoutMs, maxBuffer: 1024 * 1024 * 16 })
+    await conFfmpeg(async () => execAsync(parts.join(" "), { timeout: timeoutMs, maxBuffer: 1024 * 1024 * 16 }))
   } catch (e) {
 
     const hay = fs.existsSync(root)
