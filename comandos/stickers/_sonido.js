@@ -8,6 +8,7 @@
 import crypto from "crypto"
 import { proto as protoBaileys, prepareWAMessageMedia } from "@whiskeysockets/baileys"
 import { downloadMediaMessage } from "../../lib/legacy-bridge.js"
+import { buscarAudioSonido, recordarSonidoEntrada, stanzaIdDe } from "../../lib/sonido-cache.js"
 
 const LOGGER = { debug() {}, info() {}, warn() {}, error() {} }
 
@@ -25,7 +26,13 @@ const ENVOLTORIOS = {
   53: "documentWithCaptionMessage",
   55: "viewOnceMessageV2",
   58: "editedMessage",
-  59: "viewOnceMessageV2Extension"
+  59: "viewOnceMessageV2Extension",
+  31: "deviceSentMessage"
+}
+
+// deviceSentMessage guarda el Message en el campo 2; los demas en el 1.
+function innerDeEnvoltorio(numero, datos) {
+  return primero(datos, numero === 31 ? 2 : 1)
 }
 
 function leerVarint(buf, pos) {
@@ -91,7 +98,7 @@ function audioCrudoDeMensaje(bytes, profundidad = 0) {
       const audio = audioCrudoDeMensaje(inner, profundidad + 1)
       if (audio) return audio
     } else if (ENVOLTORIOS[c.numero]) {
-      const inner = primero(c.datos, 1)
+      const inner = innerDeEnvoltorio(c.numero, c.datos)
       const audio = audioCrudoDeMensaje(inner, profundidad + 1)
       if (audio) return audio
     } else if (c.numero === 26) {
@@ -120,7 +127,7 @@ function repararMensaje(decodificado, bytes, decodificarBase) {
     }
     const nombreEnvoltorio = ENVOLTORIOS[c.numero]
     if (nombreEnvoltorio && decodificado[nombreEnvoltorio]?.message) {
-      repararMensaje(decodificado[nombreEnvoltorio].message, primero(c.datos, 1), decodificarBase)
+      repararMensaje(decodificado[nombreEnvoltorio].message, innerDeEnvoltorio(c.numero, c.datos), decodificarBase)
       continue
     }
     if (c.numero === 26 && decodificado.stickerMessage) {
@@ -282,6 +289,8 @@ async function enviarConSonido(sock, from, webp, ogg, audioInfo, stickerInfo, ms
   outer.__juviaAudioStickerTail = { tag: (134 << 3) | 2, bytes: fpmBytes }
   const msgId = "3EB0" + crypto.randomBytes(10).toString("hex").toUpperCase()
   await sock.relayMessage(from, outer, { messageId: msgId })
+  // Deja el sticker enviado en cache para que responderle a el conserve el audio.
+  recordarSonidoEntrada({ id: msgId, audio: audioMsg, sticker: stickerMsg })
   return msgId
 }
 
@@ -289,13 +298,26 @@ async function enviarConSonido(sock, from, webp, ogg, audioInfo, stickerInfo, ms
 // original y lo vuelve a adjuntar sin tocarlo; si no, manda un sticker normal.
 export async function enviarStickerEditado(sock, m, msg, from, salidaWebp, contenido, logger) {
   const stickerOriginal = contenido?.stickerMessage
-  const audioInfo = stickerOriginal?.audioMessage
-  if (!audioInfo) {
+  let audioInfo = stickerOriginal?.audioMessage
+  const audioDescargable = (audio) =>
+    Boolean(audio && typeof audio === "object" && audio.mediaKey?.length && (audio.url || audio.directPath))
+  let origenAudio = "citado"
+  if (!audioDescargable(audioInfo)) {
+    // La cita real de WhatsApp suele venir sin el AudioMessage: se recupera
+    // de los stickers con sonido recientes por id citado o por datos del sticker.
+    const idCitado = stanzaIdDe(msg?.message || m?.mensaje?.message || m?.mensaje || null)
+    const cacheado = buscarAudioSonido({ id: idCitado, sticker: stickerOriginal })
+    if (cacheado) {
+      audioInfo = cacheado
+      origenAudio = "cache"
+    }
+  }
+  if (!audioDescargable(audioInfo)) {
     await sock.sendMessage(from, { sticker: salidaWebp }, { quoted: msg })
     return { conSonido: false }
   }
   const ogg = await downloadMediaMessage({ key: msg?.key, message: { audioMessage: audioInfo } }, "buffer", {}, { logger })
   if (!ogg || !ogg.length) throw new Error("no pude bajar el sonido del sticker")
   await enviarConSonido(sock, from, salidaWebp, ogg, audioInfo, stickerOriginal, msg)
-  return { conSonido: true, audioBytes: ogg.length, seconds: Number(audioInfo.seconds) || 0 }
+  return { conSonido: true, origenAudio, audioBytes: ogg.length, seconds: Number(audioInfo.seconds) || 0 }
 }

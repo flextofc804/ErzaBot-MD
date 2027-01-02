@@ -14,6 +14,7 @@ import { SPACK_PENDIENTES } from "./sticker-pack.js"
 import { imageToSticker } from "./media-tools.js"
 import { revisarComando, ejecutarEnCola, saturado, TEXTO_SATURADO } from "./defensas.js"
 import { registrar as registrarActividad } from "./actividad.js"
+import { recordarSonido } from "./lib/sonido-cache.js"
 
 const PREFIJOS_BASE = ["#", "$", "%", "&", "/", ".", "!", "?", ";"]
 
@@ -646,6 +647,7 @@ export async function procesarMensaje(sock, entrante, opciones = {}) {
   try {
     const contenido = desenvuelto(entrante?.message)
     if (!contenido) return
+    try { recordarSonido(entrante?.key?.id, entrante?.message) } catch {}
     const msg = { ...entrante, message: contenido }
     const from = msg.key?.remoteJid
     if (!from) return
