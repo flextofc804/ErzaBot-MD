@@ -646,6 +646,10 @@ async function conectar(reconexion = false) {
         }
         if (mensaje?.key?.id && mensaje?.message) {
           mensajes.set(mensaje.key.id, mensaje.message)
+          if (mensajes.size > 500) {
+            const primero = mensajes.keys().next().value
+            mensajes.delete(primero)
+          }
         }
         logEntrante({ instancia: `SUB-BOT +${NUMERO}`, mensaje })
         if (!mensaje?.key?.fromMe) presenciaConexion.alRecibir().catch(() => {})

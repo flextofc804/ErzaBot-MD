@@ -58,3 +58,7 @@ yt-tmp/
 yt-cache/
 yt-queue/
 yt-block-state.json
+
+# volcados de memoria (crasheos nativos) que deja el host
+core.*
+*.core

@@ -50,6 +50,18 @@ const idsPropios = new Map()
 const metaGrupos = new Map()
 const mensajes = new Map()
 
+// Listeners propios que se registran en cada socket. Al reconectar se sacan del
+// socket viejo para no acumular listeners ni procesar eventos dos veces.
+const EVENTOS_SOCKET = ["creds.update", "connection.update", "messages.upsert", "chats.phoneNumberShare", "group-participants.update"]
+function soltarListeners(socket) {
+  try {
+    if (!socket?.ev) return
+    if (typeof socket.ev.removeAllListeners === "function") {
+      for (const nombre of EVENTOS_SOCKET) socket.ev.removeAllListeners(nombre)
+    }
+  } catch {}
+}
+
 function carpetaSesionPrincipal() {
   const tieneNueva = fs.existsSync(path.join(SESION_PRINCIPAL, "creds.json"))
   const tieneVieja = fs.existsSync(path.join(SESION_HEREDADA, "creds.json"))
@@ -158,6 +170,10 @@ async function iniciarPrincipal() {
 
   if (sockPrincipal && sockPrincipal !== sock) {
     try {
+      presenciaPrincipal?.alCerrar("socket reemplazado")
+    } catch {}
+    soltarListeners(sockPrincipal)
+    try {
       sockPrincipal.end(undefined)
     } catch {}
   }
@@ -199,6 +215,7 @@ async function iniciarPrincipal() {
   }
 
   sock.ev.on("creds.update", async () => {
+    if (tokenSocket !== token) return
     try {
       await saveCreds()
       registrarSesionGuardada()
@@ -289,6 +306,7 @@ async function iniciarPrincipal() {
   })
 
   sock.ev.on("messages.upsert", async (evento) => {
+    if (tokenSocket !== token) return
     const tipo = evento?.type
     if (tipo !== "notify" && tipo !== "append") return
     if ((evento.messages || []).some((m) => m?.key && !m.key.fromMe)) {
@@ -344,6 +362,7 @@ function cierreOrdenado(senal) {
     limpiezaTimer = null
   }
   subbots.prepararApagado()
+  soltarListeners(sockPrincipal)
   try {
     sockPrincipal?.end(undefined)
   } catch {}
@@ -409,6 +428,7 @@ async function arrancar() {
       presenciaPrincipal?.alCerrar("watchdog")
     } catch {}
     presenciaPrincipal = null
+    soltarListeners(viejo)
     try {
       viejo?.end(undefined)
     } catch {}
