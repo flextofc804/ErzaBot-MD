@@ -28,36 +28,6 @@ process.on("unhandledRejection", (reason) => {
   console.error("[PROMESA RECHAZADA]", reason?.message || reason)
 })
 
-let apagandoAhora = false
-
-function apagarLimpio() {
-  if (apagandoAhora) return
-  apagandoAhora = true
-  try {
-    volcarActividad()
-  } catch {}
-  try {
-    presenciaActual?.alCerrar("apagado")
-  } catch {}
-  if (heartbeatTimer) clearInterval(heartbeatTimer)
-  heartbeatTimer = null
-  if (pairingTimer) clearTimeout(pairingTimer)
-  pairingTimer = null
-  if (statusDesconexionTimer) {
-    clearTimeout(statusDesconexionTimer)
-    statusDesconexionTimer = null
-  }
-  try {
-    sock?.end(undefined)
-  } catch {}
-
-  setTimeout(() => process.exit(0), 600)
-}
-
-process.on("SIGTERM", apagarLimpio)
-process.on("SIGINT", apagarLimpio)
-process.on("disconnect", apagarLimpio)
-
 const RAIZ = path.dirname(fileURLToPath(import.meta.url))
 const CARPETA_COMANDOS = path.join(RAIZ, "comandos")
 const NUMERO = String(process.env.SUBBOT_NUM || "").replace(/[^0-9]/g, "")
@@ -68,30 +38,39 @@ const CARPETA_SESION = path.join(RAIZ, "sessions", "subbots", NUMERO)
 const ARCHIVO_SALIDA = path.join(CARPETA_SESION, "salida.json")
 const TTL_PAIRING_MS = Number(process.env.SUBBOT_PAIRING_TTL_MS || 120000)
 const SALUD_MS = Math.max(30000, Number(process.env.SUBBOT_SALUD_MS) || 5 * 60 * 1000)
-// Watchdog: si el socket dice estar conectado pero no se pudo enviar presencia
-// (que se renueva cada ~5 min) en 15 min, se reconecta. No depende de recibir
-// mensajes: en un grupo tranquilo no hay mensajes y el bot sigue sano.
-const WATCHDOG_MS = 60 * 1000
+// Cada cuánto se revisa la salud de la conexión (watchdog interno).
+const WATCHDOG_MS = 15 * 1000
+// Si sigue en "conectando" más que esto sin abrir, se reinicia esa conexión.
+const CONECTANDO_MAX_MS = Number(process.env.SUBBOT_CONECTANDO_MAX_MS || 120000)
+// Watchdog de presencia: si el socket dice estar conectado pero no se pudo enviar
+// presencia (que se renueva cada ~5 min) en 15 min, se reconecta. No depende de
+// recibir mensajes: en un grupo tranquilo no hay mensajes y el bot sigue sano.
 const WATCHDOG_SIN_PRESENCIA_MS = 15 * 60 * 1000
 
+let apagandoAhora = false
+
+// ---------- estado de la conexión ----------
+// Estados posibles: "desconectado" | "conectando" | "conectado" | "reconectando" | "sesion_muerta" | "conflicto"
+let estadoActual = "desconectado"
+let estadoDesde = Date.now()
+let conectadoDesde = 0
 let sock = null
 let presenciaActual = null
-let token = `t${Date.now()}${Math.random().toString(36).slice(2, 8)}`
+let tokenSeq = 0
+let token = "t0"
 let intentos = 0
 let ultimoMensajeRecibido = 0
 let ultimaRespuesta = 0
 let conectando = false
-let reconectando = false
-let sesionInvalida = false
 let pendienteReconexion = false
+let sesionInvalida = false
 let conectadoAhora = false
 let ultimaConexionOk = 0
-let statusDesconexionTimer = null
+let timerReconexion = null
 let fallosSesion = 0
 let reconexiones = 0
 let ultimoError = null
 let presenciaOk = false
-let heartbeatTimer = null
 let pairingTimer = null
 let renovandoCodigo = false
 
@@ -120,6 +99,19 @@ function esperar(ms) {
   return new Promise((resolver) => setTimeout(resolver, ms))
 }
 
+function nuevoToken() {
+  tokenSeq += 1
+  token = `t${Date.now()}${tokenSeq}`
+  return token
+}
+
+function limpiaTimerReconexion() {
+  if (timerReconexion) {
+    clearTimeout(timerReconexion)
+    timerReconexion = null
+  }
+}
+
 function haceCuanto(t) {
   if (!t) return "nunca"
   const s = Math.max(0, Math.round((Date.now() - t) / 1000))
@@ -140,36 +132,103 @@ function formatearCodigo(codigo) {
   return partes ? partes.join("-") : limpio
 }
 
-function programarNuevoCodigo(thisToken, motivo = "") {
-  if (apagandoAhora || renovandoCodigo) return
-  if (thisToken !== undefined && thisToken !== token) return
-  renovandoCodigo = true
+function enviarIPC(mensaje) {
+  try {
+    if (process.send) process.send(mensaje)
+  } catch {}
+}
+
+// Cambia el estado real y avisa al proceso maestro para que .bots muestre la verdad.
+function cambiarEstado(nuevo, extra = {}) {
+  const cambio = nuevo !== estadoActual
+  if (cambio) {
+    estadoDesde = Date.now()
+    logSubbot(`+${NUMERO}`, `estado: ${estadoActual} → ${nuevo}${extra.motivo ? ` (${extra.motivo})` : ""}`)
+  }
+  estadoActual = nuevo
+  if (extra.codigo !== undefined) ultimoError = extra.detalle || ultimoError
+  enviarIPC({
+    type: "status",
+    conectado: nuevo === "conectado",
+    estado: nuevo,
+    codigo: extra.codigo ?? null,
+    codigoCierre: extra.codigo ?? null,
+    intentos,
+    reconexiones,
+    ultimoError,
+    presenciaOk,
+    conectadoDesde,
+    estadoDesde
+  })
+}
+
+// Saca los listeners que registramos en un socket viejo (evita comandos dobles
+// y listeners acumulados en cada reconexión).
+const EVENTOS_PROPIOS = ["connection.update", "messages.upsert", "creds.update", "chats.phoneNumberShare", "group-participants.update"]
+function soltarListeners(socket) {
+  try {
+    if (!socket?.ev) return
+    if (typeof socket.ev.removeAllListeners === "function") {
+      for (const nombre of EVENTOS_PROPIOS) socket.ev.removeAllListeners(nombre)
+    }
+  } catch {}
+}
+
+// Cierra el socket actual de forma limpia: presencia, timers, listeners y socket.
+function cerrarSocketActual(motivo = "cierre") {
+  limpiaTimerReconexion()
   if (pairingTimer) {
     clearTimeout(pairingTimer)
     pairingTimer = null
   }
-  if (motivo) logSubbot(`+${NUMERO}`, `vinculación incompleta (${motivo}): se borra la sesión y se pide otro código`)
-  const actual = sock
-  sock = null
-  reconectando = false
-  conectando = false
   try {
-    actual?.end(undefined)
+    presenciaActual?.alCerrar(motivo)
   } catch {}
+  presenciaActual = null
+  const viejo = sock
+  sock = null
+  if (viejo) {
+    soltarListeners(viejo)
+    try {
+      viejo.end(undefined)
+    } catch {}
+  }
+}
+
+function apagarLimpio() {
+  if (apagandoAhora) return
+  apagandoAhora = true
+  try {
+    volcarActividad()
+  } catch {}
+  try {
+    cerrarSocketActual("apagado")
+  } catch {}
+  setTimeout(() => process.exit(0), 600)
+}
+
+process.on("SIGTERM", apagarLimpio)
+process.on("SIGINT", apagarLimpio)
+process.on("disconnect", apagarLimpio)
+
+function programarNuevoCodigo(motivo = "") {
+  if (apagandoAhora || renovandoCodigo) return
+  renovandoCodigo = true
+  const esperado = nuevoToken()
+  limpiaTimerReconexion()
+  reconexiones = 0
+  if (motivo) logSubbot(`+${NUMERO}`, `vinculación incompleta (${motivo}): se borra la sesión y se pide otro código`)
+  cambiarEstado("desconectado", { motivo: "vinculación incompleta" })
+  cerrarSocketActual("vinculación incompleta")
   try {
     fs.rmSync(CARPETA_SESION, { recursive: true, force: true })
   } catch {}
   setTimeout(() => {
     renovandoCodigo = false
     if (apagandoAhora) return
+    if (token !== esperado) return
     conectar(true).catch(() => {})
   }, 1500)
-}
-
-function enviarIPC(mensaje) {
-  try {
-    if (process.send) process.send(mensaje)
-  } catch {}
 }
 
 setInterval(() => {
@@ -177,61 +236,59 @@ setInterval(() => {
     enviarIPC({
       type: "latido",
       conectado: conectadoAhora,
+      estado: estadoActual,
+      conectarColgado: estadoActual === "conectando",
       ultimoMensaje: ultimoMensajeRecibido,
       ultimaRespuesta,
       reconexiones,
-      ultimoError
+      intentos,
+      ultimoError,
+      presenciaOk,
+      conectadoDesde
     })
   }
 }, 30000).unref()
 
-setInterval(() => {
-  if (apagandoAhora) return
-  if (sesionInvalida || !estuvoConectado || conectadoAhora || conectando || reconectando) return
-  if (Date.now() - ultimaConexionOk < 60000) return
-  logSubbot(`+${NUMERO}`, "conexión caída: reintentando automáticamente")
-  conectar(true).catch(() => {})
-}, 20000).unref()
-
-// Watchdog de presencia: si el socket dice "conectado" pero hace 15 minutos
-// que no se logra enviar presencia, se reconecta solo. Una conexión sana
-// renueva cada ~5 min, así que un grupo callado no dispara esto.
+// Watchdog interno: nada de quedarse pegado en "conectando" ni sockets zombis.
 setInterval(() => {
   if (apagandoAhora || sesionInvalida) return
-  if (!conectadoAhora || conectando || reconectando) return
-  if (!presenciaActual?.estaAbierto()) return
-  const ultimo = presenciaActual.ultimoEnvioOk()
-  if (!ultimo) return
-  const sinPresencia = Date.now() - ultimo
-  if (sinPresencia < WATCHDOG_SIN_PRESENCIA_MS) return
-  reconectando = true
-  conectadoAhora = false
-  presenciaOk = false
-  reconexiones += 1
-  ultimoError = {
-    codigo: null,
-    motivo: `watchdog: ${Math.round(sinPresencia / 60000)} min sin poder enviar presencia`,
-    hora: horaActual(),
-    t: Date.now()
+  // 1) Colgado en "conectando" demasiado tiempo: se corta y se reintenta.
+  if (estadoActual === "conectando" && !timerReconexion && Date.now() - estadoDesde > CONECTANDO_MAX_MS) {
+    const segundos = Math.round((Date.now() - estadoDesde) / 1000)
+    logSubbot(`+${NUMERO}`, `watchdog: sigue en "conectando" hace ${segundos}s; reinicio esta conexión`)
+    ultimoError = { codigo: null, motivo: `watchdog: conexión colgada en conectando (${segundos}s)`, hora: horaActual(), t: Date.now() }
+    nuevoToken() // invalida la conexión colgada
+    conectando = false
+    cerrarSocketActual("watchdog conectando")
+    programarReconexion(null, { tipo: "red", texto: "watchdog: conexión colgada en conectando" }, token)
+    return
   }
-  logSubbot(`+${NUMERO}`, `watchdog: ${Math.round(sinPresencia / 60000)} min sin poder enviar presencia; reconecto (${horaActual()})`)
-  enviarIPC({ type: "status", conectado: false, estado: "reconectando", codigo: null, reconexiones, ultimoError })
-  const viejo = sock
-  sock = null
-  try {
-    presenciaActual?.alCerrar("watchdog")
-  } catch {}
-  presenciaActual = null
-  try {
-    viejo?.end(undefined)
-  } catch {}
-  setTimeout(() => {
-    if (apagandoAhora || sesionInvalida) return
-    reconectando = false
-    conectar(true).catch(() => {
-      if (!apagandoAhora) setTimeout(() => { reconectando = false; conectar(true).catch(() => {}) }, 5000)
-    })
-  }, 2000)
+  // 2) Se cayó y por algún motivo no quedó una reconexión programada.
+  if (estuvoConectado && !conectadoAhora && estadoActual === "desconectado" && !conectando && !timerReconexion) {
+    logSubbot(`+${NUMERO}`, "conexión caída sin reintento programado: se programa la reconexión")
+    programarReconexion(null, { tipo: "red", texto: "conexión caída detectada" }, token)
+    return
+  }
+  // 3) Presencia: socket abierto pero hace 15 min que no se logra enviar presencia.
+  if (conectadoAhora && estadoActual === "conectado" && !conectando && presenciaActual?.estaAbierto()) {
+    const ultimo = presenciaActual.ultimoEnvioOk()
+    if (!ultimo) return
+    const sinPresencia = Date.now() - ultimo
+    if (sinPresencia < WATCHDOG_SIN_PRESENCIA_MS) return
+    logSubbot(`+${NUMERO}`, `watchdog: ${Math.round(sinPresencia / 60000)} min sin poder enviar presencia; reconecto (${horaActual()})`)
+    ultimoError = {
+      codigo: null,
+      motivo: `watchdog: ${Math.round(sinPresencia / 60000)} min sin poder enviar presencia`,
+      hora: horaActual(),
+      t: Date.now()
+    }
+    reconexiones += 1
+    const thisToken = token
+    conectadoAhora = false
+    presenciaOk = false
+    cerrarSocketActual("watchdog presencia")
+    programarReconexion(null, { tipo: "red", texto: "watchdog: sin presencia" }, thisToken)
+  }
 }, WATCHDOG_MS).unref()
 
 // Log de salud cortito, cada cierto tiempo, para ver si el sub-bot está vivo.
@@ -246,8 +303,8 @@ setInterval(() => {
   } else if (sesionInvalida) {
     logSubbot(`+${NUMERO}`, `sesión cerrada por WhatsApp (hay que vincular con .code ${NUMERO}), ${tiempos}`)
   } else {
-    const estado = conectando || reconectando ? "reintentando conexión" : "desconectado"
-    logSubbot(`+${NUMERO}`, `${estado} (intentos: ${intentos}), ${tiempos}`)
+    const estado = estadoActual === "reconectando" || estadoActual === "conectando" ? "reintentando conexión" : "desconectado"
+    logSubbot(`+${NUMERO}`, `${estado} (estado: ${estadoActual}, intentos: ${intentos}), ${tiempos}`)
   }
 }, SALUD_MS).unref()
 
@@ -260,6 +317,9 @@ function marcarSalida(motivo) {
 
 function salirLimpio(mensaje, motivo = "", codigo = 0) {
   if (motivo) marcarSalida(motivo)
+  try {
+    cerrarSocketActual("salida")
+  } catch {}
   let terminado = false
   const terminar = () => {
     if (terminado) return
@@ -356,10 +416,8 @@ process.on("message", (msg) => {
     return
   }
   if (msg.type === "shutdown") {
-    try {
-      sock?.end(undefined)
-    } catch {}
-    process.exit(0)
+    apagarLimpio()
+    return
   }
   if (msg.type === "estado") {
     enviarIPC({
@@ -368,13 +426,14 @@ process.on("message", (msg) => {
       ok: true,
       data: {
         conectado: conectadoAhora,
-        conectando,
-        reconectando,
+        estado: estadoActual,
+        conectando: estadoActual === "conectando",
+        reconectando: estadoActual === "reconectando",
         intentos,
         sesionCerrada: sesionInvalida,
         ultimoMensaje: ultimoMensajeRecibido,
         ultimaRespuesta,
-        conectadoDesde: ultimaConexionOk,
+        conectadoDesde,
         reconexiones,
         ultimoError,
         presenciaOk
@@ -416,7 +475,6 @@ process.on("message", (msg) => {
 })
 
 async function obtenerVersion() {
-
   const señal = () => (typeof AbortSignal !== "undefined" && AbortSignal.timeout ? AbortSignal.timeout(10000) : undefined)
   try {
     const r1 = await fetchLatestWaWebVersion({}, { signal: señal() })
@@ -429,33 +487,55 @@ async function obtenerVersion() {
   return undefined
 }
 
+// Programa UNA reconexión con espera según el motivo y el intento. Nunca
+// reconecta en bucle apretado: backoff exponencial + azar, y un solo timer.
+function programarReconexion(codigo, motivo, thisToken) {
+  if (apagandoAhora || sesionInvalida) return
+  if (timerReconexion) return
+  if (token !== thisToken) return
+  const reinicio = motivo?.tipo === "reinicio" || codigo === DisconnectReason.restartRequired || codigo === 515
+  const espera = reinicio ? 400 + Math.floor(Math.random() * 600) : esperaReconexion(intentos)
+  intentos += 1
+  reconexiones += 1
+  cambiarEstado("reconectando", { codigo: codigo ?? null })
+  logSubbot(
+    `+${NUMERO}`,
+    `${reinicio ? "WhatsApp pidió reiniciar: reconecto enseguida" : "reconexión programada"} en ${(espera / 1000).toFixed(1)}s (intento ${intentos}) · motivo: ${motivo?.texto || "desconocido"} · código ${codigo ?? "sin código"} · ${horaActual()}`
+  )
+  timerReconexion = setTimeout(() => {
+    timerReconexion = null
+    if (apagandoAhora || sesionInvalida) return
+    if (token !== thisToken) return
+    conectar(true).catch((error) => {
+      logError(`SUB-BOT +${NUMERO}`, error, "reconectando")
+      if (apagandoAhora || sesionInvalida) return
+      programarReconexion(null, { tipo: "red", texto: "falló el intento de conexión" }, token)
+    })
+  }, espera)
+}
+
 async function conectar(reconexion = false) {
-  if (sesionInvalida) return
+  if (apagandoAhora || sesionInvalida) return
   if (conectando) {
     pendienteReconexion = true
     return
   }
-  reconectando = false
+  limpiaTimerReconexion()
   conectando = true
-  const thisToken = token
+  const thisToken = nuevoToken()
+  cambiarEstado("conectando", { motivo: reconexion ? "reconexión" : "arranque" })
   try {
-    try {
-      presenciaActual?.alCerrar("reconexión")
-    } catch {}
-    presenciaActual = null
-    try {
-      sock?.end(undefined)
-    } catch {}
-    sock = null
+    cerrarSocketActual("reconexión")
     try {
       const disco = leerCredsDisco()
-
       if (disco.existe && disco.legible && !disco.vinculada) fs.rmSync(CARPETA_SESION, { recursive: true, force: true })
     } catch {}
     fs.mkdirSync(CARPETA_SESION, { recursive: true })
     const { state, saveCreds } = await useMultiFileAuthState(CARPETA_SESION)
+    if (token !== thisToken) return
     const yaRegistrada = Boolean(state.creds?.registered || state.creds?.me?.id || state.creds?.me?.lid)
     const version = await obtenerVersion()
+    if (token !== thisToken) return
 
     const newSock = makeWASocket({
       ...(version ? { version } : {}),
@@ -486,18 +566,35 @@ async function conectar(reconexion = false) {
         return mensajes.get(id)
       }
     })
+    if (token !== thisToken || apagandoAhora) {
+      try {
+        newSock.end(undefined)
+      } catch {}
+      return
+    }
 
     sock = newSock
     const presenciaConexion = crearPresencia({
       sock: newSock,
       tipo: "sub",
       etiqueta: `SUB-BOT +${NUMERO}`,
-      numero: NUMERO
+      numero: NUMERO,
+      alEnviar: () => {
+        if (newSock !== sock) return
+        presenciaOk = true
+        enviarIPC({ type: "presencia", ok: true, reconexiones })
+      },
+      alFallar: () => {
+        if (newSock !== sock) return
+        presenciaOk = false
+        enviarIPC({ type: "presencia", ok: false, reconexiones })
+      }
     })
     presenciaActual = presenciaConexion
     envolverEnvioCanal(newSock)
     const envioBase = newSock.sendMessage.bind(newSock)
     newSock.sendMessage = async (...args) => {
+      if (newSock !== sock) throw new Error("Sub-bot no conectado")
       let resultado
       try {
         resultado = await envioBase(...args)
@@ -523,19 +620,22 @@ async function conectar(reconexion = false) {
 
     registrarEventosGrupo(newSock, `SUB-BOT +${NUMERO}`)
     newSock.ev.on("creds.update", async () => {
+      if (newSock !== sock) return
       try {
         await saveCreds()
+        if (newSock !== sock) return
         registrarSesionGuardada()
       } catch (error) {
         logError(`SUB-BOT +${NUMERO}`, error, "guardando credenciales")
-        throw error
       }
     })
 
     newSock.ev.on("messages.upsert", async (evento) => {
+      if (newSock !== sock) return
       const tipo = evento?.type
       if (tipo !== "notify" && tipo !== "append") return
       for (const mensaje of evento.messages || []) {
+        if (newSock !== sock) return
         const idEntrante = String(mensaje?.key?.id || "")
         if (mensaje?.key?.fromMe && idEntrante && idsEnviados.has(idEntrante)) continue
 
@@ -577,6 +677,7 @@ async function conectar(reconexion = false) {
       }
       const { connection, lastDisconnect } = actualizacion || {}
       if (connection === "open") {
+        if (estadoActual === "conectado" && conectadoAhora) return
         logSubbot(`+${NUMERO}`, "socket abierto (conexión WhatsApp)")
         resolverCanal(newSock).catch(() => {})
         intentos = 0
@@ -584,27 +685,26 @@ async function conectar(reconexion = false) {
         conectadoAhora = true
         presenciaOk = false
         ultimaConexionOk = Date.now()
-        if (statusDesconexionTimer) {
-          clearTimeout(statusDesconexionTimer)
-          statusDesconexionTimer = null
-        }
-        const primeraConexion = !estuvoConectado
-        estuvoConectado = true
+        conectadoDesde = Date.now()
+        limpiaTimerReconexion()
         if (pairingTimer) {
           clearTimeout(pairingTimer)
           pairingTimer = null
         }
-        enviarIPC({ type: "status", conectado: true, estado: "abierto", reconexiones, ultimoError })
+        estuvoConectado = true
+        cambiarEstado("conectado")
         // Primero presencia; recién si WhatsApp la acepta se dice "listo ✅ en línea".
         presenciaConexion
           .alConectar()
           .then((ok) => {
+            if (newSock !== sock) return
             presenciaOk = Boolean(ok)
             if (ok) logSubbot(`+${NUMERO}`, "listo ✅ en línea")
-            else logSubbot(`+${NUMERO}`, "socket abierto pero sendPresenceUpdate falló: NO está marcado en línea")
+            else logSubbot(`+${NUMERO}`, "socket abierto pero sendPresenceUpdate falló: se reintenta solo, la conexión sigue")
             enviarIPC({ type: "presencia", ok: Boolean(ok), reconexiones })
           })
           .catch((error) => {
+            if (newSock !== sock) return
             presenciaOk = false
             logError(`SUB-BOT +${NUMERO}`, error, "presencia al conectar")
             enviarIPC({ type: "presencia", ok: false, reconexiones })
@@ -619,79 +719,60 @@ async function conectar(reconexion = false) {
       const codigo = lastDisconnect?.error?.output?.statusCode
       const motivo = motivoCierre(codigo)
       ultimoError = { codigo: codigo ?? null, motivo: motivo.texto, hora: horaActual(), t: Date.now() }
-      logSubbot(`+${NUMERO}`, `connection.update: conexión cerrada (código ${codigo ?? "sin código"} · ${motivo.texto})`)
-      const cierreReal = motivo.tipo === "rechazo"
-      // Avisar YA al maestro: así .bots deja de mostrar ✅ en cuanto el socket cae.
-      enviarIPC({
-        type: "status",
-        conectado: false,
-        estado: cierreReal ? "cerrado" : motivo.tipo === "conflicto" ? "conflicto" : "reconectando",
-        codigo: codigo ?? null,
-        reconexiones,
-        ultimoError
-      })
+      const siguiente =
+        motivo.tipo === "rechazo"
+          ? "la sesión quedó muerta: no se reintenta, hay que revincular con .code"
+          : motivo.tipo === "conflicto"
+            ? "la sesión se abrió en otro lado: no se reintenta"
+            : motivo.tipo === "reinicio"
+              ? "se reconecta enseguida"
+              : "se reconecta solo con espera"
+      logSubbot(`+${NUMERO}`, `connection.update: conexión cerrada (código ${codigo ?? "sin código"} · ${motivo.texto}) · qué sigue: ${siguiente}`)
 
       if (motivo.tipo === "conflicto") {
-        // La sesión se abrió en otro lado: no pelear reconectando.
         sesionInvalida = true
+        cambiarEstado("conflicto", { codigo: codigo ?? 440 })
         enviarIPC({ type: "conflicto", codigo: codigo ?? 440, ultimoError, reconexiones })
         salirLimpio({ type: "conflicto", codigo: codigo ?? 440 })
         return
       }
 
-      if (codigo === DisconnectReason.restartRequired || codigo === 515) {
-        await esperar(500)
-      }
-
       const credsEnMemoria = Boolean(newSock.authState?.creds?.registered || newSock.authState?.creds?.me?.id || newSock.authState?.creds?.me?.lid)
       let sesionRegistrada = credsEnMemoria || estuvoConectado || (await sesionVinculadaEnDisco())
+      if (newSock !== sock) return
       if (codigo === DisconnectReason.badSession || codigo === 500) fallosSesion += 1
       else if (codigo) fallosSesion = 0
 
       if (!sesionRegistrada) {
         const disco = leerCredsDisco()
-
         if (disco.existe && !disco.legible) {
           logSubbot(`+${NUMERO}`, "creds.json ilegible al desconectar: se reconecta sin borrar la sesión")
           sesionRegistrada = true
         } else {
-          programarNuevoCodigo(thisToken, `sesión no vinculada (${codigo ?? "sin código"})`)
+          programarNuevoCodigo(`sesión no vinculada (${codigo ?? "sin código"})`)
           return
         }
       }
 
-      if (cierreReal) {
+      if (motivo.tipo === "rechazo") {
         // WhatsApp rechazó la sesión (401/403/loggedOut): no reintentar en bucle.
         // La sesión NO se borra: queda guardada para revisar. Se avisa claro y se sale.
         sesionInvalida = true
-        logSubbot(`+${NUMERO}`, `SESIÓN CERRADA POR WHATSAPP (código ${codigo}): no reintento más y no borro la sesión. Para volver a vincular este número usá: .code ${NUMERO}`)
+        logSubbot(`+${NUMERO}`, `SESIÓN MUERTA POR WHATSAPP (código ${codigo}): no reintento más y no borro la sesión. Para volver a vincular este número usá: .code ${NUMERO}`)
+        cambiarEstado("sesion_muerta", { codigo })
         salirLimpio({ type: "loggedOut", codigo }, "cerrada")
         return
       }
 
-      if (reconectando) return
-      reconectando = true
-      reconexiones += 1
-      await esperar(600)
-      if (token !== thisToken) return
-      if (newSock !== sock) {
-        reconectando = false
+      if (motivo.maxIntentos && fallosSesion >= motivo.maxIntentos) {
+        sesionInvalida = true
+        logSubbot(`+${NUMERO}`, `SESIÓN DAÑADA: ${fallosSesion} cierres seguidos con código ${codigo}. No reintento automático; probá .reiniciarbot ${NUMERO} o revincular con .code ${NUMERO}`)
+        cambiarEstado("sesion_muerta", { codigo })
+        salirLimpio({ type: "sesionDanada", codigo, motivo: motivo.texto }, "danada")
         return
       }
-      enviarIPC({ type: "latido" })
-      const reconectar = () => {
-        if (token !== thisToken) return
-        const espera = esperaReconexion(intentos)
-        intentos += 1
-        logSubbot(
-          `+${NUMERO}`,
-          `reconexión en ${Math.round(espera / 1000)}s (intento ${intentos}) · motivo: ${motivo.texto} · código ${codigo ?? "sin código"} · ${horaActual()}`
-        )
-        conectar(true).catch(() => {
-          if (token === thisToken) setTimeout(reconectar, espera)
-        })
-      }
-      reconectar()
+
+      programarReconexion(codigo, motivo, thisToken)
     })
 
     if (yaRegistrada) return
@@ -703,7 +784,7 @@ async function conectar(reconexion = false) {
     }
 
     await esperar(1800)
-    if (token !== thisToken) return
+    if (token !== thisToken || newSock !== sock) return
     if (newSock.authState?.creds?.registered) {
       enviarIPC({ type: "ready", registered: true })
       return
@@ -711,20 +792,20 @@ async function conectar(reconexion = false) {
     if (newSock.user?.id) return
 
     let codigo = ""
-    let ultimoError = null
+    let ultimoErrorPairing = null
     for (let intento = 0; intento < 5 && !codigo; intento += 1) {
       if (token !== thisToken || newSock !== sock) return
       if (newSock.authState?.creds?.registered || newSock.user?.id) return
       try {
         codigo = await newSock.requestPairingCode(numeroParaPairing(NUMERO))
       } catch (error) {
-        ultimoError = error
+        ultimoErrorPairing = error
         await esperar(2000)
       }
     }
     if (!codigo) {
-      logSubbot(`+${NUMERO}`, `no se pudo generar el código: ${ultimoError?.message || ultimoError}`)
-      programarNuevoCodigo(thisToken, "sin código")
+      logSubbot(`+${NUMERO}`, `no se pudo generar el código: ${ultimoErrorPairing?.message || ultimoErrorPairing}`)
+      programarNuevoCodigo("sin código")
       return
     }
     const formateado = formatearCodigo(codigo)
@@ -734,21 +815,25 @@ async function conectar(reconexion = false) {
     pairingTimer = setTimeout(() => {
       if (newSock.authState?.creds?.registered || credsRegistradoEnDisco() || conectadoAhora) return
       if (newSock !== sock) return
-      programarNuevoCodigo(thisToken, "código vencido")
+      programarNuevoCodigo("código vencido")
     }, TTL_PAIRING_MS)
   } finally {
     conectando = false
-    if (!sesionInvalida && pendienteReconexion && token === thisToken) {
+    if (!apagandoAhora && !sesionInvalida && pendienteReconexion && token === thisToken) {
       pendienteReconexion = false
       setTimeout(() => {
-        if (!sesionInvalida && token === thisToken && !apagandoAhora) conectar(true)
+        if (!apagandoAhora && !sesionInvalida && token === thisToken) {
+          conectar(true).catch((error) => {
+            logError(`SUB-BOT +${NUMERO}`, error, "conexión pendiente")
+            programarReconexion(null, { tipo: "red", texto: "falló la conexión pendiente" }, token)
+          })
+        }
       }, 800)
     }
   }
 }
 
 async function main() {
-
   try {
     fs.rmSync(ARCHIVO_SALIDA, { force: true })
   } catch {}
@@ -758,5 +843,6 @@ async function main() {
 
 main().catch((error) => {
   logError(`SUB-BOT +${NUMERO}`, error, "arranque")
+  // Sin salida.json: el maestro lo trata como caída y lo relanza con espera.
   process.exit(1)
 })
