@@ -56,5 +56,9 @@ github-token.txt
 /visitas.json.tmp
 yt-tmp/
 yt-block-state.json
+
+# volcados de memoria (crasheos nativos) que deja el host
+core.*
+*.core
 /data/
 plugins/secreto/*-owners.json

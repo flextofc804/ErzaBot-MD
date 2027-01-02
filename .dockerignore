@@ -1,0 +1,3 @@
+# volcados de memoria (crasheos nativos) del host
+core.*
+*.core

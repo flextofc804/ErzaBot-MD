@@ -120,7 +120,16 @@ if (!fs.existsSync(entrada)) {
   process.exit(1);
 }
 
-const hijo = spawn(process.execPath, [entrada], { cwd: RAIZ, stdio: "inherit", env: process.env });
+// En Linux se arranca con ulimit -c 0: el bot y todos sus hijos (sub-bots,
+// ffmpeg, sharp, Chrome, yt-dlp) heredan el límite y no dejan core dumps.
+const hijo =
+  process.platform === "win32"
+    ? spawn(process.execPath, [entrada], { cwd: RAIZ, stdio: "inherit", env: process.env })
+    : spawn("/bin/sh", ["-c", 'ulimit -c 0 2>/dev/null || true; exec "$0" "$@"', process.execPath, entrada], {
+        cwd: RAIZ,
+        stdio: "inherit",
+        env: process.env
+      });
 
 for (const senal of ["SIGINT", "SIGTERM"]) {
   process.on(senal, () => {
