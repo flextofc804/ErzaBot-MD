@@ -1,5 +1,5 @@
 import { panel, downloadMediaMessage, pino } from "../../lib/legacy-bridge.js"
-import { cambiarNombreSticker, desenvolver } from "./_exif.js"
+import { CLAVE_PACK_PUBLISHER, cambiarMetaSticker, cambiarNombreSticker, desenvolver, limpiarNombreAutor, numeroSinCodigoPais } from "./_exif.js"
 import { enviarStickerEditado } from "./_sonido.js"
 
 export default {
@@ -27,11 +27,17 @@ export default {
       return
     }
     const nombre = String((args || []).join(" ")).trim()
+    // Autor: nombre del usuario limpio; si queda vacío, su número sin código de país.
+    const pushName = String(m?.pushName || "").trim()
+    let autor = limpiarNombreAutor(pushName)
+    if (!autor) autor = numeroSinCodigoPais(m?.senderNumber || "")
+    if (!autor) autor = String(m?.senderNumber || "").replace(/\D/g, "")
     try {
       const ctxDescarga = { logger: pino({ level: "silent" }) }
       if (typeof sock?.updateMediaMessage === "function") ctxDescarga.reuploadRequest = sock.updateMediaMessage
       const buffer = await downloadMediaMessage({ key: msg.key, message: contenido }, "buffer", {}, ctxDescarga)
-      const salida = cambiarNombreSticker(buffer, nombre)
+      let salida = cambiarNombreSticker(buffer, nombre)
+      salida = cambiarMetaSticker(salida, CLAVE_PACK_PUBLISHER, autor)
       await enviarStickerEditado(sock, m, msg, from, salida, contenido, pino({ level: "silent" }))
     } catch (e) {
       console.error("[namesticker]", e)

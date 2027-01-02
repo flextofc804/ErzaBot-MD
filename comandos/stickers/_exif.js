@@ -220,3 +220,37 @@ export function cambiarNombreSticker(buffer, texto) {
   else delete meta[CLAVE_PACK_NOMBRE]
   return escribirMeta(chunks, meta)
 }
+
+// Limpia el nombre del autor: quita símbolos/control que rompen el EXIF/JSON.
+// Mantiene letras (incluye acentos), números, espacios y . - _
+export function limpiarNombreAutor(nombre) {
+  const texto = String(nombre ?? "")
+  const sinSimbolos = texto.replace(/[^\p{L}\p{N}\s.\-_]/gu, "")
+  return sinSimbolos.replace(/\s+/g, " ").trim()
+}
+
+const COUNTRY_DIGITS = {
+  1: [11, 11], 34: [11, 11], 39: [11, 13], 44: [12, 12], 49: [12, 13],
+  51: [11, 11], 52: [12, 13], 53: [10, 10], 54: [12, 13], 55: [12, 13],
+  56: [11, 11], 57: [12, 12], 58: [12, 12], 591: [11, 11], 593: [12, 12],
+  595: [12, 12], 598: [11, 11], 502: [11, 11], 503: [11, 11], 504: [11, 11],
+  505: [11, 11], 506: [11, 11], 507: [11, 11], 509: [11, 11]
+}
+
+// Devuelve el número sin el código de país si coincide con un código conocido.
+// Si no coincide, devuelve el número completo (nunca vacío).
+export function numeroSinCodigoPais(numero) {
+  const digitos = String(numero ?? "").replace(/\D/g, "")
+  if (!digitos) return ""
+  const claves = Object.keys(COUNTRY_DIGITS).sort((a, b) => b.length - a.length)
+  for (const key of claves) {
+    if (!digitos.startsWith(key)) continue
+    const [min, max] = COUNTRY_DIGITS[key]
+    if (digitos.length >= min && digitos.length <= max) {
+      return digitos.slice(key.length)
+    }
+  }
+  // Fallback: si tiene más de 10 dígitos, quitar los primeros 2.
+  if (digitos.length > 10) return digitos.slice(2)
+  return digitos
+}
