@@ -9,7 +9,9 @@ const CLAVES_ENVOLTORIO = [
   "documentWithCaptionMessage"
 ]
 
-export const CLAVE_NOMBRE = "sticker-name"
+export const CLAVE_NOMBRE_VIEJA = "sticker-name"
+export const CLAVE_PACK_NOMBRE = "sticker-pack-name"
+export const CLAVE_PACK_PUBLISHER = "sticker-pack-publisher"
 export const CLAVE_DESCRIPCION = "accessibility-text"
 
 export function desenvolver(contenido) {
@@ -171,6 +173,11 @@ export function leerMetaSticker(buffer) {
   return (exif && leerJsonDeExif(exif.datos)) || {}
 }
 
+function escribirMeta(chunks, meta) {
+  if (!Object.keys(meta).length) return escribirWebp(chunks, null)
+  return escribirWebp(chunks, crearExif(JSON.stringify(meta)))
+}
+
 // clave: campo del JSON EXIF. valor vacío o null: borra solo ese campo.
 export function cambiarMetaSticker(buffer, clave, valor) {
   if (!esWebp(buffer)) throw new Error("el archivo no es un sticker webp")
@@ -180,6 +187,31 @@ export function cambiarMetaSticker(buffer, clave, valor) {
   const texto = String(valor ?? "").trim()
   if (texto) meta[clave] = texto
   else delete meta[clave]
-  if (!Object.keys(meta).length) return escribirWebp(chunks, null)
-  return escribirWebp(chunks, crearExif(JSON.stringify(meta)))
+  return escribirMeta(chunks, meta)
+}
+
+// texto: "nombre" o "nombre/publicador". Vacío: borra nombre y publicador del pack.
+// Siempre quita la clave vieja sticker-name. No toca accessibility-text.
+export function cambiarNombreSticker(buffer, texto) {
+  if (!esWebp(buffer)) throw new Error("el archivo no es un sticker webp")
+  const chunks = leerChunks(buffer)
+  const exifViejo = chunks.find((chunk) => chunk.id === "EXIF")
+  const meta = { ...((exifViejo && leerJsonDeExif(exifViejo.datos)) || {}) }
+  delete meta[CLAVE_NOMBRE_VIEJA]
+  const limpio = String(texto ?? "").trim()
+  if (!limpio) {
+    delete meta[CLAVE_PACK_NOMBRE]
+    delete meta[CLAVE_PACK_PUBLISHER]
+  } else {
+    const corte = limpio.indexOf("/")
+    const nombre = (corte >= 0 ? limpio.slice(0, corte) : limpio).trim()
+    const publicador = corte >= 0 ? limpio.slice(corte + 1).trim() : null
+    if (nombre) meta[CLAVE_PACK_NOMBRE] = nombre
+    else delete meta[CLAVE_PACK_NOMBRE]
+    if (publicador !== null) {
+      if (publicador) meta[CLAVE_PACK_PUBLISHER] = publicador
+      else delete meta[CLAVE_PACK_PUBLISHER]
+    }
+  }
+  return escribirMeta(chunks, meta)
 }
