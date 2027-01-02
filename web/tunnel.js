@@ -55,9 +55,7 @@ async function ensureBinary() {
     try { fs.chmodSync(BIN_FILE, 0o755) } catch {}
     return true
   }
-  log('Descargando el programa del túnel (una sola vez, unos 40 MB)...')
   await download()
-  log('Programa del túnel listo.')
   return true
 }
 
@@ -146,7 +144,6 @@ let onUrl = null
 function failed(message) {
   state.running = false
   state.error = message
-  log(message)
 }
 
 async function run() {

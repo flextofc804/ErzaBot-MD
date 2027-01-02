@@ -1677,10 +1677,6 @@ function bootstrapApi() {
   try {
     fs.writeFileSync(API_FILE, JSON.stringify({ tokens: [{ label: 'web', hash: hashToken(token), at: Date.now() }] }, null, 2))
   } catch {}
-  console.log('[ PANEL ] API privada creada para la web del dominio.')
-  console.log('[ PANEL ] Token de la API, en 4 partes (se juntan sin espacios):')
-  for (const part of token.match(/.{16}/g) || []) console.log(`[ PANEL ]   ${part}`)
-  console.log('[ PANEL ] Guárdalo en el gestor de la web. Si lo pierdes, borra panel-data/panel-api.json y reinicia el bot.')
 }
 
 function apiTokenOf(req) {
@@ -3941,10 +3937,10 @@ export function iniciarPanelWeb(sockProvider, comandosProvider) {
   servidor.on("clientError", (err, socket) => {
     try { socket.destroy() } catch {}
   })
+  servidor.on("error", (error) => {
+    console.error("[PANEL WEB] no se pudo abrir el panel:", error?.message || error)
+  })
   servidor.listen(port, "0.0.0.0", () => {
-    console.log("[PANEL WEB] escuchando en http://0.0.0.0:" + port)
-    console.log("[PANEL WEB] ORIGIN_SECRET:", process.env.ORIGIN_SECRET ? "definido" : "VACIO (no se verifica origen)")
-    console.log("[PANEL WEB] PANEL_PASS:", process.env.PANEL_PASS ? "definido" : "VACIO (admin deshabilitado)")
     publicarAlArrancar()
 
     startTunnel({ port, onUrl: (url) => publicarEnlace(url) })

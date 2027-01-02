@@ -57,7 +57,7 @@ function marcarYtDlpBloqueado() {
     estadoCapa[c] = { fallos: 0, skipUntil: until }
   }
   guardarEstadoBloqueo()
-  console.log(`[CAPAS] yt-dlp bloqueado por IP: capas 1-3 muertas hasta ${new Date(until).toISOString()}`)
+  logDetalle(`[CAPAS] yt-dlp bloqueado por IP: capas 1-3 muertas hasta ${new Date(until).toISOString()}`)
 }
 function registrarFalloCapa(nombre) {
   const e = estadoCapa[nombre] || { fallos: 0, skipUntil: 0 }
@@ -65,7 +65,7 @@ function registrarFalloCapa(nombre) {
   if (e.fallos >= 5) {
     e.skipUntil = Date.now() + 60 * 60 * 1000
     e.fallos = 0
-    console.log(`[CAPAS] capa ${nombre} saltada por 1 hora tras 5 fallos seguidos`)
+    logDetalle(`[CAPAS] capa ${nombre} saltada por 1 hora tras 5 fallos seguidos`)
   }
   estadoCapa[nombre] = e
   guardarEstadoBloqueo()
@@ -87,11 +87,11 @@ async function actualizarYtDlpDiario() {
   if (!binary) return
   try {
     await execAsync(`"${binary}" -U`, { timeout: 120000, maxBuffer: 1024 * 1024 * 4 })
-    console.log("[YT] yt-dlp actualizado (self-update)")
+    logDetalle("[YT] yt-dlp actualizado (self-update)")
   } catch (e) {
     try {
       await execAsync("pip install -U yt-dlp", { timeout: 300000, maxBuffer: 1024 * 1024 * 8 })
-      console.log("[YT] yt-dlp actualizado (pip)")
+      logDetalle("[YT] yt-dlp actualizado (pip)")
     } catch (e2) {}
   }
 }
@@ -137,8 +137,15 @@ function customApiInfo() {
   }
 }
 
+function logDetalle(...args) {
+  const nivel = String(process.env.LOG_LEVEL || "").trim().toLowerCase()
+  const activo = nivel === "debug" || nivel === "verbose" || /^(1|true|on|si|sí)$/i.test(String(process.env.DEBUG_BOT || "").trim())
+  if (!activo) return
+  console.log(...args)
+}
+
 function log(message) {
-  console.log(`[YT] ${message}`)
+  logDetalle(`[YT] ${message}`)
 }
 
 function removeFile(file) {
@@ -1105,7 +1112,7 @@ async function intentoLocal(binary, url, destino, extras) {
     child.on("exit", (code) => {
       clearTimeout(timer)
       if (restante.trim()) tratarLinea(restante)
-      console.log(`[PLAY2] yt-dlp terminó con código ${code}, stderr: ${String(stderrTodo || "").slice(-500).replace(/\n/g, " | ")}`)
+      logDetalle(`[PLAY2] yt-dlp terminó con código ${code}, stderr: ${String(stderrTodo || "").slice(-500).replace(/\n/g, " | ")}`)
       if (code === 0 && !excedeTamano) {
         resolve({ ruta: rutaImpresa, titulo })
         return
@@ -1246,7 +1253,7 @@ async function descargarViaGifted(videoId, tipo, prefijo) {
     removeFile(dest)
     await descargarUrlAArchivo(url, dest, 25000)
     if (!esMediaReal(dest, "audio")) { removeFile(dest); throw new Error("no es audio real") }
-    console.log(`[CAPAS] layer4 OK via gifted (audio)`)
+    logDetalle(`[CAPAS] layer4 OK via gifted (audio)`)
     return { archivo: dest, titulo, httpStatus: res.status }
   }
   const vUrl = r?.download?.videoUrl || r?.streaming?.videoUrl
@@ -1261,14 +1268,14 @@ async function descargarViaGifted(videoId, tipo, prefijo) {
   if (!esMediaReal(vFile, "video")) { removeFile(vFile); removeFile(aFile); throw new Error("video invalido") }
   const ffmpeg = await ensureFfmpeg()
   if (!ffmpeg) {
-    console.log(`[CAPAS] layer4 OK via gifted (video-only, sin ffmpeg)`)
+    logDetalle(`[CAPAS] layer4 OK via gifted (video-only, sin ffmpeg)`)
     return { archivo: vFile, titulo, httpStatus: res.status }
   }
   const bin = ffmpeg === "ffmpeg" ? "ffmpeg" : `"${ffmpeg}"`
   await execAsync(`${bin} -y -i "${vFile}" -i "${aFile}" -c copy -movflags +faststart "${out}"`, { timeout: 180000, maxBuffer: 1024 * 1024 * 8 })
   removeFile(vFile); removeFile(aFile)
   if (!fs.existsSync(out)) throw new Error("merge fallo")
-  console.log(`[CAPAS] layer4 OK via gifted (video)`)
+  logDetalle(`[CAPAS] layer4 OK via gifted (video)`)
   return { archivo: out, titulo, httpStatus: res.status }
 }
 
@@ -1295,7 +1302,7 @@ function marcarCooldownProveedor(nombre, status) {
   if (status === 429 || status === 503) {
     const hasta = Date.now() + COOLDOWN_PROVEEDOR_MS
     cooldownProveedores.set(nombre, hasta)
-    console.log(`[CAPAS] ${nombre} en cooldown 120s por HTTP ${status}`)
+    logDetalle(`[CAPAS] ${nombre} en cooldown 120s por HTTP ${status}`)
     return true
   }
   return false
@@ -1331,7 +1338,7 @@ async function descargarViaTioo(videoId, tipo, prefijo, backendBase) {
     removeFile(dest)
     await descargarUrlAArchivo(url, dest, 25000)
     if (!esMediaReal(dest, esAudio ? "audio" : "video")) { removeFile(dest); throw new Error("no es media real") }
-    console.log(`[CAPAS] layer4 OK via tioo ${backendBase}`)
+    logDetalle(`[CAPAS] layer4 OK via tioo ${backendBase}`)
     return { archivo: dest, titulo: json?.title || "", httpStatus: res.status }
   } finally {
     clearTimeout(timer)
@@ -1384,7 +1391,7 @@ async function descargarViaApiExterna(videoId, tipo, prefijo, maxHeight) {
       removeFile(dest)
       await descargarUrlAArchivo(chosen.url, dest, 20000)
       if (!esMediaReal(dest, esAudio ? "audio" : "video")) throw new Error("no es media real")
-      console.log(`[CAPAS] layer4 OK via Invidious ${instance}`)
+      logDetalle(`[CAPAS] layer4 OK via Invidious ${instance}`)
       return { archivo: dest, titulo: json?.title || "", httpStatus: res.status, proveedor: `invidious ${instance}` }
     } catch (e) {
       errores.push(`invidious ${instance}: ${String(e?.message || e).slice(0, 80)}`)
@@ -1406,7 +1413,7 @@ async function descargarViaApiExterna(videoId, tipo, prefijo, maxHeight) {
       removeFile(dest)
       await descargarUrlAArchivo(chosen.url, dest, 20000)
       if (!esMediaReal(dest, "video")) throw new Error("no es media real")
-      console.log(`[CAPAS] layer4 OK via Piped ${instance}`)
+      logDetalle(`[CAPAS] layer4 OK via Piped ${instance}`)
       return { archivo: dest, titulo: json?.title || "", httpStatus: res.status, proveedor: `piped ${instance}` }
     } catch (e) {
       errores.push(`piped ${instance}: ${String(e?.message || e).slice(0, 80)}`)
@@ -1416,7 +1423,7 @@ async function descargarViaApiExterna(videoId, tipo, prefijo, maxHeight) {
   try {
     const archivo = await scraperDownload(videoId, tipo, prefijo)
     if (archivo && fs.existsSync(archivo)) {
-      console.log(`[CAPAS] layer4 OK via scraper directo`)
+      logDetalle(`[CAPAS] layer4 OK via scraper directo`)
       return { archivo, titulo: "", proveedor: "scraper" }
     }
   } catch (e) {
@@ -1507,7 +1514,7 @@ async function descargarConCapas(consulta, tipo, opciones = {}) {
   const libre = espacioLibreYtTmp()
   if (libre !== null && libre < 2 * 1024 * 1024 * 1024) {
     // no bloquear por espacio; solo log
-    console.log(`[CAPAS] espacio libre bajo: ${Math.round(libre/1024/1024/1024)} GB`)
+    logDetalle(`[CAPAS] espacio libre bajo: ${Math.round(libre/1024/1024/1024)} GB`)
   }
 
   const binary = await ensureYtDlp()
@@ -1532,13 +1539,13 @@ async function descargarConCapas(consulta, tipo, opciones = {}) {
           const r = await ejecutarYtDlpCapa({ binary, url, destino, prefijo, formato: fmt, cliente: null, useCookies: false, usePot: false, timeoutMs: 90000, tipo })
           registrarExitoCapa("capa1")
           traza({ capa: "capa1", intento: `formato ${String(fmt).slice(0, 24)}`, ok: true, ms: Date.now() - inicio })
-          console.log(`[CAPAS] capa1 OK (formato ${fmt})`)
+          logDetalle(`[CAPAS] capa1 OK (formato ${fmt})`)
           return r
         } catch (e) {
           ultimoError = e
           const msg = String(e?.stderr || e?.message || e)
           traza({ capa: "capa1", intento: `formato ${String(fmt).slice(0, 24)}`, ok: false, ms: Date.now() - inicio, error: msg.slice(0, 500) })
-          console.log(`[CAPAS] capa1 fallo formato ${fmt}: ${msg.slice(0, 120)}`)
+          logDetalle(`[CAPAS] capa1 fallo formato ${fmt}: ${msg.slice(0, 120)}`)
           if (ytDlpBlockedUntil > Date.now()) {
             traza({ capa: "capa1", ok: false, ms: 0, omitida: true, error: "bloqueo detectado; se corta la capa" })
             break
@@ -1562,13 +1569,13 @@ async function descargarConCapas(consulta, tipo, opciones = {}) {
           const r = await ejecutarYtDlpCapa({ binary, url, destino, prefijo, formato: fmt, cliente, useCookies: false, usePot: false, timeoutMs: 20000, tipo })
           registrarExitoCapa("capa2")
           traza({ capa: "capa2", intento: `cliente ${c}`, ok: true, ms: Date.now() - inicio })
-          console.log(`[CAPAS] capa2 OK (cliente ${c})`)
+          logDetalle(`[CAPAS] capa2 OK (cliente ${c})`)
           return r
         } catch (e) {
           ultimoError = e
           const msg = String(e?.stderr || e?.message || e)
           traza({ capa: "capa2", intento: `cliente ${c}`, ok: false, ms: Date.now() - inicio, error: msg.slice(0, 500) })
-          console.log(`[CAPAS] capa2 fallo cliente ${c}: ${msg.slice(0, 120)}`)
+          logDetalle(`[CAPAS] capa2 fallo cliente ${c}: ${msg.slice(0, 120)}`)
           if (ytDlpBlockedUntil > Date.now()) {
             traza({ capa: "capa2", ok: false, ms: 0, omitida: true, error: "bloqueo detectado; se corta la capa" })
             break
@@ -1589,13 +1596,13 @@ async function descargarConCapas(consulta, tipo, opciones = {}) {
         const r = await ejecutarYtDlpCapa({ binary, url, destino, prefijo, formato: fmt, cliente: null, useCookies: true, usePot: true, timeoutMs: 60000, tipo })
         registrarExitoCapa("capa3")
         traza({ capa: "capa3", intento: "cookies + PO token", ok: true, ms: Date.now() - inicio })
-        console.log(`[CAPAS] capa3 OK (cookies/pot)`)
+        logDetalle(`[CAPAS] capa3 OK (cookies/pot)`)
         return r
       } catch (e) {
         ultimoError = e
         const msg = String(e?.stderr || e?.message || e)
         traza({ capa: "capa3", intento: "cookies + PO token", ok: false, ms: Date.now() - inicio, error: msg.slice(0, 500) })
-        console.log(`[CAPAS] capa3 fallo: ${msg.slice(0, 120)}`)
+        logDetalle(`[CAPAS] capa3 fallo: ${msg.slice(0, 120)}`)
         registrarFalloCapa("capa3")
       }
     }
@@ -1608,13 +1615,13 @@ async function descargarConCapas(consulta, tipo, opciones = {}) {
         const r = await descargarViaApiExterna(videoId, tipo, prefijo, maxH)
         registrarExitoCapa("capa4")
         traza({ capa: "capa4", intento: r?.proveedor || "api externa", ok: true, ms: Date.now() - inicio, status: r?.httpStatus || 0 })
-        console.log(`[CAPAS] capa4 OK`)
+        logDetalle(`[CAPAS] capa4 OK`)
         return r
       } catch (e) {
         ultimoError = e
         const msg = String(e?.message || e)
         traza({ capa: "capa4", intento: "proveedores", ok: false, ms: Date.now() - inicio, status: e?.status || 0, error: msg.slice(0, 1200) })
-        console.log(`[CAPAS] capa4 fallo: ${msg.slice(0, 120)}`)
+        logDetalle(`[CAPAS] capa4 fallo: ${msg.slice(0, 120)}`)
         registrarFalloCapa("capa4")
       }
     }
@@ -1625,7 +1632,7 @@ async function descargarConCapas(consulta, tipo, opciones = {}) {
     return await intentarCadena()
   } catch (e) {
     if (opciones?.sinReintento) throw e
-    console.log("[CAPAS] reintento completo en 5s")
+    logDetalle("[CAPAS] reintento completo en 5s")
     await sleepMs(5000)
     return await intentarCadena()
   }
@@ -2462,7 +2469,7 @@ async function spotifyInfoDeEntrada(entrada) {
       const info = await spotifyDetalleTrack(idLink)
       if (info.titulo) return info
     } catch (e) {
-      console.log(`[SPOTIFY] no pude leer el link con Spotify: ${String(e?.message || e).slice(0, 120)}`)
+      logDetalle(`[SPOTIFY] no pude leer el link con Spotify: ${String(e?.message || e).slice(0, 120)}`)
     }
   }
 
@@ -2472,7 +2479,7 @@ async function spotifyInfoDeEntrada(entrada) {
     lista = await spotifyBuscar(texto, 10)
   } catch (e) {
 
-    console.log(`[SPOTIFY] búsqueda en Spotify falló: ${String(e?.message || e).slice(0, 120)}`)
+    logDetalle(`[SPOTIFY] búsqueda en Spotify falló: ${String(e?.message || e).slice(0, 120)}`)
     return null
   }
 
@@ -2482,7 +2489,7 @@ async function spotifyInfoDeEntrada(entrada) {
       const detalle = await spotifyDetalleTrack(mejor.spotify_id)
       return { ...mejor, ...detalle, miniatura: mejor.miniatura || detalle.miniatura, artista_principal: mejor.artista_principal || detalle.artista_principal, fecha: detalle.fecha || mejor.fecha }
     } catch (e) {
-      console.log(`[SPOTIFY] detalle del track falló: ${String(e?.message || e).slice(0, 120)}`)
+      logDetalle(`[SPOTIFY] detalle del track falló: ${String(e?.message || e).slice(0, 120)}`)
       return mejor
     }
   }
@@ -2517,14 +2524,14 @@ async function zetaCoreSpotify(url, prefix) {
         if (r?.archivo) return { file: r.archivo, tipo: "audio", info, aviso: info?.aviso || "" }
       }
     } catch (e) {
-      console.log(`[SPOTIFY] YouTube (xcasper) fallo: ${String(e?.message || e).slice(0, 120)}`)
+      logDetalle(`[SPOTIFY] YouTube (xcasper) fallo: ${String(e?.message || e).slice(0, 120)}`)
     }
 
     try {
       const file = await zetaCoreYt(consultaYT.trim(), "audio", prefix)
       if (file) return { file, tipo: "audio", info, aviso: info?.aviso || "" }
     } catch (e) {
-      console.log(`[SPOTIFY] YouTube (zeta-core) fallo: ${String(e?.message || e).slice(0, 120)}`)
+      logDetalle(`[SPOTIFY] YouTube (zeta-core) fallo: ${String(e?.message || e).slice(0, 120)}`)
     }
   }
 
@@ -3270,16 +3277,14 @@ export {
   descargarConCapas
 }
 
-log(`cookies: ${readCookiesHeader() ? "sí" : "no (subí cookies.txt si YouTube bloquea la IP del servidor)"}`)
-
 const invokedDirectly = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)
 if (invokedDirectly) {
   const query = process.argv.slice(2).join(" ").trim() || "hola remix"
   const id = await resolveVideo(query)
   if (!id) {
-    console.log("No se encontró el video")
+    logDetalle("No se encontró el video")
     process.exit(1)
   }
   const file = await mediaFile(id, "audio")
-  console.log(`OK ${file}`)
+  logDetalle(`OK ${file}`)
 }
